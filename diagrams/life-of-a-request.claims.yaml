@@ -1,0 +1,434 @@
+diagram: life-of-a-request
+claims:
+  # --- frames ----------------------------------------------------------------------
+  - id: gateway-runs-the-steps
+    kind: contains
+    elements: [gw_frame, gw_label, s1, s2, f_head, f_body, f_req, f_exit, s8, s9]
+    text: >-
+      The listener, the pipeline snapshot, the head, pre-read, and request phases, the early exits,
+      and the response phases all run inside the Praxis AI gateway: Praxis supplies the proxy
+      runtime, listeners, TLS, load balancing, and filter framework, and Praxis AI packages the AI
+      filters and the server on top of it. The upstream, the client, and the response store are
+      outside the gateway.
+    sources:
+      - "ai:README.md:96-98"
+      - "ai:docs/architecture/ai-inference.md:3-4"
+
+  - id: head-phase
+    kind: contains
+    elements: [f_head, f_head_label, b_aiop, b_pol_head]
+    text: >-
+      Step 3. The request-head hook runs once, in pipeline order, before any StreamBuffer pre-read
+      and before the request phase, and only for top-level filters (never in a branch chain).
+      ai_operation runs in this phase, and the policy filter uses it to rate-limit and
+      authenticate where it can. Order inside the frame follows the documented placement:
+      classify before operation-dependent policy.
+    sources:
+      - "praxis-ai-core:docs/filters/README.md:18-18"
+      - "praxis-ai-core:docs/filters/README.md:26-34"
+      - "praxis-ai-core:docs/filters/README.md:51-55"
+      - "ai:docs/architecture/ai-inference.md:45-48"
+      - "ai:docs/filters/README.md:12-12"
+
+  - id: stream-buffer-pre-read
+    kind: contains
+    elements: [f_body, f_body_label, b_facts, b_pol_body]
+    text: >-
+      Step 4 (dashed: only when the request body mode is StreamBuffer). The whole request body is
+      read before the header-phase pipeline (the request phase, step 5) runs, so filters can route
+      on the body; the request-body hooks run in this pre-read, before the request phase. Body
+      facts are extracted here and the policy filter's body hook runs here. Without StreamBuffer
+      the body is not pre-read; the diagram does not draw a fixed "body after request filters"
+      order.
+    sources:
+      - "praxis:docs/architecture/pingora-handler-lifecycle.md:178-186"
+      - "praxis-ai-core:docs/architecture/pingora-handler-lifecycle.md:140-143"
+      - "praxis-ai-core:docs/filters/README.md:44-46"
+      - "praxis-ai-core:docs/filters/README.md:62-64"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:97-99"
+      - "ai:docs/architecture/ai-inference.md:123-131"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:44-44"
+
+  - id: request-phase
+    kind: contains
+    elements: [f_req, f_req_label, s5, s6]
+    text: >-
+      Steps 5 and 6 are both the request phase: request filters run forward (index 0 to N), and
+      the routing filters are among them; in on_request a filter may set ctx.cluster (router) or
+      ctx.upstream (load balancer).
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:14-16"
+      - "praxis:docs/architecture/life-of-a-request.md:100-103"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:13-15"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:73-75"
+
+  - id: early-exits
+    kind: contains
+    elements: [f_exit, f_exit_label, e1, e2, e3]
+    text: >-
+      The request stops at these points and the gateway sends the client an error response:
+      a filter Reject (including a policy denial), no route matched, and an unreachable upstream.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:215-222"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:145-152"
+      - "praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635"
+
+  # --- labels ----------------------------------------------------------------------
+  - id: gateway-label
+    kind: label
+    elements: [gw_label]
+    text: Praxis AI is an AI gateway built on Praxis.
+    sources:
+      - "ai:README.md:9-13"
+
+  - id: client
+    kind: label
+    elements: [c_client]
+    text: The client sends the request and receives the response or the error response.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:29-30"
+      - "praxis:docs/architecture/life-of-a-request.md:116-116"
+
+  - id: step-1-listener-tls
+    kind: label
+    elements: [s1]
+    text: >-
+      Step 1. Pingora accepts the TCP connection on the listener's address; with TLS configured,
+      Praxis picks the certificate by SNI.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:8-9"
+      - "praxis:docs/architecture/life-of-a-request.md:36-41"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:7-8"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:37-39"
+
+  - id: step-2-snapshot
+    kind: label
+    elements: [s2]
+    text: >-
+      Step 2. The handler loads the pipeline snapshot from ArcSwap, pinned for this request's
+      lifetime; a configuration reload stores a new pipeline for the next request and never
+      changes the pipeline under a running request.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:12-13"
+      - "praxis:docs/architecture/life-of-a-request.md:64-75"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:11-12"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:48-53"
+
+  - id: ai-operation
+    kind: label
+    elements: [b_aiop]
+    text: >-
+      ai_operation identifies the operation from the HTTP method, normalized path, and protocol
+      headers, never reads the body, and runs once in the request-head phase.
+    sources:
+      - "ai:docs/architecture/ai-inference.md:36-41"
+      - "ai:docs/architecture/ai-inference.md:45-48"
+
+  - id: policy-head
+    kind: label
+    elements: [b_pol_head]
+    text: >-
+      The policy filter's head hook: where it can, policy rate-limits and authenticates before any
+      filter reads the body (an admission check that may reject at the request head); when a
+      route's authentication cannot be matched at the head, the head only rate-limits.
+    sources:
+      - "praxis-ai-core:docs/filters/README.md:36-38"
+      - "praxis-ai-core:docs/filters/README.md:51-55"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:28-28"
+
+  - id: body-facts
+    kind: label
+    elements: [b_facts]
+    text: >-
+      For operations that carry a body, the AI filters extract routing signals from it (model,
+      stream mode, store flag) and promote them to headers, metadata, and filter results that
+      branch chains and the router consume.
+    sources:
+      - "ai:docs/architecture/ai-inference.md:8-11"
+      - "ai:docs/architecture/ai-inference.md:53-58"
+      - "ai:docs/architecture/ai-inference.md:78-84"
+
+  - id: policy-body
+    kind: label
+    elements: [b_pol_body]
+    text: >-
+      The policy filter's body hook: on llm routes it authorizes the top-level request model
+      (missing or unlisted models fail closed by default) and rules can inspect the parsed
+      inference input (tools, messages, input); on the body phase it also dispatches the MCP
+      hook chains.
+    sources:
+      - "praxis-ai-core:docs/filters/http/security/policy.md:48-52"
+      - "praxis-ai-core:docs/security/policy-enforcement.md:41-44"
+
+  - id: step-5-filters
+    kind: label
+    elements: [s5]
+    text: >-
+      Step 5. The pipeline executor loops over the filters in order: conditions are checked (unmet
+      skips the filter), on_request runs, then branch chains are evaluated; any filter may reject
+      the request.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:86-108"
+      - "praxis:docs/architecture/life-of-a-request.md:116-116"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:60-78"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:86-86"
+
+  - id: step-6-routing
+    kind: label
+    elements: [s6]
+    text: >-
+      Step 6. One filter owns routing: the core router, or AI routing (model_to_provider, or
+      intelligent_route after model_to_header), sets the cluster; credential injection follows the
+      cluster selection; load_balancer picks the endpoint from that cluster.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:143-154"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:105-108"
+      - "ai:docs/guides/routing.md:3-5"
+      - "ai:docs/guides/routing.md:24-26"
+      - "ai:docs/guides/routing.md:48-49"
+      - "ai:docs/guides/routing.md:58-59"
+      - "ai:docs/filters/README.md:13-16"
+
+  - id: step-7-upstream
+    kind: label
+    elements: [s7]
+    text: >-
+      Step 7. Pingora connects to the selected upstream (a provider or backend the gateway
+      selected); the request path ends there and the response path starts with the upstream
+      response headers, which the response filters receive.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:22-26"
+      - "praxis:docs/architecture/life-of-a-request.md:159-162"
+      - "praxis:docs/architecture/life-of-a-request.md:187-189"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:21-25"
+      - "ai:README.md:12-13"
+      - "ai:docs/guides/routing.md:3-5"
+
+  - id: step-8-response-filters
+    kind: label
+    elements: [s8]
+    text: >-
+      Step 8. Response filters run in reverse order, and only the filters that ran in the request
+      phase.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:24-26"
+      - "praxis:docs/architecture/life-of-a-request.md:179-189"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:127-135"
+
+  - id: step-9-response-body
+    kind: label
+    elements: [s9]
+    text: >-
+      Step 9. Response body filters run in reverse order; the phase is synchronous
+      (on_response_body cannot await).
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:27-28"
+      - "praxis:docs/architecture/life-of-a-request.md:197-203"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:137-140"
+
+  - id: response-store
+    kind: label
+    elements: [p_store]
+    text: >-
+      The response store persists OpenAI Responses state in SQLite or PostgreSQL. The response
+      store is experimental: the standard image builds without it; only the -experimental image
+      adds openai-all and store-all.
+    sources:
+      - "ai:docs/architecture/response-store.md:3-4"
+      - "ai:README.md:66-68"
+      - "ai:README.md:171-174"
+      - "ai:Containerfile:9-11"
+      - "ai:docs/developing/release.md:138-142"
+
+  - id: exit-1-reject
+    kind: label
+    elements: [e1]
+    text: >-
+      E1. A filter Reject stops the pipeline and sends an error response to the client; the
+      policy filter's evaluation stops on denial, and a denial ends the request with its status.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:116-116"
+      - "praxis:docs/architecture/life-of-a-request.md:219-219"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:12-12"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:66-66"
+
+  - id: exit-2-no-route
+    kind: label
+    elements: [e2]
+    text: >-
+      E2. When no route matches, the router rejects with 404 (the life-of-a-request table says 502
+      for "No cluster set"; the code returns 404, see the upstream candidate in the report).
+    sources:
+      - "praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635"
+      - "praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635"
+      - "praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:267-267"
+
+  - id: exit-3-unreachable
+    kind: label
+    elements: [e3]
+    text: E3. An unreachable upstream is retried if the request is idempotent, otherwise it gets 502.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:222-222"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:152-152"
+
+  # --- arrows ----------------------------------------------------------------------
+  - id: client-to-listener
+    kind: connects
+    elements: [a_client_s1, lbl_request]
+    text: The client's request arrives at the listener.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:8-9"
+      - "praxis:docs/architecture/life-of-a-request.md:38-39"
+
+  - id: listener-to-snapshot
+    kind: connects
+    elements: [a_s1_s2]
+    text: After the listener's protocol picks the handler, the handler loads the pipeline snapshot.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:10-13"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:9-12"
+
+  - id: snapshot-to-head
+    kind: connects
+    elements: [a_s2_head]
+    text: >-
+      request_filter pins the pipeline for all later hooks, then the opted-in request-head filters
+      run before any body data is read.
+    sources:
+      - "praxis-ai-core:docs/architecture/pingora-handler-lifecycle.md:58-58"
+      - "praxis-ai-core:docs/architecture/pingora-handler-lifecycle.md:129-132"
+      - "praxis-ai-core:docs/filters/README.md:18-18"
+
+  - id: head-to-pre-read
+    kind: connects
+    elements: [a_head_body]
+    text: >-
+      The head phase runs before any StreamBuffer pre-read; what it publishes is visible to the
+      pre-read and to the request phase.
+    sources:
+      - "praxis-ai-core:docs/filters/README.md:18-18"
+      - "praxis-ai-core:docs/filters/README.md:32-34"
+      - "ai:docs/architecture/ai-inference.md:45-48"
+
+  - id: pre-read-to-request-phase
+    kind: connects
+    elements: [a_body_req]
+    text: The StreamBuffer pre-read completes before the header-phase pipeline (request phase) runs.
+    sources:
+      - "praxis:docs/architecture/pingora-handler-lifecycle.md:180-183"
+      - "praxis-ai-core:docs/filters/README.md:62-63"
+
+  - id: filters-to-routing
+    kind: connects
+    elements: [a_s5_s6]
+    text: >-
+      Within the request phase, the routing filters set the cluster and the endpoint; the AI
+      routing filters consume the facts and filter results the earlier filters published.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:19-21"
+      - "ai:docs/architecture/ai-inference.md:8-11"
+
+  - id: routing-to-upstream
+    kind: connects
+    elements: [a_s6_up]
+    text: >-
+      The adapter builds the peer from ctx.upstream and Pingora connects to the upstream (or
+      reuses a pooled connection), stripping hop-by-hop headers before sending; retries follow the
+      cluster's retry configuration.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:156-174"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:108-122"
+
+  - id: upstream-to-response-filters
+    kind: connects
+    elements: [a_up_s8]
+    text: The upstream response headers go to the response filters' on_response.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:187-189"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:132-134"
+
+  - id: response-filters-to-body
+    kind: connects
+    elements: [a_s8_s9]
+    text: After the response headers, response body chunks pass through the body filters in reverse.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:24-28"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:137-140"
+
+  - id: response-to-client
+    kind: connects
+    elements: [a_s9_client, lbl_response]
+    text: >-
+      Pingora sends the response to the client and returns the upstream connection to the pool;
+      the request's guard on the pipeline snapshot is released.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:29-30"
+      - "praxis:docs/architecture/life-of-a-request.md:208-213"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:142-143"
+
+  - id: state-write
+    kind: connects
+    elements: [a_s9_store, lbl_state]
+    text: >-
+      Dashed, labeled state write: the store filter persists in on_response_body; for a streamed
+      response it builds the record at the terminal event, persists it, and flushes the replay
+      log before releasing the terminal event; a non-streaming response is extracted at end of
+      stream. It persists synchronously before returning to Pingora.
+    sources:
+      - "ai:docs/architecture/response-store.md:141-151"
+
+  - id: policy-head-deny
+    kind: connects
+    elements: [a_polh_e1]
+    text: >-
+      A filter whose head hook may reject, such as an admission check, declares
+      admits_at_request_head; the policy filter admits at the head where it can, and a denial
+      ends the request.
+    sources:
+      - "praxis-ai-core:docs/filters/README.md:36-38"
+      - "praxis-ai-core:docs/filters/README.md:51-55"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:66-66"
+
+  - id: policy-body-deny
+    kind: connects
+    elements: [a_polb_e1]
+    text: >-
+      A policy denial from the body hook (for example an unlisted model) ends the request; in a
+      StreamBuffer pre-read the pipeline holds the body-phase rejection until the request phase
+      reaches the admitting filter.
+    sources:
+      - "praxis-ai-core:docs/filters/README.md:44-46"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:50-50"
+      - "praxis-ai-core:docs/security/policy-enforcement.md:41-42"
+
+  - id: no-route-404
+    kind: connects
+    elements: [a_s6_e2]
+    text: The router finds no matching route and rejects with 404.
+    sources:
+      - "praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635"
+      - "praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635"
+
+  - id: upstream-unreachable-502
+    kind: connects
+    elements: [a_up_e3]
+    text: An unreachable upstream ends the request with 502 (after a retry if idempotent).
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:222-222"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:152-152"
+
+  - id: exits-to-client
+    kind: connects
+    elements: [a_exit_client, lbl_error]
+    text: On an early exit, the pipeline stops and the error response is sent to the client.
+    sources:
+      - "praxis:docs/architecture/life-of-a-request.md:116-116"
+      - "praxis:docs/architecture/life-of-a-request.md:219-219"
+      - "praxis-ai-core:docs/architecture/life-of-a-request.md:149-149"
+
+  # --- legend ----------------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_sw_user, lg_user, lg_sw_platform, lg_platform, lg_sw_gov, lg_gov,
+               lg_line_solid, lg_solid, lg_line_dashed, lg_dashed, lg_line_dotted, lg_dotted,
+               lg_sw_dashed, lg_dashed_border]
