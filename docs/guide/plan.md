@@ -557,6 +557,8 @@ Credentials are applied only at the final-hop gateway (`grid:docs/architecture/o
     - '\{ai-ppe-version\}'
   forbid:
     - 'praxis-ai --version'
+    - 'praxis-proxy/ai:latest'
+    - '^\s*address: "127\.0\.0\.1:9901"'
 ```
 
 **Links:** admin/deploy-proxy, overview/deployment-shapes, overview/versions-and-support exist. Defer developer/first-request, admin/persistence.
