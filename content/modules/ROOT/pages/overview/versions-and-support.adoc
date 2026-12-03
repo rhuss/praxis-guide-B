@@ -1,0 +1,234 @@
+= Versions and support
+
+// Sources:
+// praxis:README.md:11
+// praxis:SECURITY.md:3-7,24-28
+// praxis:docs/release.md:3-8,155-160
+// praxis:CHANGELOG.md:32
+// praxis:Cargo.toml:28-29,77
+// praxis:Cargo.lock:3271-3273
+// praxis:Containerfile:41-42
+// praxis:crates/server/src/main.rs:33-45,98
+// praxis:crates/server/build.rs:265-266,277-279
+// praxis:docs/filters/extensions.md:1-11
+// praxis:docs/filters/reference.md:1-6
+// ai:README.md:9-10,157-160
+// ai:.github/SECURITY.md:3-11
+// ai:docs/developing/release.md:3-7,11-14,18-19,124-129,135-142,160-166,189-195
+// ai:docs/getting-started/choose-client-and-provider.md:102-104
+// ai:docs/README.md:5-7
+// ai:docs/features.md:80-83,97-98
+// ai:Cargo.toml:21,122-132
+// ai:Cargo.lock:3877-3879,4014-4016,4034-4037,4061-4063,4095-4097,4126-4128
+// ai:Containerfile:33
+// ai:server/src/main.rs:31-46
+// ai:docs/developing/adding-filters.md:1-3
+// ai:docs/filters/reference.md:1-7
+// praxis-ai-core:Cargo.toml:28-29,74
+// praxis-ai-core:docs/filters/reference.md:1-6
+// policy:README.md:12-13,54-55,61-64
+// policy:CHANGELOG.md:20,30-31,45,82
+// policy:docs/content/apl/index.md:1-5
+// grid:README.md:3-10,134-139,141-144
+// grid:docs/technical-preview-scope.md:1-7
+// grid:docs/release.md:3-7,13-18
+// grid:charts/praxis-gateway/values.yaml:10-12
+// grid:charts/praxis-gateway/README.md:259-260,280-282
+
+The Praxis projects release separately, and this guide pins one release of each.
+This page explains what the pinned baseline covers, why the standalone proxy and the AI gateway run different Praxis code, and how versions appear on the other pages.
+It also states the support status of each product, names the topics that the guide leaves to the upstream documentation, and shows how to check a page against its sources.
+
+== Independent release lines
+
+The guide covers four products.
+Praxis is a Rust-based framework for building proxy servers, and its release includes the standalone `praxis` proxy server.
+Praxis AI is an AI gateway built on Praxis.
+The Praxis Policy Engine is the policy engine for Praxis, and the `policy` filter embeds it.
+The AI Grid Network (AGN) connects inference providers across Kubernetes clusters, cloud services, and external APIs, and its operator publishes routing state for Praxis AI gateways.
+
+Each product releases from its own repository under its own version number.
+Praxis, Praxis AI, and AGN use Semantic Versioning, with the version set once in the root `Cargo.toml` and inherited by the workspace crates.
+The policy engine versions and releases its crates together, so one version covers the whole set.
+
+The Praxis AI documentation states that Praxis, Praxis AI, and the policy engine are versioned independently, and that appearing together in the documentation does not make them a tested compatibility set.
+The AGN README says the same about the images that its charts deploy: matching version numbers alone do not establish compatibility.
+
+Praxis AI names its container image on GHCR as the supported release artifact and does not publish its crates to crates.io.
+Praxis and Praxis AI both depend on the policy engine as the `praxis-policy` crate.
+AGN releases its charts with versions that match the AGN release, with one exception: the `appVersion` of the `praxis-gateway` chart names the chart's default Praxis AI image and may advance independently of AGN.
+
+== What the pinned baseline means
+
+The guide pins five sources: one release tag for each of the four products, plus the Praxis commit that the Praxis AI release builds on.
+Every statement in the guide was checked at these commits, not at the head of a branch.
+
+[cols="1,3,2,2"]
+|===
+| Source id | What it pins | Version | Browse at the pinned commit
+
+| `praxis`
+| The standalone Praxis proxy release
+| {praxis-version}
+| {praxis-tree}[praxis at `{praxis-commit-short}`]
+
+| `ai`
+| The Praxis AI gateway release
+| {ai-version}
+| {ai-tree}[ai at `{ai-commit-short}`]
+
+| `praxis-ai-core`
+| The Praxis snapshot inside the Praxis AI {ai-version} image
+| {praxis-ai-core-version} (crate version at a `main` commit)
+| {praxis-ai-core-tree}[praxis at `{praxis-ai-core-commit-short}`]
+
+| `policy`
+| The Praxis Policy Engine release
+| {policy-version}
+| {policy-tree}[policy at `{policy-commit-short}`]
+
+| `grid`
+| The AGN release
+| {grid-version}
+| {grid-tree}[grid at `{grid-commit-short}`]
+|===
+
+include::ROOT:partial$baseline-note.adoc[]
+
+A pinned baseline is a record of what the guide checked, not a combination that the projects tested together.
+Upstream documentation can describe a later state than a release.
+The Praxis AI documentation, for example, describes the development state of `main` and asks readers to use the documentation snapshot that matches their binary or image.
+
+== Release skew between the proxy and the gateway
+
+The standalone Praxis image and the Praxis AI image do not run the same Praxis code.
+Praxis AI takes its Praxis dependencies from the Praxis `main` branch, not from a Praxis release.
+The lock file at the Praxis AI {ai-version} tag resolves them to commit `{praxis-ai-core-commit-short}`, and the image build copies that lock file.
+The snapshot carries the same crate version as the release, {praxis-ai-core-version}, so the version number alone does not tell the two apart.
+
+The policy engine differs as well.
+The standalone Praxis {praxis-version} image embeds Policy Engine {praxis-ppe-version}, and the Praxis AI {ai-version} image embeds Policy Engine {ai-ppe-version}.
+The Praxis snapshot inside the AI image also depends on Policy Engine {ai-ppe-version}.
+The changelogs date Praxis {praxis-version} and Policy Engine {praxis-ppe-version} to 2026-11-06, and Policy Engine {ai-ppe-version} to 2026-11-20.
+That later engine release adds APL metadata fetching through `fetch(name)` and makes breaking changes for Rust callers.
+
+The guide therefore treats the two images as two runtimes.
+Pages about the standalone proxy cite the Praxis release, and pages about the gateway's filter pipeline cite the snapshot.
+The policy pages describe the AI gateway, as xref:architecture/policy-evaluation.adoc[Policy evaluation] explains.
+
+AGN adds one more combination.
+Its `praxis-gateway` chart deploys `ghcr.io/praxis-proxy/ai` at the chart's own {grid-blob}/charts/praxis-gateway/values.yaml#L12[default tag], an older Praxis AI release than {ai-version}.
+xref:architecture/deployment-topologies.adoc[Deployment topologies] shows where each image runs.
+
+== How a build names its version
+
+The standalone binary reports its own build.
+`praxis --version` prints the version together with the network backend and the policy features that the build compiled in.
+The server also logs its version when it starts.
+
+The `praxis-ai` command line defines the configuration, dump, and validate options and no version option.
+Two release records name the Praxis snapshot of a Praxis AI release instead.
+Each release attaches a support report, `support-report.md`, whose provenance lists the release commit, the gateway binary, and the Praxis core.
+The `Cargo.lock` file at the release tag records the Praxis commit.
+
+== How versions appear on pages
+
+Pages never type the pinned versions or commits.
+They take each value from the guide's baseline, so text, image tags, and links on every page move together when the baseline moves.
+An image reference names the immutable release tag, for example `ghcr.io/praxis-proxy/ai:{ai-version}`.
+
+The moving tags can point elsewhere.
+For Praxis, the `<major>.<minor>` and `latest` tags advance only after a stable release is published, so a pre-release gets only its `<version>` and `sha-<hash>` tags.
+For Praxis AI, `latest` names the most recent tagged release.
+A pull of `latest` can therefore return a release other than the one this guide checked.
+
+Commits appear in their short form, such as `{praxis-ai-core-commit-short}` for the Praxis snapshot inside the AI image.
+Where both images matter, the policy engine appears as a pair: {praxis-ppe-version} for the standalone image and {ai-ppe-version} for the AI image.
+
+== Support status
+
+Each project states its own status.
+This guide uses the labels only in the sense that these documents give them and adds no support commitment of its own.
+
+[cols="1,1,3"]
+|===
+| Product | Pinned release | Status in its own documents
+
+| Praxis
+| {praxis-version}
+| Every 0.x release is listed as not supported, with the label Alpha.
+
+| Praxis AI
+| {ai-version}
+| Alpha software, with the 0.13.x line listed as supported for its latest patch release only.
+
+| Praxis Policy Engine
+| {policy-version}
+| The public API moves between minor versions while its shape settles.
+
+| AGN
+| {grid-version}
+| Technical preview with a documented scope and limitations.
+|===
+
+=== Praxis
+
+The Praxis security policy lists the 0.x.x line as not supported, with the label Alpha.
+No 0.x release is a supported release, {praxis-version} included.
+Before `v1.0.0`, the project agrees response timelines for vulnerability reports with each researcher individually.
+
+=== Praxis AI
+
+Praxis AI is alpha software: its APIs, configuration, and operational behavior may change before `v1.0.0`.
+Its security policy lists the 0.13.x line as supported, with the label Alpha.
+Only the latest patch release of the current minor line receives security updates, and an older line becomes unsupported when a new minor line is released.
+The pinned {ai-version} release therefore stops receiving security updates once a newer patch release or minor line exists.
+Every Praxis AI release before `1.0.0` is marked as a pre-release on GitHub.
+
+=== Praxis Policy Engine
+
+The policy engine's README states that the public API will move between minor versions while its shape settles.
+A breaking change gets a minor version bump and an entry in the changelog.
+In this guide the engine appears only inside the two images, through the `policy` filter.
+
+=== AGN
+
+AGN is a technical preview.
+Its {grid-blob}/docs/technical-preview-scope.md[scope and limitations] document explains what AGN does and what the deployment owner provides.
+The owner supplies the clusters, inference backends, credentials, gateway deployments, and connectivity between sites.
+During the preview, AGN makes no general migration or mixed-version gossip compatibility guarantee.
+Its API version is `grid.praxis.fast/v1alpha1`.
+
+=== Alpha, technical preview, and experimental
+
+Alpha and technical preview describe a whole product.
+Experimental marks single features of a build.
+In Praxis AI, Responses, Conversations, their stores, and the agentic loop are experimental and off by default.
+The `{ai-experimental-image}` image adds the experimental OpenAI groups (Responses, agentic loop, response store, Conversations, compaction, file resolve, and MCP tools) and the SQLite and PostgreSQL store backends to the standard build.
+Graduating from experimental requires the workload and autoscaling coverage that Praxis AI tracks in https://github.com/praxis-proxy/ai/issues/1717[ai#1717].
+
+== What this guide does not cover
+
+The guide follows the released images and the configuration they accept.
+Three topics stay with the upstream documentation at the pinned commits:
+
+* Writing custom filters or extensions in Rust.
+The Praxis {praxis-blob}/docs/filters/extensions.md[extensions guide] describes the extension mechanisms and starts first-time authors on the {praxis-blob}/docs/filters/http-filter-tutorial.md[HTTP filter tutorial].
+Praxis AI covers its own filters in {ai-blob}/docs/developing/adding-filters.md[Adding a Built-in AI Filter].
+* The full policy language reference.
+The policy engine documents APL, the Authorization Policy Layer that defines its enforcement pipelines, in its {policy-blob}/docs/content/apl/index.md[APL documentation].
+* The full filter reference.
+Generated references list the built-in filters of {praxis-blob}/docs/filters/reference.md[Praxis {praxis-version}], of {praxis-ai-core-blob}/docs/filters/reference.md[the Praxis snapshot in the AI image], and the {ai-blob}/docs/filters/reference.md[filters that Praxis AI adds].
+
+Contributor development setup, release engineering, and multi-region approaches without Kubernetes are out of scope as well.
+
+== Check a page against its sources
+
+Every page records where its statements come from.
+The AsciiDoc source of each page, under `content/modules/ROOT/pages/` in the guide repository, starts with a source block: comment lines after the title that the rendered page does not show.
+Each entry names a source id, a file path, and line ranges, for example `ai:.github/SECURITY.md:3-11`.
+
+The source id selects one of the five sources in the baseline table, and the path and lines point into that source at its pinned commit.
+On GitHub, the entry above becomes {ai-blob}/.github/SECURITY.md#L3-L11[the security policy of Praxis AI, lines 3 to 11].
+The links on this page carry the full commit, so they show the files as the guide checked them.
+A statement that the guide could not confirm at the pinned commit stays out of the page.

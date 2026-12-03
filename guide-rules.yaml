@@ -68,3 +68,14 @@ rules:
       - '(?i)does not proxy'
     forbid:
       - 'ExtProc'
+
+  # Task 11: overview/versions-and-support
+  - glob: content/modules/ROOT/pages/overview/versions-and-support.adoc
+    require:
+      - '\{praxis-ppe-version\}'
+      - '\{ai-ppe-version\}'
+      - '\{praxis-ai-core-commit-short\}'
+      - '(?i)technical preview'
+      - '(?i)\balpha\b'
+    forbid:
+      - 'praxis-ai (-V|--version)'
