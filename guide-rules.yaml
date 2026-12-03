@@ -283,3 +283,12 @@ rules:
     forbid:
       - '^\s*header: Authorization'
       - 'kind: file'
+  # Task 32: configurer/policy-authorization
+  - glob: content/modules/ROOT/pages/configurer/policy-authorization.adoc
+    require:
+      - '^Check:'
+      - 'llm\.request'
+      - '(?i)cedar'
+    forbid:
+      - '\bplugin\('
+      - 'ratelimit/limitador'
