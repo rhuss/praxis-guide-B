@@ -8,26 +8,30 @@
 // policy:docs/content/llm-routes.md:58-66,72-76,95-97,140-144,160-180
 // policy:docs/content/use-cases.md:249-255
 // policy:docs/content/patterns.md:5-24
-// policy:docs/content/configuration.md:59,62,242-245,273-275
+// policy:docs/content/configuration.md:59,62,242-245
+// policy:docs/content/cmf-extensions.md:81,262
 // policy:tests/integration/fixtures/policy-cedar.yaml:279-307,329-338
 // policy:crates/builtins/src/pdps/cedar_direct/mod.rs:41-57
 // policy:crates/ppe-apl-core/src/evaluator.rs:1003-1032
 // policy:crates/ppe-apl-runtime/src/route_handler.rs:762-783
-// praxis-ai-core:docs/filters/http/security/policy.md:20,52,54,56,74,78,80,82,86,90,114,117
+// policy:crates/ppe-apl-runtime/src/visitor.rs:19-25
+// policy:crates/ppe-apl-runtime/src/register.rs:59-75
+// policy:crates/ppe/src/lib.rs:338-347
+// policy:crates/ppe-pdp-diff/src/cases.rs:552-553
+// praxis-ai-core:docs/filters/http/security/policy.md:20,52,54,56,60,74,78,80,82,86,90,114,117
 // praxis-ai-core:docs/security/policy-enforcement.md:155,163-165
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/llm.rs:237-243
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/common_message_format.rs:15-30
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/json_rpc.rs:144-150
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:62-71,86-91,252-264
-// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:1786-1795,2742-2753
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:1539-1549,1786-1795,2742-2753
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:203-221,336-361
 // praxis-ai-core:tests/integration/fixtures/llm-request-policy.yaml:21-91
 // praxis-ai-core:tests/integration/fixtures/llm-input-policy.yaml:25-35
-// praxis-ai-core:tests/integration/tests/suite/examples/policy_llm_request.rs:110-131,158-170,1165-1223
+// praxis-ai-core:tests/integration/tests/suite/examples/policy_llm_request.rs:110-131,133-170,1165-1223,1322-1334
 // praxis-ai-core:tests/integration/tests/suite/examples/policy_llm_input.rs:145-170
 // ai:Cargo.toml:122-132
 // ai:filters/Cargo.toml:15-35
-// ai:filters/src/register.rs:42-66
 // ai:filters/src/agentic/mcp/mod.rs:161-188,375-392
 // ai:server/src/reload.rs:133-143,187
 // ai:server/src/watcher.rs:205-212,221-245
@@ -61,7 +65,7 @@ For a condition with more than one effect, the `when`/`do` form runs a single ef
 
 The attributes come from three places:
 
-Identity:: The identity plugins fill `subject.*`, `role.*`, `perm.*`, and `claim.*`.
+Identity:: The identity plugins fill `subject.*`, `role.*`, `perm.*`, `team.*`, and `claim.*`.
 These names are the same on every kind of route.
 Static data:: `global.attribute_files` lists YAML files whose top-level `data:` trees the policy engine loads into `data.*`.
 The files deep-merge in order.
@@ -85,7 +89,7 @@ Other shapes, unknown fields, and malformed values leave every `llm.input.*` fac
 `llm.request`:: The parsed request body in the provider's wire shape.
 Only OPA, CEL, and Cedar steps read it, and predicates do not.
 
-For a Chat Completions listener, the upstream inference input example authorizes requests with predicates over `llm.input.*`:
+For a Chat Completions listener, this excerpt of the upstream inference input example authorizes requests with predicates over `llm.input.*`:
 
 [source,yaml]
 ----
@@ -108,7 +112,7 @@ In the upstream tests, a request with a tool of type `mcp`, a `max_tokens` value
 ====
 OpenAI Responses requests carry no `llm.input.*` facts.
 A rule such as `!exists(llm.input.offered_tools): deny` therefore denies every Responses request, and `llm.input.offered_tools contains 'transfer_funds': deny` never fires for one.
-Write the rules for Responses requests over `llm.request`, in a CEL or OPA step.
+Write the rules for Responses requests over `llm.request` in a decision point step, and write deny-lists over `tools` in CEL or OPA.
 ====
 
 === Reading llm.request
@@ -133,7 +137,8 @@ Each engine names it differently:
 The document keeps the client's spelling of every field.
 A rule that checks `tools` does not see a field named `Tools`.
 A deny-list must cover every field that the backend accepts, which is why the upstream Chat Completions rules check the legacy `functions` list as well as `tools`.
-On allow, the upstream receives the original request bytes, because policy rules do not rewrite inference bodies.
+On allow, the upstream receives the original request bytes.
+Policy field mutators do not rewrite inference bodies.
 
 Keep rules that read `llm.request` in `llm:` routes or under `global.defaults.llm`.
 A bodyless request such as `GET /v1/models` carries no inference request, so a `global` rule that reads `llm.request` denies it.
@@ -186,7 +191,7 @@ A decision point step hands the decision to an engine.
 |===
 
 The AI image's `policy-engine` feature compiles the Cedar, CEL, and OPA resolvers in.
-The Praxis AI gateway registers no host resolver, so the `authzen:` and `nemo:` steps have no engine there.
+The `policy` filter builds the policy engine with these bundled resolvers and no host resolver, so the `authzen:` and `nemo:` steps have no engine there.
 The policy engine documentation suggests Cedar for versioned or signed policy sets with an entity model, CEL for a self-contained predicate, and Rego for a team that already writes it.
 
 A step can carry two reaction lists.
@@ -210,6 +215,7 @@ Text that an engine generates names types, not values, but text that you write p
 Besides function tools, a request can declare tools that the provider invokes itself, such as a provider-side MCP server.
 Such a call does not pass through a `tool:` route, so the policy can only decide whether the request may declare the tool.
 The procedure adds two rules for every model: an OPA rule that admits only tools of type `function`, and a CEL rule that refuses a function tool named `transfer_funds`.
+The gateway of the first policy routes every `/v1` path to OpenAI, so the CEL rule covers both the Responses and the Chat Completions request shapes.
 
 The steps continue from xref:configurer/policy-model.adoc#write-a-first-policy[Write a first policy]: the container `praxis-ai` runs `policy-gateway.yaml`, and `$SUPPORT_TOKEN` holds the token of the caller without the role `research`.
 When a request gets HTTP 401 with `auth.token_expired`, create a new token as described there.
@@ -266,11 +272,16 @@ global:
               require_llm_request: true
               on_deny:
                 - "deny('tool type is not permitted', 'tool_type_not_allowed')"
-          # Refuse the function tool transfer_funds.
+          # Refuse the function tool transfer_funds in Responses and
+          # Chat Completions requests, including the legacy `functions` list.
           - cel:
               expr: >-
-                !has(llm.request.tools) ||
-                llm.request.tools.all(t, t.name != "transfer_funds")
+                !(has(llm.request.tools) &&
+                llm.request.tools.exists(t,
+                (has(t.name) && t.name == "transfer_funds") ||
+                (has(t.function) && t.function.name == "transfer_funds"))) &&
+                !(has(llm.request.functions) &&
+                llm.request.functions.exists(f, f.name == "transfer_funds"))
               on_deny:
                 - "deny('tool is not permitted', 'tool_not_allowed')"
 ----
@@ -281,8 +292,10 @@ The new parts work like this:
 * The module allows a request only when the request document exists and every entry in `tools` has a `type` that matches an allowed pattern.
 A request without `tools` passes, and a tool without a string `type` denies.
 The patterns are anchored, because `regex.match` finds a match anywhere in the string.
-* The CEL expression is the tool half of the upstream Responses rule.
-In a Responses request, a function tool carries its name in a flat `name` field.
+* The CEL expression combines the upstream rules for the two request shapes.
+A Responses function tool carries its name in a flat `name` field, a Chat Completions tool nests it under `function`, and the legacy Chat Completions `functions` list carries it directly.
+`has()` guards each shape, so a tool of one shape is not an evaluation error under the test for the other.
+* `exists()` returns true when one element matches, even if another element raises an error, so a forbidden name always denies.
 * Both steps sit under `global.defaults.llm`, so they run for every model that an `llm:` route selects, and never for bodyless requests.
 * Each `on_deny` sets its own code, so the `X-Policy-Violation` header and the error body name the rule that denied.
 --
@@ -330,7 +343,22 @@ curl -s -w '\n%{http_code}\n' http://127.0.0.1:8080/v1/responses \
 // expect: contains "403" and contains "tool_not_allowed"
 +
 The tool type passed the OPA step, and the CEL step denied the name.
-Neither request reached OpenAI.
+
+. Send the same tool as a Chat Completions request.
++
+Check: the gateway answers with HTTP status 403 and the code `tool_not_allowed`.
++
+[source,bash]
+----
+curl -s -w '\n%{http_code}\n' http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_TOKEN" \
+  -d '{"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Pay the invoice"}], "tools": [{"type": "function", "function": {"name": "transfer_funds"}}]}'
+----
+// expect: contains "403" and contains "tool_not_allowed"
++
+Here the name sits under `function`, where the `has(t.function)` test of the CEL expression found it.
+None of the three denied requests reached OpenAI.
 
 . Request the open model without tools.
 +
@@ -346,7 +374,7 @@ curl --fail-with-body http://127.0.0.1:8080/v1/responses \
 // expect: exit 0
 +
 Both rules admit a request without `tools`.
-The upstream tests also send a Responses request with a permitted function tool and confirm that the backend receives it byte for byte.
+In the upstream tests, an allowed request with a permitted function tool reaches the backend byte for byte.
 
 == Authorize MCP tools, prompts, and resources
 
@@ -373,7 +401,7 @@ An MCP request selects a `tool:`, `prompt:`, or `resource:` route instead, by it
 Every other method, such as `initialize`, `tools/list`, or `ping`, passes the identity check without route policy.
 
 The `policy` filter learns the method from metadata that the Praxis AI `mcp` filter records in its body hook, as `mcp.method` and `mcp.name`.
-The chain therefore runs `mcp`, `policy`, `router`, and `load_balancer`, in that order.
+In the chain, `mcp` therefore runs before `policy`, and `router` and `load_balancer` run after it.
 With `require_protocol_metadata` at its default `true`, a request that reaches `policy` without `mcp.method` is rejected, which catches a chain where `mcp` is missing or comes after `policy`.
 A policy with MCP routes cannot declare `authorization:` on an `http:` route; shared rules go under `global`.
 Rules that run on the response of a tool, prompt, or resource need `body_access: read_write`, and under the default `read_only` the filter skips them with a warning.
@@ -434,7 +462,7 @@ Cedar permits nothing else.
 == Unknown and ambiguous models
 
 The rules on this page run only for a request that reaches an `llm:` route.
-A model that no `llm:` route selects is denied with `llm.no_route` before the filter resolves the caller's identity, so no default rule and no decision point runs for it.
+A model that no `llm:` route selects is denied with `llm.no_route` before the filter resolves the caller's identity for the route, so no default rule and no decision point runs for it.
 With a catch-all `llm: "*"` route, the catch-all decides for unlisted models, and the rules under `global.defaults.llm` stack onto it like onto any other `llm:` route.
 A body that carries both a JSON-RPC envelope and a top-level `model` is denied with `llm.ambiguous_entity`, and it carries no `llm.request` either.
 xref:architecture/policy-evaluation.adoc[Policy evaluation] lists the order of these checks.
@@ -467,7 +495,7 @@ Check the reload lines as in the procedure above.
 
 | Every Responses request gets 403
 | A rule reads `llm.input.*`, which Responses requests do not carry.
-Read `llm.request` in a CEL or OPA step instead.
+Read `llm.request` in a decision point step instead.
 
 | `GET /v1/models` gets 403 after a new rule
 | A `global` rule reads `llm.request`, which a bodyless request does not carry.
