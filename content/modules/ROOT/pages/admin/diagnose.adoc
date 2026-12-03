@@ -13,7 +13,7 @@
 // ai:server/src/default.yaml:16-18
 // ai:Containerfile:7,13-14,116,126-129,152-159
 // ai:Containerfile.fips:38
-// ai:docs/operations/README.md:15-19,22-23,47-48,57-62,65-68
+// ai:docs/operations/README.md:15-19,22-23,47-48,57-63,65-68
 // ai:docs/operations/capacity-planning.md:74-75
 // ai:docs/operations/fips.md:18-19
 // ai:docs/operations/store/schema-migration.md:12
@@ -40,7 +40,8 @@
 // praxis-ai-core:docs/architecture/life-of-a-request.md:145-153
 // praxis-ai-core:docs/architecture/body-buffering.md:17-21
 // praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:46-47,59-61
-// praxis-ai-core:docs/filters/http/security/policy.md:50,66,68,76
+// praxis-ai-core:docs/filters/http/security/policy.md:50,66,68,76,116
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/with_body.rs:250-280
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:252-264
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:15-30,188-192,203-219,342-347,467-480
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2715-2745,3463-3469,3638-3660
@@ -71,7 +72,7 @@ The request ID checks need the `request_id` and `access_log` filters, which xref
 
 == The layers of a request
 
-Each layer can answer the client itself, and the layers behind it then never see the request.
+Most layers can answer the client themselves, and the layers behind them then never see the request.
 So the first question is which layer wrote the response that the client received.
 
 [cols="1,2,2"]
@@ -156,7 +157,7 @@ The cause points to a layer:
 
 | `internal`
 | An internal proxy fault.
-| Gateway
+| Any; read the log
 |===
 
 Requests that overload protection sheds before any filter runs are not in this counter.
@@ -245,7 +246,8 @@ curl -sS -i http://127.0.0.1:8080/v1/responses \
 +
 If `curl` cannot connect, look at the listener.
 An `X-Policy-Violation` header means that the `policy` filter answered, as <<policy-denials-that-look-like-gateway-errors>> explains.
-An HTTP error with an OpenAI error body, such as `401` for a bad key, means that the gateway reached the provider.
+An HTTP error with an OpenAI error body and no `X-Policy-Violation` can come from the provider or from the gateway itself.
+<<backend>> separates the two.
 
 . Read the access record of the request.
 The record names the cluster and the upstream address of the request, or `-` where it has none.
@@ -330,9 +332,10 @@ The Praxis configuration reference names the startup failures of the runtime: in
 | The listener's `tls` block or the client.
 xref:admin/tls.adoc[TLS and mTLS] has a table of TLS failures.
 
-| `503` with `Retry-After: 1` and no `X-Policy-Violation`
+| `503` with `Retry-After` and no `X-Policy-Violation`
 | Overload protection shed the request before any filter ran.
 `praxis_overload_rejects_total` names the reason: `memory`, `file_descriptors`, `global_connections`, or `listener_connections`.
+The response carries `Retry-After: 5` for memory pressure and `Retry-After: 1` for the other three reasons.
 
 | A burst of `502` responses, with `Too many open files` or `No file descriptors available` in the log
 | The process has run out of file descriptors, so accepting clients, connecting upstream, and resolving names fail together.
@@ -382,10 +385,11 @@ When the new configuration contains such filters, the gateway logs `stateful fil
 |===
 | Symptom | What it points to
 
-| An HTTP error with an OpenAI error body
-| The gateway reached the provider.
-Authentication, permissions, model access, quota, and request validation fail independently of routing.
-Check the key, the model access, and the quota.
+| An HTTP error with an OpenAI error body and no `X-Policy-Violation`, such as `401` for a bad key
+| In the upstream quickstart chain, such an error means that the gateway reached the provider.
+The gateway also formats its own errors in the client's protocol: `ai_operation` installs the formatter that the core error path uses, and the agentic loop of the experimental image answers with Responses-formatted `413` and `502`.
+The access record shows whether the request has an upstream address.
+For a provider error, check the key, the model access, and the quota, because authentication, permissions, model access, quota, and request validation fail independently of routing.
 
 | `502` and the log line `upstream hostname resolved to private/reserved IP address`
 | The endpoint's hostname resolves to a private address.
@@ -395,7 +399,8 @@ The cluster must list the host in `trusted_private_endpoints`, which trusts only
 | The upstream could not be reached, and the gateway retries only idempotent requests.
 Check DNS, outbound HTTPS, CA trust, and the cluster, `Host` header, and TLS SNI of the route.
 Do not turn off TLS verification to get around a configuration error.
-`praxis_errors_total` counts these requests with `type="upstream_unavailable"`, and connect failures also count in `praxis_upstream_connect_failures_total`.
+`praxis_errors_total` counts these requests with `type="upstream_unavailable"`, or with `type="upstream_protocol"` when the upstream was reached but the exchange failed.
+Connect failures also count in `praxis_upstream_connect_failures_total`.
 
 | `504`
 | An upstream timeout expired before the response started.
@@ -453,6 +458,9 @@ For `stream=true`, a stored response without a complete replay log returns `400`
 
 | `508 Loop Detected`
 | The agentic loop reached `max_infer_iters`.
+
+| Tools never execute
+| Check the model's call selection, the dispatcher, the loop owner and its iterative request router (IRR) transition, approval, and the access and credentials of the tool destination.
 |===
 
 xref:admin/persistence.adoc[Persistence and recovery] lists the failures that lose state or cost availability.
@@ -501,7 +509,8 @@ A rate-limit denial can also declare `401`.
 
 | `503`
 | A rate-limit denial can declare `503`.
-| Overload protection or a cluster `max_connections` ceiling, both with `Retry-After: 1`.
+| Overload protection, with `Retry-After: 5` for memory pressure and `Retry-After: 1` otherwise.
+A cluster `max_connections` ceiling, with `Retry-After: 1`.
 |===
 
 An inference deny answers with an OpenAI-compatible error envelope, the shape that a provider error has too.
@@ -533,7 +542,7 @@ Before the response starts, the same timeout gives the client a `504`.
 | Streamed bodies count against `body_limits.max_response_bytes`, which defaults to 10 MiB, and the gateway aborts a response that crosses it.
 
 | Streams close while the gateway stops or restarts
-| After SIGTERM, in-flight requests get at most five seconds, and the long-running ones, such as streams, are cut when that grace period ends.
+| After SIGTERM and any `shutdown_drain_delay_secs`, in-flight requests get at most five seconds, and the long-running ones, such as streams, are cut when that grace period ends.
 xref:admin/capacity.adoc[Capacity planning] explains the grace period.
 
 | A connection error or an incomplete `200` on an Anthropic Messages translation
@@ -596,10 +605,13 @@ podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
 
 . Send the failing request again, and read the log lines that it produced.
 +
+Check: the log contains lines with the request ID.
++
 [source,bash]
 ----
 podman logs praxis-ai 2>&1 | grep diagnose-1
 ----
+// expect: contains "diagnose-1"
 
 . Stop and remove the container again, and start it with the start command of xref:admin/deploy-gateway.adoc[Deploy the AI gateway], without `RUST_LOG`.
 
