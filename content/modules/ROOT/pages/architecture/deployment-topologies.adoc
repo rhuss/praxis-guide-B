@@ -88,7 +88,7 @@ The Praxis AI gateway observes the file change and hot-reloads the accepted snap
 The Praxis container mounts the overlay directory read-only and receives no Kubernetes API credential.
 
 The request hot path stays local.
-A request does not call Kubernetes, SWIM, CRDT state, or the AGN operator to decide where to go, and `intelligent_route` does not query a controller while it handles a request.
+By design, a request does not call Kubernetes, SWIM, CRDT state, or the AGN operator to decide where to go, and `intelligent_route` does not query a controller while it handles a request.
 Praxis AI validates the schema, digest, scope, provenance, and candidate bounds of an overlay before it accepts it.
 An invalid overlay at cold start keeps the gateway from becoming ready.
 An invalid replacement does not displace the last-known-good snapshot in memory.
@@ -157,7 +157,8 @@ The request and authorization contracts stay the same in both layouts.
 
 | Cost and fit
 | Adds clusters, certificates, network paths, capacity planning, and operational coordination.
-| Fewer control planes. Suits development, compact environments, branch locations, and platforms where one team owns both roles.
+| Fewer control planes.
+Suits development, compact environments, branch locations, and platforms where one team owns both roles, when the Kubernetes security boundary satisfies policy requirements.
 |===
 
 The AGN scope document recommends dedicated clusters when provider credentials, private backends, compliance ownership, or failure and scaling budgets need an independent infrastructure boundary.
