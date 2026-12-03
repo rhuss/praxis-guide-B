@@ -14,3 +14,4 @@
 ** xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]
 ** xref:admin/deploy-gateway.adoc[Deploy the AI gateway]
 ** xref:admin/tls.adoc[TLS and mTLS]
+** xref:admin/health-observability.adoc[Health and observability]

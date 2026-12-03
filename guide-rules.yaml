@@ -135,3 +135,14 @@ rules:
       - 'verify'
     forbid:
       - 'SIGHUP'
+
+  # Task 17: admin/health-observability
+  - glob: content/modules/ROOT/pages/admin/health-observability.adoc
+    require:
+      - '^Check:'
+      - 'metrics_address'
+      - '/healthy'
+      - '/ready'
+      - 'praxis_ai_ttft_seconds'
+    forbid:
+      - 'praxis-ai[^\n]*/api/(log-level|pipelines|stats)'
