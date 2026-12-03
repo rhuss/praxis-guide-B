@@ -23,6 +23,9 @@
 // praxis:crates/filter/src/builtins/http/traffic_management/static_response.rs:140-147
 // praxis:crates/core/src/config/validate/cluster/endpoints.rs:41-50,55-120,147-175
 // praxis:crates/core/src/config/validate/cluster/health_check.rs:290-299,312-349
+// praxis:crates/core/src/config/validate/cluster.rs:127-157
+// praxis:crates/core/src/config/validate/inline_clusters.rs:72-80
+// praxis:crates/protocol/src/http/pingora/handler/upstream_peer.rs:360-372
 // praxis:crates/core/src/connectivity/peer.rs:111-133,825-866
 // praxis:crates/core/src/connectivity/trusted_private.rs:48-52
 // praxis:crates/server/src/main.rs:78-82
@@ -260,6 +263,7 @@ filter_chains:
 ----
 +
 Replace the endpoints with the addresses of your backends.
+When you change an endpoint of a cluster that lists `trusted_private_endpoints`, update that list too: each entry must be a host name that matches one of the cluster's endpoints, and validation rejects an IP address there.
 The file differs from the upstream example in four places:
 +
 * `admin.metrics_address` and the listener address `0.0.0.0:8080` come from the configuration that ships in the image.
