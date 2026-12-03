@@ -175,7 +175,7 @@ The only policy plugin that the Praxis AI source registers is the experimental t
 A policy that names an unregistered plugin kind fails at startup with an error that names the kind.
 ====
 
-Without a sink, a denial is still visible in the `X-Policy-Violation` header of the response and in the filter's debug log messages under the target `policy.filter`.
+Without a sink, a denial is still visible in the `X-Policy-Violation` header of the response, and most denials also appear in the filter's log messages under the target `policy.filter`.
 
 == Fail-closed defaults and denials
 
