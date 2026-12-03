@@ -13,7 +13,7 @@
 // praxis:Cargo.toml:77
 // praxis:SECURITY.md:5-7
 // praxis-ai-core:docs/filters/http/security/policy.md:6,34
-// praxis-ai-core:docs/filters/http/security/credential_injection.md:6,10
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:6,10,12
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/host_plugins.rs:4-11
 // ai:README.md:9-13,41-49,70-71,96-98,157-160
 // ai:Cargo.toml:127,132
@@ -36,7 +36,7 @@ On the way, each request needs decisions: which backend serves it, which provide
 When every application makes these decisions itself, each one holds its own provider key and may need a policy sidecar for its model and tool calls.
 In this section, you move the decisions into one gateway between your applications and their backends, and you write them in its YAML configuration file instead of in Rust code.
 At the end, your clients keep their API shape while the gateway selects the backend, injects the provider key, and decides which caller may use which model or tool.
-The keys and the rules then live in one configuration that you validate with the image that runs it, instead of in every application.
+The gateway then holds the keys, and the rules live in one configuration that you validate with the image that runs it, instead of in every application.
 
 The pages assume that an instance already runs.
 They continue from the containers that xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc[Deploy the AI gateway] start in the xref:admin/index.adoc[Platform administration guide].
