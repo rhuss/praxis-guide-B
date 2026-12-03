@@ -1,12 +1,12 @@
 = Configuration lifecycle
 
 // Sources:
-// praxis:docs/operating/configuration.md:63-74,76-80,82-90,92-114,116-131,146-161
+// praxis:docs/operating/configuration.md:63-74,76-80,82-90,92-114,116-136,146-161
 // praxis:docs/operating/diagnostics.md:8-10,22-25,119-128
 // praxis:docs/filters/http/security/policy.md:32
 // praxis:crates/server/src/main.rs:46-58
 // praxis:crates/server/src/watcher.rs:33-40,77-89,151-156,164-182,224-229,238-246,253-277,329-396,480-496,524-527,548-556,564-569,595-601
-// praxis:crates/server/src/reload.rs:76-128,164-199
+// praxis:crates/server/src/reload.rs:76-128,164-199,231-258
 // praxis:crates/server/src/reload_diagnostics.rs:54-76,100-104,135-138,166-176,203-208,214-221,237-249,259-293,297-318,420-432
 // praxis:crates/protocol/src/http/pingora/metrics.rs:91-95,965-988
 // praxis:Containerfile:87-90
@@ -132,7 +132,7 @@ The change takes effect only after a restart.
 | Restart.
 The gateway logs no warning.
 
-| A protocol change on an existing listener, and changes to the `upstream`, `cluster`, or timeouts of a bound TCP listener
+| A protocol change on an existing listener, changes to the `upstream`, `cluster`, or timeouts of a bound TCP listener, and removal of a bound TCP listener or of a bound listener with a `forward_proxy` block
 | Rejected.
 The reload fails, and nothing changes until you revert the change or restart.
 | Restart.
