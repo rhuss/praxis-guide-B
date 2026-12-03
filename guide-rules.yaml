@@ -42,3 +42,13 @@ rules:
       - '\b404\b'
       - 'image::life-of-a-request\.svg\["'
       - '\{ai-experimental-image\}'
+
+  # Task 8: architecture/policy-evaluation
+  - glob: content/modules/ROOT/pages/architecture/policy-evaluation.adoc
+    require:
+      - '\{ai-ppe-version\}'
+      - '\{praxis-ppe-version\}'
+      - '(?i)fail(s|ing)?[ -]closed'
+      - 'X-Policy-Violation'
+    forbid:
+      - 'ratelimit/limitador'

@@ -1,0 +1,224 @@
+= Policy evaluation
+
+// Sources:
+// praxis-ai-core:docs/filters/http/security/policy.md:6,20,22,34,36,48,50,52,62,66,68,74,76,82,84,100,106-107,114,119-120
+// praxis-ai-core:docs/security/policy-enforcement.md:17-20,22-23,33-36,77-82,127-141,158
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:62-75,86-91,208-220,252-264
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:1271-1295,1302-1326,1354-1370
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:1786-1847
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2715-2753
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2952-3025,3066-3083,3106-3155,3466-3469
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:25-30,203-219,330-347
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/config.rs:350-373
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/host_plugins.rs:4-27
+// praxis-ai-core:crates/filter/Cargo.toml:42,45,50-56
+// praxis-ai-core:examples/configs/security/policy-llm.yaml:26-51
+// ai:Containerfile:9-11,79-81
+// ai:server/Cargo.toml:24-36,59,76
+// ai:filters/Cargo.toml:15-35
+// ai:filters/src/register.rs:43-45
+// ai:filters/src/token_quota.rs:339-342
+// ai:docs/operations/fips.md:18-19,22-28,36
+// ai:Cargo.toml:122-132
+// ai:Cargo.lock:3878-3879,4034-4036
+// praxis:Cargo.toml:77
+// praxis:Cargo.lock:3272-3273
+// policy:docs/content/apl/index.md:30-51,72-75
+// policy:docs/content/apl/effects.md:3-5,9-26
+// policy:docs/content/apl/identity.md:3-6,70-90,164-168
+// policy:docs/content/apl/delegation.md:3-7,17-34,225-232
+// policy:docs/content/llm-routes.md:3-5,36-41,232
+// policy:docs/content/auditing.md:12-23,29-32
+// policy:docs/content/builtins.md:3-23,41-48
+// policy:crates/ppe/src/lib.rs:686-705
+
+The `policy` filter puts the Praxis Policy Engine (PPE) into the request path of the Praxis AI gateway.
+The policy engine runs inside the gateway process as linked Rust crates.
+Through it, the filter authenticates callers with JWTs or API keys, authorizes HTTP API calls, MCP tools, prompts, resources, and inference requests, obtains upstream credentials, and protects data.
+This page explains where the filter sits in a pipeline, in which order it evaluates a request, and how it answers when it denies one.
+
+[NOTE]
+====
+The standalone Praxis {praxis-version} image embeds Policy Engine {praxis-ppe-version}.
+The Praxis AI {ai-version} image embeds Policy Engine {ai-ppe-version}, on its own Praxis snapshot (commit `{praxis-ai-core-commit-short}`).
+The two images run different engine versions, so the policy pages of this guide describe the AI gateway.
+====
+
+== Compiled in is not configured
+
+The standard Praxis AI image compiles the `policy` filter in.
+Its build uses the Cargo feature set `full`, which includes the `policy-engine` feature.
+The FIPS build leaves the policy engine out, so the AI images with a `-fips` tag suffix cannot run the filter.
+
+A compiled-in filter does nothing until the configuration asks for it.
+The filter runs only when a listener's filter chain has a `policy` entry whose `config_path` points at a policy document:
+
+[source,yaml]
+----
+- filter: policy
+  config_path: /etc/praxis/policy.yaml
+----
+
+xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains how listeners select filter chains.
+
+The two documents stay separate.
+The gateway configuration declares the listeners, the upstreams, and the filter chain, with the filter's options directly under the `policy` entry.
+The policy document declares the policy engine's plugins, identity sources, routes, and rules.
+The filter loads the policy document once, when the gateway builds the filter, and a misconfigured policy stops the server at startup instead of failing the first request.
+
+The build also decides which plugin kinds a policy can name.
+The AI image's `policy-engine` feature selects the stable plugins one by one, among them JWT and API-key identity, OAuth token exchange and Vault delegation, CIBA approval, the Cedar, CEL, and OPA decision points, and the Valkey session store.
+It leaves out the experimental Limitador rate limiter, the only rate-limit plugin that the policy engine ships.
+A policy that names a plugin kind the build did not compile in fails to load.
+
+== Where the filter sits
+
+The filter judges a request as it reaches the filter, so its position in the chain decides what it sees.
+For inference, `policy` goes before `router` and `load_balancer`.
+It needs no classifier there, because it reads the top-level `model` from the request body.
+
+For MCP, the Praxis AI protocol classifier runs first and writes the `mcp.method` metadata that `policy` uses to pick a route.
+The chain then reads classifier, `policy`, `router`, and `load_balancer`, in that order.
+A policy with only `global` HTTP rules needs no classifier: it authorizes in the request phase and does not buffer the body.
+
+xref:architecture/life-of-a-request.adoc[Life of a request] shows the stages at which the filter runs and the ordering rules for rewriting filters around it.
+
+== The order of an inference request
+
+The filter's code evaluates an inference request in a more detailed order than the sequence of identity, authorization, delegation, data controls, and audit.
+
+Before the body arrives, head admission can already reject a request that is over a rate limit or unauthenticated, as xref:architecture/life-of-a-request.adoc[Life of a request] describes.
+Once the whole body is buffered, the filter checks the request in this order:
+
+* A body larger than `llm.max_request_bytes` gets HTTP 413 with the violation code `llm.body_too_large`, before any authorization rule runs.
+* A body that repeats a JSON object key, including a key that differs only in case, gets HTTP 400 with `llm.duplicate_key`, because backends disagree on which copy wins.
+* A body that carries both a JSON-RPC envelope and a top-level `model` is denied with `llm.ambiguous_entity`, because the filter does not choose between the MCP entity and the inference entity.
+* A model that no `llm:` route selects is denied with `llm.no_route`.
+This check comes before the filter resolves the caller's identity for the route, because an unmatched model has no policy to run.
+* The pre-identity rate limit runs, unless an earlier phase already ran it, and the filter then resolves the identity.
+* The post-identity rate limit runs on the resolved identity.
+* The policy engine runs the route's policy on the `cmf.llm_input` hook, and a denial there ends the request.
+* On allow, the filter attaches the delegated tokens that the policy minted as upstream headers.
+* Request assertions follow delegation, so their strip rules also govern the delegated headers.
+
+A body without a usable top-level `model` takes a separate branch.
+With `llm.require_model` at its default, the filter denies it with `llm.model_missing`.
+A bodyless request such as `GET /v1/models` carries no model, and it runs the policy's HTTP authorization, delegation, and request assertions instead.
+A policy with neither HTTP rules nor request assertions admits such a request on identity alone.
+
+The two rate-limit stages run only for a policy with `rate_limits:`.
+`ratelimit.pre_identity` runs once per request before the first identity resolution, and `ratelimit.post_identity` runs once after the last, before authorization and forwarding.
+In the AI image, a policy cannot use the Limitador limiter for these stages, because the build leaves it out.
+
+An MCP request follows the same shape without the model check: identity, the post-identity rate limit, the route's policy, delegated tokens, and request assertions.
+With `body_access: read_write`, the filter then writes arguments that the policy rewrote back into the forwarded body.
+
+== Inside a policy route
+
+The policy engine organizes a policy by route, and each route runs four phases in order:
+
+* `args` validates and transforms the request inputs before the operation runs.
+* `authorization.pre_invocation` authorizes the operation.
+* `result` transforms the response, for example by redacting or masking fields.
+* `authorization.post_invocation` runs checks once the result is known.
+
+The first `deny` in any phase halts that phase and every later phase, so nothing reaches the backend after a deny in `args` or `authorization.pre_invocation`.
+For an `llm:` route, `pre_invocation` runs on the `cmf.llm_input` hook before the request reaches the model, and `post_invocation` runs on `cmf.llm_output` after the model answers.
+The gateway runs the output hook only in the cases that the data controls below describe.
+
+Inside a phase, the effects run from top to bottom until one denies.
+A `pre_invocation` block mixes predicates, calls to the Cedar, CEL, or OPA decision points, `delegate` steps, `taint` labels, and approval requests, so the policy author sets their order.
+The policy engine documentation recommends cheap gates first and expensive effects last.
+
+=== Identity
+
+Identity resolution is a separate hook, `identity.resolve`, that runs ahead of the route's policy phase.
+It turns verified credentials into the attributes that rules read.
+A request can carry three identities, and each identity plugin fills its own namespace: the end user in `subject.*`, the calling application or OAuth client in `client.*`, and the calling workload in `caller_workload.*`.
+A calling agent identifies itself through the workload identity, with its SPIFFE JWT-SVID.
+
+=== Authorization and delegation
+
+Authorization rules read those attributes in predicates, or they hand the decision to an embedded decision point: Cedar, CEL, or OPA/Rego.
+
+Delegation is an explicit effect, not a side effect of forwarding.
+A `delegate` step in `pre_invocation` mints a downstream credential scoped to the target audience and permissions.
+Placed after the authorization rules, it mints credentials only for callers that passed them.
+In Praxis, the step obtains the credential through OAuth token exchange (RFC 8693) or retrieves it from Vault KV v2, and the filter attaches it to the upstream request.
+When none of the minted tokens forms a valid upstream header, the request fails with HTTP 500 (`policy.delegation_failed`) instead of forwarding the caller's own credential.
+
+== Data controls
+
+Data controls act on request and response content, and in the gateway they depend on `body_access` and on the protocol:
+
+* The default `body_access: read_only` keeps responses streaming.
+With `read_write`, field mutators such as `redact()` and `assign()` rewrite MCP request bodies and responses.
+* Field mutators never rewrite inference bodies, and on allow the upstream receives the original request bytes.
+Rules on `llm:` routes can still inspect the parsed request as `llm.request`, for example its `tools`, `messages`, or `input`, in OPA, CEL, and Cedar `pre_invocation` steps.
+* Inference response content inspection needs `read_write` and a non-streaming JSON response.
+* A host filter can supply trusted response metadata that `cmf.llm_output` evaluates at end of stream, also under `read_only`, without buffering or exposing the response content.
+* Session taint labels carry a fact across calls: a read adds a label, and a later route denies a call while the label is present.
+
+== Audit records
+
+The policy engine knows two kinds of audit record.
+A decision record says how the pipeline ruled on one request.
+An effect record says what a plugin did outside the gateway, such as minting a token at an identity provider.
+The policy engine emits a decision record once per invocation, at its return points, so an allowed, a denied, and a modified request each yield one record.
+Both records are off until configured, and a sink plugin consumes them and decides their format and destination.
+
+[IMPORTANT]
+====
+The stock Praxis AI image registers no audit sink.
+The policy engine's audit logger and its PII scanner are reference examples that are not bundled, and a host must register them like any other host plugin.
+The only policy plugin that the Praxis AI source registers is the experimental token quota plugin, behind a Cargo feature that the standard image does not build.
+A policy that names an unregistered plugin kind fails at startup with an error that names the kind.
+====
+
+Without a sink, a denial is still visible in the `X-Policy-Violation` header of the response and in the filter's debug log messages under the target `policy.filter`.
+
+== Fail-closed defaults and denials
+
+For inference, missing, unlisted, and ambiguous models fail closed by default.
+The settings `llm.require_model` and `llm.require_route`, both on by default, control the missing and the unlisted case.
+
+The denial of an unlisted model comes from the filter, not from the policy engine.
+For the policy engine, a model that no route matches is not governed by any route.
+Setting `llm.require_route: false` admits unlisted models without evaluating them.
+
+Ambiguous does not mean an unclear model name.
+It means a body that carries both a JSON-RPC envelope and a top-level `model`.
+
+For a policy with MCP routes, `require_protocol_metadata`, also on by default, rejects a request that reaches the filter without `mcp.method` metadata.
+The check catches a classifier that is missing from the chain or placed after `policy`.
+
+The filter answers a denial according to the protocol and the stage:
+
+[cols="2,3"]
+|===
+| Outcome | Response
+
+| Identity or transport failure
+| HTTP 401 with `WWW-Authenticate: Bearer`
+
+| MCP policy deny
+| HTTP 200 with a JSON-RPC error envelope, code `-32001`
+
+| HTTP policy deny
+| HTTP 403 by default
+
+| Inference request deny
+| HTTP 403 by default, with an OpenAI-compatible error envelope `+{"error":{"message":"...","type":"policy_violation","code":"..."}}+`
+
+| Missing `mcp.method` metadata
+| HTTP 500
+
+| Oversized inference request
+| HTTP 413 with `llm.body_too_large`
+
+| Repeated JSON object key on an inference policy
+| HTTP 400 with `llm.duplicate_key`
+|===
+
+Each of these responses carries the header `X-Policy-Violation` with the violation code.
+The code names the rule that fired but carries no user data or claims, and the filter source describes it as a stable identifier for audit and SIEM pipelines.

@@ -4,3 +4,4 @@
 ** xref:architecture/life-of-a-request.adoc[Life of a request]
 ** xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters]
 ** xref:architecture/routing-and-backends.adoc[Routing and backends]
+** xref:architecture/policy-evaluation.adoc[Policy evaluation]
