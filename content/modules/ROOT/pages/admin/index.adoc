@@ -1,0 +1,139 @@
+= Platform administration guide
+
+// Sources:
+// why:problem@0add8bb8
+// why:outcome@6429ba79
+// praxis:README.md:11
+// praxis:docs/architecture/overview.md:9-12,59-60
+// praxis:docs/release.md:109-110,149-151
+// praxis:Containerfile:84-90
+// praxis:Cargo.toml:77
+// praxis:SECURITY.md:5-7
+// praxis:docs/operating/configuration.md:65-70,92-95,100-101
+// ai:README.md:9-13,41-49,96-98,157-160,170
+// ai:.github/SECURITY.md:5-11
+// ai:docs/developing/release.md:16-19,135-147
+// ai:docs/getting-started/quickstart.md:10,13-15,19-20
+// ai:docs/operations/README.md:3-4,15-19
+// ai:Containerfile:9-11,154-159
+// ai:Cargo.toml:127,132
+// ai:Cargo.lock:4035-4037
+// ai:server/src/watcher.rs:4-7
+// ai:server/src/reload.rs:237-247,258-287,343-358
+// praxis-ai-core:docs/filters/http/security/policy.md:6,34
+// policy:README.md:12-17
+// grid:README.md:3-6,8,44-45,138-139
+// grid:docs/technical-preview-scope.md:52-60
+
+Your applications call model providers, and each one may hold its own provider key and speak its own provider API.
+An AI gateway between the applications and the providers lets every client keep its API shape, while the gateway selects the backend and applies policy.
+You are the one who runs that gateway.
+This section takes you from a released container image to a gateway that you deploy, secure, observe, size, change, upgrade, and diagnose, starting with the standalone proxy that the gateway is built on.
+At the end, each instance runs a pinned image, and you keep its digest and its enabled features with its configuration.
+That record pays off when a configuration fails to start: an unknown filter at startup usually means that the binary was built without that feature.
+
+Start with xref:admin/deploy-proxy.adoc[Deploy the standalone proxy].
+If you have not run the standalone proxy before, begin one step earlier with xref:overview/first-run.adoc[First run: proxy your first request], a two-container tutorial whose commands the deployment page builds on.
+
+== What you run
+
+Praxis is a Rust-based framework for building proxy servers.
+Every behavior in Praxis is a filter: routing, load balancing, and rate limiting are all filters, and each request passes through a pipeline of them.
+The Praxis release publishes the standalone proxy server, `praxis`, as a container image.
+
+Praxis AI is an AI gateway built on Praxis.
+It routes model requests to providers by API format or model, translates between provider APIs, and carries agent traffic.
+Praxis supplies the gateway's runtime, listeners, TLS, load balancing, and filter framework, and Praxis AI adds the AI filters and its own server, `praxis-ai`.
+
+The Praxis Policy Engine decides who may call which tool, what data comes back, and where that data may go next.
+The gateway's `policy` filter runs the engine inside the gateway process, so this section deploys no separate policy service.
+
+The AI Grid Network (AGN) connects the providers that serve models across Kubernetes clusters, cloud services, and external APIs.
+It discovers participating sites, tracks which providers are available, and publishes routing state, from which each Praxis AI gateway selects a provider for every request.
+AGN is a control plane: it prepares that routing state and stays outside the request path.
+It is a technical preview.
+
+== Pages in this section
+
+The pages follow the order in which the parts build on each other.
+You deploy the standalone proxy first, because Praxis supplies the listeners, TLS, and load balancing that the gateway runs on, and the gateway page follows the same steps with the gateway image.
+You deploy the AI gateway second.
+Its image starts `praxis-ai` instead of `praxis`, with its own health port and its own configuration reload, so the later pages name each place where the two instances behave differently.
+The operations pages come next, and their commands continue from the containers that the two deployment pages start.
+
+xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]:: Pin the Praxis image, validate a configuration with that image, publish only the proxy port, and check each stage of the startup.
+xref:admin/deploy-gateway.adoc[Deploy the AI gateway]:: Choose the standard or the experimental image, add the health listener that the image's health check probes, then validate the configuration, start the gateway, and send a first request.
+xref:admin/tls.adoc[TLS and mTLS]:: Terminate TLS from clients on a listener, open TLS to backends from a cluster, require client certificates, and test a certificate chain from the client side.
+xref:admin/health-observability.adoc[Health and observability]:: Read the health and metrics listener, the management API, and the logs, learn what each signal leaves out, and add access logs and a time-to-first-token histogram to the gateway.
+xref:admin/capacity.adoc[Capacity planning]:: Find the limits that decide how much traffic one instance carries, such as file descriptors, concurrent requests, and body sizes, and read the signals that show how close an instance runs to each.
+xref:admin/persistence.adoc[Persistence and recovery]:: Learn where the gateway keeps Responses and Conversations state, how long it keeps it, and which failures lose it, then keep a SQLite store on a Podman volume.
+This page needs the experimental image.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle]:: Validate a change with the image that you deploy, apply it through the file watcher, confirm the reload in the log, and know which changes need a restart.
+xref:admin/upgrades.adoc[Upgrades and version compatibility]:: Read the versions that an image carries, and move a deployment to a new release with validation and a rollback point.
+xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)]:: Follow the AGN flow on existing Kubernetes clusters: what the control plane decides, what you supply, and the limits of the preview.
+xref:admin/diagnose.adoc[Diagnose a failing gateway]:: Work from a symptom to the layer that caused it, from the client through the listener, the filters, the policy, and the backend to managed state and its store.
+
+== What this section owns
+
+The gateway configurer decides what a configuration says: its routes, providers, credentials, and policies.
+This section owns how that configuration reaches a running instance, and every change that needs a restart, a rollout, or a certificate.
+
+Both servers watch their configuration file and reload their filter pipelines when it changes, without a restart.
+Adding or rebinding a listener and turning TLS on or off take effect only after a restart.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists which changes a reload applies on each server.
+If you also write the configuration, the Gateway configuration guide explains what the settings mean.
+
+== Images and build profiles
+
+In this section, the standalone proxy and the gateway run from released container images on GitHub Container Registry (GHCR), pinned by their version tags.
+For Praxis AI, the container image is the supported release artifact, and its workspace crates are not published to crates.io.
+
+[cols="1,2,2"]
+|===
+| Instance | Image | Used on
+
+| Standalone proxy
+| `ghcr.io/praxis-proxy/praxis:{praxis-version}`
+| xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and the operations pages
+
+| AI gateway, standard
+| `ghcr.io/praxis-proxy/ai:{ai-version}`
+| xref:admin/deploy-gateway.adoc[Deploy the AI gateway] and the operations pages
+
+| AI gateway, experimental
+| `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`
+| xref:admin/persistence.adoc[Persistence and recovery], and the parts of capacity planning and diagnosis that concern managed state
+|===
+
+The standard gateway image builds the `full` feature set, which leaves out managed Responses, the agentic loop, and the stores.
+The experimental image adds the experimental OpenAI features, among them Responses, Conversations, the agentic loop, and MCP tools, together with the SQLite and PostgreSQL store backends.
+It adds no other experimental filters.
+Each run that publishes a standard image also publishes a FIPS variant under the same tags with a `-fips` suffix, and the deployment, TLS, and upgrade pages cover it.
+The upstream quickstart states that the gateway image is built for `linux/amd64`, so other hosts need AMD64 emulation in the container runtime.
+
+The two images do not run the same Praxis code.
+The gateway image is built from a snapshot of the Praxis `main` branch at commit `{praxis-ai-core-commit-short}`, not from the Praxis {praxis-version} release.
+It embeds Praxis Policy Engine {ai-ppe-version}, while the standalone release pins Policy Engine {praxis-ppe-version}.
+xref:admin/upgrades.adoc[Upgrades and version compatibility] shows how to read the versions that each image carries.
+
+== Containers first, Kubernetes only for AGN
+
+Every page in this section runs the standalone proxy and the gateway as containers with `podman`.
+The Praxis AI README notes that Podman can pull the released image, and the upstream quickstart notes that Podman takes the same arguments as the commands shown there.
+
+This section gives no Kubernetes manifests for Praxis or Praxis AI.
+If you run them on Kubernetes, use your platform's own deployment mechanism.
+Whatever the mechanism, the Praxis AI operations checklist asks you to get a guide working first and then carry its exact binary, configuration, credentials, and backend assumptions into the deployment.
+
+Kubernetes appears only on xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)], because AGN runs on Kubernetes clusters.
+Its operator and its gateways install as separate Helm releases.
+That page documents the AGN flow on existing clusters and is not an executed walkthrough.
+
+== Support status
+
+Praxis AI is alpha software: its APIs, configuration, and operational behavior may change before `v1.0.0`.
+Its security policy gives security updates only to the latest patch release of the current minor line.
+The Praxis security policy lists every 0.x release as unsupported (Alpha).
+During its technical preview, AGN makes no general migration guarantee.
+
+xref:overview/versions-and-support.adoc[Versions and support] explains the independent release lines, the release skew between the two images, and the support status of each product.

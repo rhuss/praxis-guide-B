@@ -10,7 +10,7 @@
 ** xref:architecture/policy-evaluation.adoc[Policy evaluation]
 ** xref:architecture/state-and-agents.adoc[State and agent traffic]
 ** xref:architecture/deployment-topologies.adoc[Deployment topologies]
-* Platform administration guide
+* xref:admin/index.adoc[Platform administration guide]
 ** xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]
 ** xref:admin/deploy-gateway.adoc[Deploy the AI gateway]
 ** xref:admin/tls.adoc[TLS and mTLS]
