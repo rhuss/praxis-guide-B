@@ -3,6 +3,7 @@
 // Sources:
 // praxis:docs/operating/capacity-planning.md:3-10,12-16,22-32,34-36,37-44,45-48,52-61,63-67,69-71,75-84,86-89,91-92,98-102,111-113,120-121,124-126,130-137,138-142,145-146
 // praxis:docs/operating/configuration.md:92-112,366-375,381,385-391,393-398,408-411,503-510,520-539,541-567,571-574,624-626,635-648,649-656,660-673,813-841
+// praxis:examples/configs/operations/file-descriptor-limits.yaml:17,21,25,31,48
 // praxis:docs/operating/diagnostics.md:137-151
 // praxis:docs/operating/observability.md:200-212,260-274,276-290,360-366
 // praxis:docs/architecture/body-buffering.md:8-10,12-23,27-30
@@ -19,7 +20,7 @@
 // praxis-ai-core:docs/filters/README.md:162-164
 // praxis-ai-core:crates/core/src/server/pingora.rs:34-35,50-51,69-73
 // praxis-ai-core:crates/server/src/server.rs:1235-1250,1273-1290
-// praxis-ai-core:crates/filter/src/pipeline/mod.rs:315-328
+// praxis-ai-core:crates/filter/src/pipeline/mod.rs:315-328,1132-1135
 // praxis-ai-core:crates/protocol/src/http/pingora/health/pingora_glue.rs:231-247
 // ai:docs/operations/capacity-planning.md:3-9,20-30,37-39,43-52,56-58,62-66,70-74,77-80
 // ai:docs/operations/README.md:36-41
@@ -192,7 +193,7 @@ A connection that never finishes its request headers is held until the Pingora h
 Both configuration references list the `runtime` settings of this table and the listener settings `max_connections` and `downstream_keepalive_timeout_ms` as restart-only.
 A reload does not apply them, and xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists which of the two servers logs a warning for each.
 
-The upstream example {praxis-blob}/examples/configs/operations/file-descriptor-limits.yaml[`file-descriptor-limits.yaml`] uses all of these settings on the standalone proxy.
+The upstream example {praxis-blob}/examples/configs/operations/file-descriptor-limits.yaml[`file-descriptor-limits.yaml`] sets `max_open_files`, `shed_on_fd_pressure`, the runtime `max_connections`, `downstream_keepalive_timeout_ms`, and a cluster `idle_timeout_ms` on the standalone proxy.
 The {ai-blob}/examples/configs/file-descriptor-limits.yaml[Praxis AI example of the same name] sizes a metered gateway.
 
 == Buffered and streamed bodies
@@ -226,7 +227,7 @@ A configured `downstream_read_timeout_ms` can end a stalled read sooner.
 
 The gateway differs in two places:
 
-* Its Praxis snapshot rejects a configuration in which a pipeline buffers request bodies and a finite `max_request_bytes` exceeds `max_buffer_bytes`.
+* Its Praxis snapshot rejects a configuration in which a pipeline statically buffers request bodies (`StreamBuffer`) and a finite `max_request_bytes` exceeds `max_buffer_bytes`.
 Startup, validation, and reload all reject that combination.
 The standalone proxy has no such check.
 * On a listener that can reach the `openai_agentic_loop` filter of the experimental image, `praxis-ai` lowers two limits.
@@ -382,7 +383,7 @@ When that value exceeds the hard limit of a rootless user, Podman applies the us
 == Set the descriptor limit of a container
 
 Praxis raises its soft limit only as far as the hard limit, so a hard limit below your budget has to be raised where the container starts.
-The upstream capacity guide raises it per container with `--ulimit nofile=65536:65536`.
+For containerd and Docker, the upstream capacity guide raises it per container with `--ulimit nofile=65536:65536`.
 With Podman, `--ulimit` is an option of `podman run`, so these steps remove the gateway container and create it again with the option.
 
 . Set the limit that your budget needs, in place of `<descriptor-limit>`:
