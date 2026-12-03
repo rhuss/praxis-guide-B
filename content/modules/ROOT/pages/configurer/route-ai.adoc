@@ -1,0 +1,657 @@
+= Route model traffic
+
+// Sources:
+// ai:docs/guides/routing.md:3-5,22-24,42-51,55-59,74-76,80-83
+// ai:docs/filters/routing/model_to_provider.md:10,12,14,18,26-33
+// ai:filters/src/inference/model_to_provider.rs:207-216,245-248,340-360,372-381
+// ai:examples/configs/model-to-provider.yaml:15-43
+// ai:examples/configs/openai/responses/model-rewrite.yaml:1-2,14-22,35-46
+// ai:examples/configs/openai/operation-classifier.yaml:3-5,28-36,46-49,75-78,128-166,193-205,259-266
+// ai:examples/configs/mcp-classifier-routing.yaml:3-14,24-48
+// ai:docs/filters/routing/intelligent_route.md:7-15
+// ai:docs/filters/routing/provider_route.md:6,10,21
+// ai:docs/filters/README.md:15-17,35-40
+// ai:examples/configs/anthropic/messages-to-openai.yaml:1-28,30-79
+// ai:examples/configs/anthropic/messages-to-openai-vllm.yaml:12-13,26-31,63-66,88-96,151-153
+// ai:docs/filters/apis/anthropic_messages_request.md:6,12,14
+// ai:docs/filters/apis/anthropic_messages_to_chat_completions.md:6,10,12,14
+// ai:docs/guides/anthropic.md:3-4,90-93
+// ai:docs/getting-started/choose-client-and-provider.md:19-21,25,27-28
+// ai:examples/configs/inference/fallback-with-provider-translation.yaml:1-8,29-37,47-74,86,95-103
+// ai:examples/configs/inference/fallback-with-translation.yaml:1-2
+// ai:docs/filters/apis/openai_chat_completions_streaming_selector.md:6,10
+// ai:docs/guides/managed-responses.md:3-7,33,39-42
+// ai:apis/Cargo.toml:109-114
+// ai:filters/src/register.rs:43-67,131-149,249-262,317-324,347-363,397-409,412-438,480-523
+// ai:docs/features.md:78-83,103,120-125
+// ai:docs/developing/release.md:135-142
+// ai:Containerfile:9-11,154-159
+// ai:server/Cargo.toml:24-27,58-59
+// ai:server/src/default.yaml:11-14
+// ai:server/src/main.rs:64-68
+// ai:server/src/commands.rs:14-19,35-66
+// ai:server/src/pipelines.rs:873-891
+// ai:docs/getting-started/quickstart.md:11-15,55-57,61-63,69-78,81-87
+// praxis-ai-core:examples/configs/traffic-management/iterative-request-router-failover.yaml:21-56
+// praxis-ai-core:docs/filters/http/traffic_management/iterative_request_router.md:8,12,14,29-32,52-62
+// praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:62,76
+// praxis-ai-core:docs/filters/http/traffic_management/router.md:10
+// praxis-ai-core:docs/filters/branch-chains.md:108-110,152-158,170-171
+// praxis-ai-core:crates/filter/src/pipeline/checks.rs:317-349,383-389
+// praxis-ai-core:crates/filter/src/registry.rs:412-419,606-611
+// praxis-ai-core:crates/core/src/config/validate/cluster/health_check.rs:312-319
+// praxis-ai-core:crates/core/src/config/validate/cluster/endpoints.rs:163-175
+// praxis-ai-core:docs/operating/configuration.md:142-146
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+
+This page configures the Praxis AI gateway to pick a backend for each model request.
+You write three configurations and validate each one with the gateway image.
+The first maps a client-facing model name to a backend and rewrites the model in the request.
+The second translates Anthropic Messages requests for a backend that serves only Chat Completions.
+The third moves a request to a second backend when the first one answers with an error.
+
+The steps continue from xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+There, the container `praxis-ai` runs the standard image `ghcr.io/praxis-proxy/ai:{ai-version}` and reads its configuration from the directory `praxis-ai-config`, mounted at `/etc/praxis`.
+xref:architecture/routing-and-backends.adoc#routing-ai-traffic[Routing AI traffic] explains how the AI filters select a cluster.
+xref:configurer/route-http.adoc[Route HTTP traffic] covers the `router` and `load_balancer` filters that every route on this page ends in.
+
+== Choose the filter that selects the backend
+
+Routing in Praxis AI selects where a request goes and may rewrite the model in the request body.
+It does not translate the protocol, which takes an adapter filter in the same chain.
+Pick the selector from what decides the backend:
+
+[cols="2,2,3"]
+|===
+| The backend depends on | Filter | How it selects
+
+| The path, the host, or the headers
+| `router`
+| Matches the request against its routes, as in xref:configurer/route-http.adoc[Route HTTP traffic].
+
+| The API format
+| `ai_operation`, then a `router` per branch
+| Classifies the operation from the request head.
+Each branch handles one application protocol, such as `openai_chat_completions` or `anthropic_messages`.
+
+| The model, from a fixed list
+| `model_to_provider`
+| Maps an exact model and path to a cluster.
+Writes the provider's model name into the body.
+
+| The model, from a changing provider catalog
+| `intelligent_route`
+| Selects a cluster from a validated routing snapshot that another component produces.
+
+| The MCP tool name
+| `mcp`, then `router`
+| Promotes the tool name from the JSON-RPC body to an internal header.
+`router` routes match that header.
+|===
+
+Give each `load_balancer` one selector.
+The Praxis AI routing guide places `model_to_provider` before the `load_balancer` with no competing router, and validation enforces the rule.
+When two different cluster-selecting filters, such as `router` and `model_to_provider`, precede the same load balancer, validation fails.
+The error names the rule: `pipeline contains multiple cluster-selecting filters before load_balancer`.
+
+This page does not configure `intelligent_route`, because it needs a routing snapshot from a producer that owns candidate ordering, admission, and scoring.
+For that setup, the upstream {ai-blob}/docs/guides/routing.md[routing guide] orders the chain as `model_to_header`, `intelligent_route`, any selected-provider adapters, and then `credential_inject` and endpoint selection.
+
+`provider_route` is not a general backend selector.
+It maps a selection that an edge gateway made with `intelligent_route` to a private backend cluster on the provider side.
+Its listener requires downstream mTLS, and `peer_identity_trust` must run before it.
+
+[#pick-the-image]
+== Pick the image
+
+Every route that this page configures runs on the standard image.
+Filters that parse, manage, or translate OpenAI Responses requests run only on the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`.
+
+[cols="3,3,1"]
+|===
+| Route | Filters | Image
+
+| Native forwarding of Chat Completions, Anthropic Messages, or Responses requests
+| `router`, `headers`, `load_balancer`
+| Standard
+
+| Selection by API format, model, or MCP tool name
+| `ai_operation`, `model_to_provider`, `intelligent_route`, `mcp`
+| Standard
+
+| Anthropic Messages to Chat Completions
+| `anthropic_messages_request`, `anthropic_messages_to_chat_completions`, `anthropic_messages_to_chat_completions_stream`
+| Standard
+
+| Explicit fallback to a second backend
+| `iterative_request_router`
+| Standard
+
+| Responses validation, managed Responses, and Responses to Chat Completions
+| `openai_responses_request`, `openai_responses_proxy`, `openai_stream_events`, `openai_responses_to_chat_completions`
+| Experimental
+|===
+
+The standard image compiles the feature set `full`, which does not contain the `openai-responses` feature that registers the Responses filters.
+The experimental image adds the experimental OpenAI groups and the SQLite and PostgreSQL stores, and no other experimental filters.
+Some adapters are in neither image.
+Anthropic Messages for Vertex AI (`anthropic_messages_to_vertexai_anthropic`), for example, needs a source build with the `vertex-anthropic-filter` feature.
+
+A configuration that names a filter the image lacks fails validation with `unknown filter type`.
+Validate with the image that you deploy, because a file that passes on the experimental image can fail on the standard one.
+A passing validation proves that the filters are registered and that the static checks hold.
+It does not prove that a backend speaks the protocol, that a credential works, or that a model exists.
+
+[#map-a-model-to-a-backend]
+== Map a model to a backend
+
+A model mapping lets clients keep one model name while you decide which backend serves it, and under which name.
+The upstream model-rewrite example describes the case: a client sends an OpenAI model name, and the gateway forwards a locally hosted model instead.
+Its alias table maps `gpt-4.1-mini` to `qwen-2.5-72b`.
+`model_to_provider` does the same on the standard image.
+
+Each entry under `models` has four fields.
+`model` is the exact client model, and `paths` lists the exact paths that the entry applies to.
+`upstream` names an existing load balancer cluster, and `target_model` is the provider's name for the model.
+The filter works as follows:
+
+* On an exact model and path match, it selects the entry's cluster and writes `target_model` into the JSON body.
+* Every other request keeps its body and goes to the `fallback_upstream` cluster.
+Without `fallback_upstream`, the filter selects no cluster for these requests, and the load balancer still needs one to forward them.
+* `fallback_upstream` handles only requests that match no entry.
+It does not retry a failed mapped request on another backend.
+* A model appears in one entry only, so list all its paths in that entry.
+* The filter refuses a body on a mapped path that repeats its top-level `model` field, with status 400.
+* The filter does not restore the client-facing model in responses.
+A backend that echoes the model it served returns `target_model` to the client.
+* The `load_balancer` that follows owns endpoint selection, health checks, and retries.
+
+. Write the file `praxis-ai-config/model-route.yaml` with this content:
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [mapped-model]
+
+filter_chains:
+  - name: mapped-model
+    filters:
+      - filter: model_to_provider
+        fallback_upstream: default-backend
+        models:
+          - model: gpt-4.1-mini
+            upstream: qwen-backend
+            target_model: qwen-2.5-72b
+            paths:
+              - /v1/chat/completions
+      - filter: load_balancer
+        clusters:
+          - name: qwen-backend
+            endpoints:
+              - "10.0.0.31:8000"
+          - name: default-backend
+            endpoints:
+              - "10.0.0.32:8000"
+----
++
+Replace the endpoints with the addresses of your Chat Completions backends, and `qwen-2.5-72b` with the model name that the `qwen-backend` cluster serves.
+The file differs from the upstream example {ai-blob}/examples/configs/model-to-provider.yaml[`model-to-provider.yaml`] in three places:
++
+* `admin.metrics_address` and the listener address `0.0.0.0:8080` come from the deploy page.
+The image's health check probes the first, and the published port reaches the second.
+* The mapping applies to `/v1/chat/completions` with the model names of the upstream model-rewrite example.
+The upstream file maps a Messages model on the two Messages paths instead.
+* The clusters use RFC 1918 addresses instead of loopback, so the file needs no `insecure_options` block.
+Validation rejects loopback, link-local, and cloud metadata endpoints unless `insecure_options.allow_private_endpoints` is set, while RFC 1918 addresses pass.
+
+. Validate the file with the image that you deploy.
+On failure, the command prints `invalid configuration:` with the error and exits with code 1, and <<when-a-check-fails>> names the fix for common messages.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/model-route.yaml
+----
+// expect: exit 0
+
+. Start the gateway with the file.
+If the container `praxis-ai` from the deploy page still runs, remove it first with `podman rm -f praxis-ai`.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/model-route.yaml
+----
++
+Check: the health endpoint answers with ok.
+Repeat the check if it runs before startup finishes.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send a Chat Completions request for the client-facing model.
++
+Check: `curl` exits with code 0, and the response does not contain `gpt-4.1-mini`.
+The backend of `qwen-backend` received `qwen-2.5-72b`, and a backend that echoes the model returns that name.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "gpt-4.1-mini", "messages": [{"role": "user", "content": "Hello"}]}'
+----
+// expect: exit 0 and not-contains "gpt-4.1-mini"
++
+A request for any other model goes to `default-backend` with its body unchanged.
+
+== Route by API format or by MCP tool name
+
+Both selectors classify the request first and route on the result, and both run on the standard image.
+The listings are excerpts of upstream examples, so add the listener, the admin block, and your clusters before you validate them.
+
+=== By API format
+
+The `ai_operation` filter classifies a request from its method, its normalized path, and its protocol headers, and publishes the application protocol as a filter result.
+It can also write the result to headers, here `x-praxis-ai-application-protocol` and `x-praxis-ai-operation`.
+It writes them in the request-head phase as pending mutations, so a `router` does not see them while it matches.
+Branch on the published result with `branch_chains` instead, as this excerpt of the upstream {ai-blob}/examples/configs/openai/operation-classifier.yaml[`operation-classifier.yaml`] example does:
+
+[source,yaml]
+----
+filter_chains:
+  - name: operation-pipeline
+    filters:
+      - filter: ai_operation
+        headers:
+          application_protocol: x-praxis-ai-application-protocol
+          operation: x-praxis-ai-operation
+        branch_chains:
+          - name: chat-completions
+            on_result:
+              filter: ai_operation
+              key: application_protocol
+              result: openai_chat_completions
+            chains:
+              - name: chat-chain
+                filters:
+                  - filter: router
+                    routes:
+                      - path_prefix: "/"
+                        cluster: "chat-backend"
+            rejoin: shared_load_balancer
+          - name: anthropic-messages
+            on_result:
+              filter: ai_operation
+              key: application_protocol
+              result: anthropic_messages
+            chains:
+              - name: anthropic-chain
+                filters:
+                  - filter: router
+                    routes:
+                      - path_prefix: "/"
+                        cluster: "anthropic-backend"
+            rejoin: shared_load_balancer
+
+      # Default: anything that did not branch, classified or not.
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: "responses-backend"
+
+      - name: shared_load_balancer
+        filter: load_balancer
+        clusters:
+          # One entry each for responses-backend, chat-backend,
+          # and anthropic-backend.
+----
+
+* A branch fires when the `application_protocol` result of `ai_operation` has the value in `on_result`, and its chain runs its own `router`.
+* Branches run in order, and the first match with a rejoin other than `next` ends the evaluation.
+* `rejoin: shared_load_balancer` resumes at the filter entry with `name: shared_load_balancer`, so a branched request skips the default router.
+* A request that takes no branch, classified or not, reaches the default router.
+Whether such a request is rejected or sent to a fallback backend is a routing decision that the classifier leaves to your configuration.
+
+=== By MCP tool name
+
+The `mcp` filter parses the JSON-RPC body of an MCP request and promotes the method and the tool name to internal `x-praxis-mcp-*` headers.
+A `router` that follows matches the tool name with `headers`, and header hygiene strips the internal headers before the request goes upstream.
+This excerpt of the upstream {ai-blob}/examples/configs/mcp-classifier-routing.yaml[`mcp-classifier-routing.yaml`] example sends two tools to their own clusters and every other MCP request to a default cluster:
+
+[source,yaml]
+----
+- filter: mcp
+  max_body_bytes: 65536
+  on_invalid: reject
+  header_validation:
+    mismatch: reject
+    missing: synthesize
+  headers:
+    method: x-praxis-mcp-method
+    name: x-praxis-mcp-name
+    kind: x-praxis-mcp-kind
+    protocol_version: x-praxis-mcp-protocol-version
+    session_present: x-praxis-mcp-session-present
+
+- filter: router
+  routes:
+    - path_prefix: "/"
+      headers:
+        x-praxis-mcp-name: "get_weather"
+      cluster: "weather-tools"
+    - path_prefix: "/"
+      headers:
+        x-praxis-mcp-name: "get_calendar"
+      cluster: "calendar-tools"
+    - path_prefix: "/"
+      cluster: "default-mcp"
+----
+
+`missing: synthesize` accepts MCP clients that send no `Mcp-Method` or `Mcp-Name` headers and synthesizes those headers from the body for the backend.
+The filter still rejects a header that contradicts the body.
+For traffic that is not MCP, such as the old SSE transport, the upstream example names `on_invalid: continue` and `header_validation.missing: ignore` instead.
+
+== Translate Anthropic Messages to Chat Completions
+
+A translated route lets a client that speaks Anthropic Messages use a backend that serves only OpenAI Chat Completions.
+The upstream Anthropic recipe prefers a native Messages backend whenever it serves the operations you need.
+It uses translation only for a backend that serves Chat Completions alone.
+The translation filters are part of the standard image.
+
+The chain runs these filters in order:
+
+`anthropic_messages_request`:: Processes the body of `POST /v1/messages` once and publishes its facts.
+With `on_invalid: reject`, it refuses a missing or malformed body with an Anthropic-compatible client error.
+`anthropic_messages_to_chat_completions`:: Rewrites the request body to Chat Completions, and a non-streaming response back to Anthropic Messages.
+It removes `anthropic-version` and both Anthropic credential headers, `x-api-key` and `Authorization`, before the request reaches the backend.
+`anthropic_messages_to_chat_completions_stream`:: Converts a streamed Chat Completions response back to Anthropic server-sent events.
+Its `response_conditions` limit it to responses with the content type `text/event-stream`.
+`path_rewrite`:: Rewrites the path `/v1/messages` to `/v1/chat/completions`.
+The anchored pattern leaves `/v1/messages/count_tokens` and other paths unchanged.
+`router` and `load_balancer`:: Send the request to the Chat Completions backend.
+The router matches the rewritten path.
+
+The translation has limits that clients notice:
+
+* It is strict by default.
+A request with prompt caching markers (`cache_control`) or extended thinking (`thinking`) fails with status 400 at the gateway.
+`allow_lossy_features` on the translation filter lists features to drop instead.
+The gateway reports each drop with a warning log, a counter, and an `x-degraded-features` response header.
+The upstream filter documentation notes that Claude Code always sends `cache_control` and `thinking`.
+* The translation rejects document blocks and non-empty citations with status 400.
+* `/v1/messages/count_tokens` has no Chat Completions equivalent, so a backend that serves only Chat Completions answers it with 404.
+* The backend receives no credential from the client.
+If it needs a key, add a `credential_injection` filter for its cluster.
+
+. Write the file `praxis-ai-config/messages-to-chat.yaml` with this content:
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: anthropic-gateway
+    address: "0.0.0.0:8080"
+    filter_chains: [anthropic-transform]
+
+filter_chains:
+  - name: anthropic-transform
+    filters:
+      - filter: anthropic_messages_request
+        on_invalid: reject
+
+      - filter: anthropic_messages_to_chat_completions
+        max_body_bytes: 1048576
+
+      - filter: anthropic_messages_to_chat_completions_stream
+        max_partial_event_bytes: 10485760
+        max_tool_blocks: 10000
+        response_conditions:
+          - when:
+              headers:
+                content-type: "text/event-stream"
+
+      - filter: path_rewrite
+        replace:
+          pattern: "^/v1/messages$"
+          replacement: "/v1/chat/completions"
+        conditions:
+          - when:
+              path_prefix: "/v1/messages"
+
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: "chat-completions-backend"
+
+      - filter: load_balancer
+        clusters:
+          - name: "chat-completions-backend"
+            endpoints:
+              - "10.0.0.41:8000"
+----
++
+Replace the endpoint with the address of your Chat Completions backend.
+The file differs from the upstream example {ai-blob}/examples/configs/anthropic/messages-to-openai.yaml[`messages-to-openai.yaml`] in three places:
++
+* `admin.metrics_address` and the listener address `0.0.0.0:8080` come from the deploy page.
+* `on_invalid: reject` comes from the upstream example `messages-to-openai-vllm.yaml`.
+The base example sets `continue`, which forwards an invalid body for the backend to answer.
+* The cluster uses an RFC 1918 address instead of loopback, so the file needs no `insecure_options` block.
+
+. Validate the file with the image that you deploy.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/messages-to-chat.yaml
+----
+// expect: exit 0
+
+To run the route, start the gateway as in <<map-a-model-to-a-backend>>, with `-c /etc/praxis/messages-to-chat.yaml`.
+The backend then receives `POST /v1/chat/completions`, and the client still gets an Anthropic Messages object.
+
+== Fall back to a second backend
+
+A request that fails on one backend does not move to another backend on its own.
+`fallback_upstream` takes only requests that match no model mapping.
+A cluster without a `retry_policy` retries connect failures for idempotent methods only, so it does not retry the `POST` of an inference request.
+xref:architecture/routing-and-backends.adoc#fallback-and-failover[Fallback and failover] compares these mechanisms.
+To send a failed request to a second backend, configure the move explicitly with `iterative_request_router`.
+
+`iterative_request_router` runs named steps.
+Each step has its own filters and makes its own upstream call, and each step starts from the original client request.
+The fallback step therefore sends what the client sent, not what the first step forwarded.
+The step's `on_result` rules decide what follows: `next` moves to another step, and `done` returns the current response to the client.
+A `status` rule matches the response status, and the filter reports a transport failure as 502 and an expired deadline as 504.
+Praxis marks the filter experimental and leaves it out of its default build.
+The Praxis AI build compiles it in, so the standard image has it.
+
+Put `openai_chat_completions_streaming_selector` in every step that may end a Chat Completions request.
+It selects the streaming transport when the client sets `"stream": true`, and it leaves the body unchanged.
+
+[WARNING]
+====
+`timeout_ms` is an end-to-end deadline for the whole `iterative_request_router`, with a default of 30000 milliseconds.
+It also cuts a streamed final response, such as a long model stream, when it expires.
+Raise it for routes whose streams outlive the default.
+`step_timeout_ms` defaults to `timeout_ms`.
+====
+
+. Write the file `praxis-ai-config/fallback.yaml` with this content:
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [inference-failover]
+
+filter_chains:
+  - name: inference-failover
+    filters:
+      - filter: iterative_request_router
+        initial_step: primary
+        steps:
+          - name: primary
+            filters:
+              - filter: openai_chat_completions_streaming_selector
+              - filter: router
+                routes:
+                  - path_prefix: "/"
+                    cluster: primary-chat
+              - filter: load_balancer
+                clusters:
+                  - name: primary-chat
+                    endpoints:
+                      - "10.0.0.51:8000"
+            on_result:
+              - status: [429, 502, 503, 504]
+                next: fallback
+              - default: true
+                done: true
+
+          - name: fallback
+            filters:
+              - filter: openai_chat_completions_streaming_selector
+              - filter: router
+                routes:
+                  - path_prefix: "/"
+                    cluster: fallback-chat
+              - filter: load_balancer
+                clusters:
+                  - name: fallback-chat
+                    endpoints:
+                      - "10.0.0.52:8000"
+            on_result:
+              - default: true
+                done: true
+----
++
+The step `primary` forwards every request to `primary-chat`.
+When that backend answers with 429, 502, 503, or 504, the step `fallback` sends the original request to `fallback-chat`.
+Any other response goes back to the client.
+Both steps forward the body unchanged, so both backends must speak Chat Completions and serve the model that the client requests.
++
+The file takes its two-step shape from the Praxis example {praxis-ai-core-blob}/examples/configs/traffic-management/iterative-request-router-failover.yaml[`iterative-request-router-failover.yaml`].
+The status list and the streaming selector come from the Praxis AI example {ai-blob}/examples/configs/inference/fallback-with-provider-translation.yaml[`fallback-with-provider-translation.yaml`], whose fallback step translates the request to Anthropic Messages instead.
+That example reads its routing overlay from a synthetic test fixture and holds fixture keys in its YAML.
+Its comments say to replace both for deployments.
+
+. Validate the file with the image that you deploy.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/fallback.yaml
+----
+// expect: exit 0
+
+== Routes for the Responses API
+
+Native forwarding of Responses requests runs on the standard image, as the first request of the deploy page shows.
+To validate requests, keep history, persist state, or translate Responses to Chat Completions at the gateway, the chain needs the experimental `openai-responses` filters.
+Of the two images, only `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` contains them.
+A later page of this guide composes that pipeline.
+
+[WARNING]
+====
+The upstream managed Responses guide calls its complete pipeline a single-owner loopback lab.
+The pipeline has no ingress authentication, and the guide says not to expose it as a multi-tenant service without authenticated owner scoping.
+====
+
+Check the feature note of an upstream example before you copy it:
+
+* {ai-blob}/examples/configs/openai/responses/model-rewrite.yaml[`model-rewrite.yaml`] states in its second line that it requires `openai-responses`, but its build instructions name the standard build `cargo build -p praxis-ai-proxy`.
+Its chain uses `openai_responses_request`, so the standard image rejects it with `unknown filter type: 'openai_responses_request'`.
+For a model rewrite on the standard image, use `model_to_provider` as in <<map-a-model-to-a-backend>>.
+* `fallback-with-translation.yaml` requires `openai-responses`.
+For a fallback on the standard image, start from `fallback-with-provider-translation.yaml`.
+
+To validate a Responses route, run the validation with the experimental image.
+Replace `<file>` with the name of your configuration file in `praxis-ai-config`:
+
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  --validate -c /etc/praxis/<file>
+----
+
+[#when-a-check-fails]
+== When a check fails
+
+`--validate` prints its errors after `invalid configuration:`.
+Pipeline errors follow `pipeline validation failed for listener '<name>':`.
+
+[cols="2,3"]
+|===
+| Message | What to change
+
+| `unknown filter type: '<name>'`
+| The image was built without the filter.
+For a Responses filter, validate and run with the experimental image.
+For a filter in neither image, see <<pick-the-image>>.
+
+| `pipeline contains multiple cluster-selecting filters before load_balancer`
+| Two selectors precede one load balancer.
+Keep one of them, for example by removing the `router` in front of `model_to_provider`.
+
+| `cluster-selecting filter references cluster '<name>' which is not defined in the load_balancer configuration`
+| An `upstream`, a `fallback_upstream`, or a route names a cluster that the load balancer does not define.
+Add the cluster to the `load_balancer`, or correct the name.
+
+| `model_to_provider: duplicate model '<model>'`
+| Two entries map the same model.
+Merge them into one entry that lists all paths.
+
+| `model_to_provider: path '<path>' must be an absolute path without query or fragment`
+| Write the path with a leading slash and without `?` or `#`.
+
+| `resolves to a sensitive address; set insecure_options.allow_private_endpoints: true to allow`
+| An endpoint is a loopback, link-local, or cloud metadata address, or a name such as `localhost`.
+Use the backend's routable address.
+The upstream examples set the flag because their backends listen on loopback.
+|===
+
+== Where next
+
+* xref:architecture/routing-and-backends.adoc[Routing and backends] explains the selectors, health-aware endpoint choice, and why naming several backends does not make one take over.
+* xref:admin/config-lifecycle.adoc#apply-a-change-to-the-ai-gateway[Apply a change to the AI gateway] applies a validated file to the running gateway.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a failing request to the layer that caused it.
+
+Further pages continue from here:
+
+* Provider credentials covers keys that the gateway injects, such as a backend key for the translated route.
+* State and tool exchanges covers managed Responses on the experimental image.
+* Tune traffic covers retry policies, timeouts, and endpoint health.
+* Choose an API path helps application developers pick the client API that these routes accept.

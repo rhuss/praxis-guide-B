@@ -13,6 +13,7 @@
 * Gateway configuration guide
 ** xref:configurer/configuration-model.adoc[The configuration model]
 ** xref:configurer/route-http.adoc[Route HTTP traffic]
+** xref:configurer/route-ai.adoc[Route model traffic]
 * xref:admin/index.adoc[Platform administration guide]
 ** xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]
 ** xref:admin/deploy-gateway.adoc[Deploy the AI gateway]
