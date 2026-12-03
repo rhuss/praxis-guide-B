@@ -1,9 +1,9 @@
 = TLS and mTLS
 
 // Sources:
-// praxis:docs/operating/tls.md:6-20,37-60,62-95,104-125,127-185,196-215,217-238,240-253,255-264,287-288
+// praxis:docs/operating/tls.md:6-20,37-60,62-95,104-125,127-185,187-194,196-215,217-238,240-253,255-264,287-288
 // praxis:docs/operating/configuration.md:92,99-112,274-275,1027-1029
-// praxis:docs/operating/security-hardening.md:17-18,146-154,165-170,241-243,258-274
+// praxis:docs/operating/security-hardening.md:17-18,146-154,165-170,241-244,258-275
 // praxis:docs/operating/fips.md:3-10,17-23,29-31,88-94,123-135
 // praxis:docs/developing/getting-started.md:218
 // praxis:crates/core/src/config/validate/cluster/tls.rs:98-103
@@ -11,7 +11,7 @@
 // praxis:crates/tls/src/config/listener.rs:60-99
 // praxis:crates/server/src/commands.rs:62-64
 // praxis:crates/server/src/reload_diagnostics.rs:162-210,276-293
-// praxis:crates/server/src/startup_checks.rs:230-245
+// praxis:crates/server/src/startup_checks.rs:134-164,205-211,230-245
 // praxis:Containerfile:69,79
 // praxis:Containerfile.fips:171
 // praxis:examples/configs/operations/container-default.yaml:20-30
@@ -29,14 +29,17 @@
 // praxis-ai-core:crates/tls/src/watcher.rs:45-46
 // ai:Cargo.toml:127-131
 // ai:server/Cargo.toml:107
-// ai:server/src/reload.rs:24-25,164-177,237-247,342-363,394-429
+// ai:server/src/reload.rs:24-25,62,164-177,184-188,237-247,342-363,394-429
 // ai:server/src/watcher.rs:4-7
-// ai:server/src/server.rs:120,256-277,501-516
-// ai:Containerfile:134,150
+// ai:server/src/server.rs:120,256-277,494-516
+// ai:Containerfile:126-136,150
+// ai:docs/developing/cli-vllm-through-praxis.md:319-320
 // ai:Containerfile.fips:204
 // ai:docs/operations/fips.md:100-107,132-145
 // ai:docs/getting-started/quickstart.md:28-53
 // url:https://docs.podman.io/en/latest/markdown/podman-restart.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-rm.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
 // url:https://curl.se/docs/manpage.html
 
 Praxis encrypts two legs of a request, and you configure each one on its own.
@@ -72,7 +75,7 @@ It terminates the client's session.
 | TLS client.
 It opens a new session to the backend.
 
-| Keys
+| Main keys
 | `certificates`, `min_version`, `cipher_suites`, `client_ca`, `client_cert_mode`, and `hot_reload`.
 | `sni`, `verify`, `ca`, and `client_cert`.
 |===
@@ -187,7 +190,7 @@ Two insecure options weaken upstream verification, and the Praxis hardening guid
 Validation rejects it unless `insecure_options.allow_tls_no_verify: true` is set, and the hardening guide accepts it only for local development with self-signed certificates.
 `insecure_options.allow_tls_without_sni` lets a verifying cluster run with neither `sni` nor `authority: { from: endpoint }`.
 The certificate is then checked against the cluster's fixed `authority` if set, else against the client's `Host` header, so the client picks the name that the backend must prove.
-Set `sni` instead of either option.
+Set `sni` instead of enabling `allow_tls_without_sni`.
 ====
 
 Praxis picks the CA certificates for upstream verification in this order:
@@ -215,21 +218,23 @@ For a budget that covers TCP and TLS together, set `total_connection_timeout_ms`
 
 == Protect private keys
 
-Both servers log a warning at startup when a TLS private key file is readable or writable by its group or by others.
-The warning reads `TLS private key file has overly permissive permissions; recommend chmod 0600`.
 The hardening guide sets certificate and key files to mode `0600`, owned by the user that runs Praxis.
-The upstream TLS guide shows this for a key under `/etc/praxis/tls`:
+The upstream TLS guide shows this with `chmod 600` and `chown praxis:praxis` on a key under `/etc/praxis/tls`.
+That user must also be able to read the key, because the proxy exits at startup when it cannot read or parse a `cert_path` or `key_path`.
 
-[source,bash]
-----
-chmod 600 /etc/praxis/tls/key.pem
-chown praxis:praxis /etc/praxis/tls/key.pem
-----
+Each image sets the user that runs Praxis:
 
-That user must still be able to read the file.
-The proxy exits at startup when it cannot read or parse a `cert_path` or `key_path`.
-The standard images of both products run as the user `praxis`, which they create without a fixed UID, and the FIPS images run as UID 1001.
-The Praxis sources do not describe how to give that user ownership of a file that you mount from the host.
+* The standalone standard image creates the user `praxis` without naming a UID, and runs as that user.
+* The AI standard image runs as the user `praxis` with UID 100.
+* The FIPS images of both products run as UID 1001.
+
+The procedures on this page run the proxy under your own UID with rootless podman's `--userns=keep-id`.
+A key that you own with mode `0600` then meets both conditions.
+
+At startup, the standalone proxy checks the private keys of listener certificates and of upstream `client_cert` entries.
+The gateway checks the keys of listener certificates only.
+When a key is readable or writable by its group or by others, both log the warning `TLS private key file has overly permissive permissions; recommend chmod 0600`.
+The check only warns and does not stop the start, because Kubernetes Secret volume mounts often use modes such as `0644`.
 
 Keep private keys out of version control and off unencrypted disk.
 The upstream TLS guide points to a secrets manager or encrypted storage.
@@ -239,7 +244,7 @@ The hardening guide suggests mounting configuration and TLS material read-only, 
 
 A `tls` block on the listener lets clients reach the proxy over HTTPS instead of plain HTTP.
 This procedure adds TLS to the listener of xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and tests the certificate chain with `curl` from the client side, as the upstream examples do.
-It assumes that the container `praxis` from that page runs, and that you run the commands from the directory that contains `praxis-config`.
+It assumes rootless podman, a running container `praxis` from that page, and that you run the commands from the directory that contains `praxis-config`.
 
 You need a certificate for the name that clients use, its key, and the certificate of the CA that issued it.
 The commands use two placeholders:
@@ -259,6 +264,13 @@ The certificate file may include the full chain.
 +
 For a local test, the upstream TLS guide creates a certificate for `localhost` and `127.0.0.1` with `mkcert -install` and `mkcert localhost 127.0.0.1`.
 Its examples load the resulting files `localhost+1.pem` and `localhost+1-key.pem`.
+
+. Restrict the key to your user, which stays its owner.
++
+[source,bash]
+----
+chmod 600 praxis-config/tls/key.pem
+----
 
 . Add the `tls` block to the listener in `praxis-config/config.yaml`:
 +
@@ -288,18 +300,26 @@ podman run --rm \
 ----
 // expect: exit 0
 
-. Restart the container.
+. Replace the container with one that runs the proxy under your own UID.
 Turning TLS on for a listener needs a restart, and a configuration reload only logs a warning for it.
-`podman restart` stops the running container and starts it again.
+`podman rm -f` stops and removes the running container.
+`--userns=keep-id` maps your UID and GID to the same values in the container.
+The proxy then runs under your UID instead of the image's user, so it can read the key that you own.
+The other options are those of the deployment page.
 +
-[source,bash]
+[source,bash,subs="attributes+"]
 ----
-podman restart praxis
+podman rm -f praxis
+podman run -d --name praxis --userns=keep-id \
+  --cap-drop all \
+  -p 8080:8080 \
+  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/praxis:{praxis-version}
 ----
 
 . Read the startup log for the key permission warning.
 +
-Check: the log has no warning about the permissions of the key file.
+Check: with the key at mode `0600`, the log has no warning about its permissions.
 +
 [source,bash]
 ----
@@ -310,19 +330,22 @@ podman logs praxis 2>&1 | grep 'TLS private key'
 . Test the certificate chain from the client side.
 `--cacert` names the CA certificate that `curl` verifies the server certificate with.
 `--resolve` makes `curl` connect to `127.0.0.1` for `<server-name>` on port 8080, as in the upstream SNI example.
+`-s` keeps `curl` from printing progress and error messages, so only the response body reaches the output.
 +
 Check: the proxy answers over HTTPS with the JSON body of the chain `default-response`.
 +
 [source,bash]
 ----
-curl --cacert <ca.pem> --resolve <server-name>:8080:127.0.0.1 https://<server-name>:8080/
+curl -s --cacert <ca.pem> --resolve <server-name>:8080:127.0.0.1 https://<server-name>:8080/
 ----
 // expect: contains "praxis"
 
 The same steps apply to the AI gateway of xref:admin/deploy-gateway.adoc[Deploy the AI gateway], with these changes:
 
 * The files go to `praxis-ai-config/tls/`, and the `tls` block goes into the listener `ai` in `praxis-ai-config/praxis-ai.yaml`.
-* Validate with the gateway command of that page, and restart the container `praxis-ai`.
+* Validate with the gateway command of that page.
+Replace the container with `podman rm -f praxis-ai` and the start command of that page, with `--userns=keep-id` added.
+* `--userns=keep-id` runs the gateway under your UID, while the image hands its state directory `/var/lib/praxis` to the user `praxis`.
 * The chain `openai` routes only paths under `/v1`.
 Send the first request of that page to `https://<server-name>:8080/v1/responses` with the same `--cacert` and `--resolve` options.
 
@@ -366,6 +389,7 @@ podman run --rm \
 // expect: exit 0
 
 . Restart the container, because the change is inside the listener's `tls` block.
+`podman restart` stops the running container and starts it again with the same options, `--userns=keep-id` included.
 +
 [source,bash]
 ----
@@ -373,7 +397,6 @@ podman restart praxis
 ----
 
 . Send a request without a client certificate.
-`-s` keeps `curl` from printing its error message.
 +
 Check: the listener rejects the connection, so no response body arrives.
 +
@@ -389,7 +412,7 @@ Check: the proxy answers with the JSON body of the chain `default-response`.
 +
 [source,bash]
 ----
-curl --cert <client.pem> --key <client-key.pem> --cacert <ca.pem> \
+curl -s --cert <client.pem> --key <client-key.pem> --cacert <ca.pem> \
   --resolve <server-name>:8080:127.0.0.1 https://<server-name>:8080/
 ----
 // expect: contains "praxis"
@@ -397,7 +420,7 @@ curl --cert <client.pem> --key <client-key.pem> --cacert <ca.pem> \
 == Which changes need a restart
 
 A certificate watcher reloads the contents of certificate and key files while the server runs.
-Changes to the `tls` blocks in the configuration file are a different matter: they need a restart.
+Changes inside a listener's `tls` block in the configuration file are a different matter: they need a restart.
 
 Certificate hot reload is on by default for a listener with exactly one certificate, and `hot_reload: false` turns it off.
 A listener with several certificates never hot-reloads.
@@ -447,9 +470,10 @@ The proxy logs a warning.
 |===
 
 The gateway difference comes from its own reload path.
-`praxis-ai` reloads a changed configuration file by rebuilding and swapping the filter pipelines.
+`praxis-ai` reloads a changed configuration file by rebuilding and swapping the filter pipelines, and it logs `config reload complete` when it is done.
 It logs a restart warning for a listener only when TLS is turned on or off.
-A new certificate path or a new `client_cert_mode` therefore leaves no trace in the gateway log, so restart the gateway after every change to a `tls` block.
+After a new certificate path or a new `client_cert_mode`, the gateway therefore reports a completed reload while the listener keeps its old TLS settings.
+Restart the gateway after every change inside a listener's `tls` block.
 For the deployments of this guide, run `podman restart praxis` or `podman restart praxis-ai`.
 
 == TLS in the FIPS images
