@@ -456,7 +456,7 @@ The prefix of a filter name does not decide its image.
 The filters of the `openai-responses` feature group, such as `openai_responses_request`, need AI `{ai-experimental-image}`.
 
 [#other-filters]
-== Filters this guide does not configure
+== Filters this guide does not use
 
 The reference indexes list more filters than this catalog.
 Praxis core also has, for example, `cors`, `csrf`, `ip_acl`, `forwarded_headers`, `url_rewrite`, `compression`, `sticky_sessions`, and the gRPC filters.
