@@ -389,7 +389,7 @@ The volume stays until you remove it.
 
 == Back up the store
 
-Upstream asks for backups at two points.
+Upstream asks for backups at several points, among them these.
 The schema upgrade guide asks for a backup of the old database before a store is recreated, if its contents may still be needed for audit or manual recovery.
 The response store design asks you to back up the conversation tables before any upgrade, after you stop conversation traffic and drain in-flight requests and all old writers.
 The operations checklist adds that persisted deployments keep a tested backup and rollback procedure.
