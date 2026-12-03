@@ -383,7 +383,7 @@ When that value exceeds the hard limit of a rootless user, Podman applies the us
 == Set the descriptor limit of a container
 
 Praxis raises its soft limit only as far as the hard limit, so a hard limit below your budget has to be raised where the container starts.
-For containerd and Docker, the upstream capacity guide raises it per container with `--ulimit nofile=65536:65536`.
+The upstream capacity guide gives a per-container example for other container runtimes, `--ulimit nofile=65536:65536`.
 With Podman, `--ulimit` is an option of `podman run`, so these steps remove the gateway container and create it again with the option.
 
 . Set the limit that your budget needs, in place of `<descriptor-limit>`:
