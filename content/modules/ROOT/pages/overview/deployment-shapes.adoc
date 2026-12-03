@@ -27,7 +27,7 @@
 // grid:docs/technical-preview-scope.md:21-28
 // grid:docs/release.md:30-32,36-52,58-69
 // grid:charts/praxis-gateway/values.yaml:8-12,17-19
-// grid:charts/praxis-gateway/README.md:259-260,531-539
+// grid:charts/praxis-gateway/README.md:259-260,307,531-539
 // grid:charts/praxis-gateway/templates/_helpers.tpl:247-248,547-548
 
 The guide supports three deployment shapes, and each one builds on the one before it.
@@ -184,7 +184,7 @@ AGN releases Helm charts and its own operand images, and it does not publish a P
 AGN deploys its `praxis-gateway` chart as its consumer and provider gateways.
 By default, the chart runs the separately released Praxis AI image, and the chart's {grid-blob}/charts/praxis-gateway/values.yaml#L12[default image tag] names an older Praxis AI release than {ai-version}.
 A provider gateway that the chart renders (`praxisConfig.render.role: provider`) and cross-site routing through `praxisConfig.render.gridServing` need `image.flavor: grid-gateway` instead.
-That flavor runs AGN's own `grid-gateway` build, a separate operand that AGN versions with its releases and that is distinct from the Praxis AI image.
+That flavor declares that the image is AGN's own `grid-gateway` build, a separate operand that AGN versions with its releases and that is distinct from the Praxis AI image.
 
 AGN treats optional Praxis AI filters as an explicit deployment dependency.
 AGN examples and qualifications that need them must document the required Cargo features and require the caller to provide a compatible image.
