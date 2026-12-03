@@ -348,7 +348,7 @@ The subject token must name the actor in a `may_act` claim, and the actor token 
 A raw SVID is not a realm token, so with that feature on, an exchange with `actor: caller_workload` is refused instead of losing the actor.
 
 The policy engine's side of `actor:` is tested against a mock IdP.
-Its live tests against Keycloak assert no `act` claim, because Keycloak ignores `actor_token`.
+None of its live tests against Keycloak asserts an `act` claim, because Keycloak ignores `actor_token`.
 
 In practice, the subject decides whose authority the minted token carries, and scoping follows the subject.
 The `act` claim records the agent and grants it nothing.
