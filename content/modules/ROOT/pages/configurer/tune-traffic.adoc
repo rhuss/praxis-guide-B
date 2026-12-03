@@ -4,7 +4,9 @@
 // praxis:docs/filters/http/traffic_management/timeout.md:6,10,16,20-23
 // praxis:docs/filters/http/traffic_management/circuit_breaker.md:6,10,12,19-22,26-32
 // praxis:docs/filters/http/traffic_management/rate_limit.md:6,10,12,14,16,18,24-28
-// praxis:docs/filters/http/traffic_management/load_balancer.md:25,43,45,46,58,60,61,65-66
+// praxis:docs/filters/http/traffic_management/load_balancer.md:25,43,45,46,58,60,61,65-66,70
+// praxis:docs/filters/http/traffic_management/static_response.md:6
+// praxis:docs/architecture/pipeline-concepts.md:195-198
 // praxis:docs/filters/http/traffic_management/router.md:34,38-39,49
 // praxis:docs/operating/load-balancing.md:159-174,335-365,543-551,553-567
 // praxis:docs/operating/health-checking.md:15-18,42-50,57-60,227-286,303-312,418-459,520-548,550-556,558-572
@@ -15,18 +17,24 @@
 // praxis:examples/configs/traffic-management/circuit-breaker.yaml:21-35
 // praxis:examples/configs/traffic-management/timeout.yaml:16-32
 // praxis:crates/filter/src/builtins/http/traffic_management/circuit_breaker/mod.rs:281-287,298-303,316-337
-// praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:376-392,397-415
+// praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:349-351,376-392,397-415
+// praxis:crates/filter/src/builtins/http/traffic_management/static_response.rs:139-147
 // praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:47-77
 // praxis:crates/filter/src/builtins/http/traffic_management/load_balancer/mod.rs:430
 // praxis:crates/filter/src/registry.rs:574,605,607,613
 // praxis:crates/filter/src/pipeline/checks.rs:200-208
 // praxis:crates/filter/src/metrics.rs:15-19,98-103
 // praxis:crates/core/src/config/filters.rs:18-25,276-292
+// praxis:crates/core/src/config/validate/branch_chain.rs:64-67,232-233
+// praxis:crates/core/src/logging.rs:200-205
+// praxis:crates/server/src/commands.rs:42-50
 // praxis:crates/core/src/config/validate/cluster.rs:164-182
 // praxis:crates/protocol/src/http/pingora/handler/upstream_peer.rs:275-289
 // praxis:crates/protocol/src/http/pingora/handler/retry.rs:160-165,212-221
+// praxis:crates/protocol/src/http/pingora/handler/retry_util.rs:64-67,141-144
 // praxis:crates/server/src/reload.rs:135-137,164-167,371-418
 // praxis:crates/server/src/reload_diagnostics.rs:420-432
+// praxis:crates/server/src/watcher.rs:33-34,480-496,544-546
 // praxis:crates/server/Cargo.toml:53
 // praxis:Containerfile:41
 // praxis-ai-core:docs/filters/http/traffic_management/rate_limit.md:16,25,36
@@ -45,17 +53,21 @@
 // praxis-ai-core:crates/filter/src/registry.rs:581,612,614,620
 // praxis-ai-core:crates/filter/src/pipeline/checks.rs:200-208
 // praxis-ai-core:crates/filter/src/metrics.rs:16,19,108,113
-// praxis-ai-core:crates/core/src/config/filters.rs:18-25
+// praxis-ai-core:crates/core/src/config/filters.rs:18-25,276-292
 // praxis-ai-core:crates/core/src/retry.rs:606-631
 // praxis-ai-core:crates/protocol/src/http/pingora/handler/upstream_peer.rs:281-294
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/retry_util.rs:64-67,141-144
 // ai:server/src/reload.rs:69,147-148,179-182,464-478
 // ai:server/src/server.rs:226-229
 // ai:server/src/watcher.rs:111-113,126-145,221-245
+// ai:server/src/lib.rs:98-101
+// ai:server/src/commands.rs:35-50
 // ai:server/Cargo.toml:103-107
 // ai:apis/Cargo.toml:114
 // ai:Cargo.toml:127-131
 // ai:Containerfile:9-11,107-110
 // url:https://github.com/praxis-proxy/praxis/pull/1435
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
 
 Once a route has picked a cluster, a few settings decide what happens to a request on its way to an endpoint.
 This page covers them: cluster timeouts, the `timeout` filter, circuit breaking, rate limits, endpoint health, and the choice of a load-balancing strategy.
@@ -120,7 +132,8 @@ The timeouts of the upstream connection belong to the inline cluster of the `loa
 A top-level cluster does not configure proxied traffic, as xref:configurer/configuration-model.adoc#clusters[Clusters] explains.
 
 `connection_timeout_ms`:: Bounds the TCP handshake, before TLS.
-When it expires, the attempt fails, and the load balancer may retry on the next endpoint.
+When it expires, the attempt fails and may be retried.
+Without a `retry_policy`, the retry goes to the same endpoint, and only a configured `retry_policy` lets the load balancer select another one.
 `total_connection_timeout_ms`:: Bounds the TCP handshake and the TLS negotiation together.
 When it expires, the client gets a 504 once any retries are used up.
 The upstream reference prefers it over `connection_timeout_ms` for TLS clusters, where the handshake dominates latency.
@@ -144,7 +157,7 @@ Its check is post-hoc: it runs once the response headers arrive.
 By then, the request has reached the upstream, and any non-idempotent side effects have happened.
 The filter does not cancel the upstream connection, and it does not bound a hung upstream.
 The upstream documentation suggests it for enforcing SLAs and names the cluster timeouts for hung upstreams.
-Its example places the filter between the `router` and the `load_balancer`:
+The upstream example configuration places the filter between the `router` and the `load_balancer`:
 
 [source,yaml]
 ----
@@ -209,7 +222,7 @@ With `mode: global`, all clients share one bucket.
 With `mode: per_ip`, each client address has its own bucket.
 
 A request over the limit gets 429 with a `Retry-After` header and the headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`.
-Successful responses carry the `X-RateLimit-*` headers as well.
+Successful responses carry the same headers as well, with lowercase names such as `x-ratelimit-limit`.
 The upstream example limits one listener per client and a second listener globally:
 
 [source,yaml]
@@ -245,7 +258,8 @@ Enforced rejections count under `shadow="false"`.
 
 `rate_limit` is a security filter.
 Pipeline validation rejects a `rate_limit` entry with request `conditions`, because requests that do not match would bypass it.
-To limit only part of the traffic, give that traffic its own listener and chain, as the upstream example does with a per-IP listener on one port and a global listener on another.
+The upstream example puts its per-IP limit and its global limit on separate listeners, each with its own chain.
+Gating a security filter with conditions is a deliberate bypass for the requests that do not match, and the Praxis documentation requires the opt-in `insecure_options.skip_pipeline_checks.conditional_security` for it.
 
 The buckets live in the process.
 Each replica enforces its own `rate` and `burst`, and a restart or a reload starts the buckets over.
@@ -536,7 +550,7 @@ The file adds three things to the configuration of the route page:
 * `circuit_breaker` follows the `router` and opens the circuit of `api` after five consecutive failures, for 30 seconds, as in the upstream example.
 * The `api` cluster gets the connection, read, and write timeouts of the connection options example in the upstream load-balancing guide.
 +
-The watcher of the standalone proxy ignores `candidate.yaml`, because it reacts only to `config.yaml` and the documents that its filters read.
+The watcher of the standalone proxy ignores `candidate.yaml`, because it reacts only to its configuration file and the documents that its filters read.
 
 . Validate the candidate with the image that you deploy.
 The `z` mount option gives the file a shared SELinux label, so that the running proxy can read it after the rename.
@@ -561,7 +575,7 @@ mv praxis-config/candidate.yaml praxis-config/config.yaml
 ----
 
 . Read the log lines that the reload wrote since that time.
-The watcher waits for edits to settle, so repeat the command if it prints nothing at first.
+The watcher waits 500 ms for edits to settle, so repeat the command if it prints nothing at first.
 +
 Check: the log shows a completed reload and the reset of the stateful filters.
 +
@@ -619,8 +633,9 @@ seq 40 | xargs -P 40 -I{} curl -s -o /dev/null -w '%{http_code}\n' http://127.0.
 ----
 // expect: contains " 429"
 
-For the AI gateway, add the same filters to the chain in `praxis-ai-config/praxis-ai.yaml`, with `scope: local` in the `rate_limit` entry.
-Then apply the file with xref:admin/config-lifecycle.adoc#apply-a-change-to-the-ai-gateway[Apply a change to the AI gateway].
+For the AI gateway, follow xref:admin/config-lifecycle.adoc#apply-a-change-to-the-ai-gateway[Apply a change to the AI gateway].
+In its candidate file `praxis-ai-candidate.yaml`, which stays outside the watched directory, add the same filters to the chain, with `scope: local` in the `rate_limit` entry.
+Do not edit `praxis-ai-config/praxis-ai.yaml` in place: the gateway reloads on every file event in that directory, so each save starts a reload before you have validated the change.
 
 == Where next
 
