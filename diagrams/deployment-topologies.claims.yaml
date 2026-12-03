@@ -1,0 +1,411 @@
+diagram: deployment-topologies
+claims:
+  # --- panel 1: standalone proxy ---------------------------------------------------
+  - id: panel-1-standalone
+    kind: contains
+    elements: [p1_frame, p1_frame_label, c1, gw1, b1]
+    text: >-
+      A standalone proxy: the Praxis image runs one praxis process (entrypoint
+      praxis -c /etc/praxis/config.yaml). A client connects to a listener, the listener's chains
+      form one pipeline, and the pipeline forwards through an upstream pool to a backend. AI
+      inference runs on praxis-ai, not on the core praxis binary.
+    sources:
+      - "praxis:Containerfile:83-90"
+      - "praxis:docs/architecture/overview.md:95-117"
+      - "praxis:docs/architecture/overview.md:25-33"
+
+  - id: client-1
+    kind: label
+    elements: [c1]
+    text: A client connects to a named Praxis listener over TCP.
+    sources:
+      - "praxis:docs/architecture/overview.md:97-99"
+
+  - id: praxis-process
+    kind: label
+    elements: [gw1]
+    text: >-
+      The standalone image runs the praxis binary as its entrypoint. Port 8080 is the proxy
+      listener (the shipped config binds 0.0.0.0:8080); port 9902 serves health checks and
+      metrics, bound to loopback 127.0.0.1:9902, where the image's HEALTHCHECK probes /healthy.
+    sources:
+      - "praxis:Containerfile:83-90"
+      - "praxis:examples/configs/operations/container-default.yaml:3-7"
+      - "praxis:examples/configs/operations/container-default.yaml:13-18"
+
+  - id: upstream-backends-1
+    kind: label
+    elements: [b1]
+    text: >-
+      The pipeline forwards through an upstream pool to a backend; the router filter selects
+      the upstream cluster at request time.
+    sources:
+      - "praxis:docs/architecture/overview.md:103-104"
+      - "praxis:docs/architecture/overview.md:114-117"
+
+  - id: client-to-praxis
+    kind: connects
+    elements: [a_c1_gw1]
+    text: The client sends requests to the praxis listener.
+    sources:
+      - "praxis:docs/architecture/overview.md:97-99"
+
+  - id: praxis-to-backends
+    kind: connects
+    elements: [a_gw1_b1]
+    text: The filter pipeline forwards to the upstream pool and on to the backend.
+    sources:
+      - "praxis:docs/architecture/overview.md:102-104"
+
+  # --- panel 2: single AI gateway --------------------------------------------------
+  - id: panel-2-single-ai-gateway
+    kind: contains
+    elements: [p2_frame, p2_frame_label, c2, gw2, m2, k2]
+    text: >-
+      A single AI gateway: clients keep their provider-native protocols while one Praxis AI
+      gateway (the praxis-ai entrypoint of the AI image) classifies, transforms, and routes
+      their traffic to inference and agent backends.
+    sources:
+      - "ai:README.md:87-92"
+      - "ai:README.md:9-13"
+      - "ai:Containerfile:154-159"
+
+  - id: clients-2
+    kind: label
+    elements: [c2]
+    text: >-
+      The gateway's clients are OpenAI API clients (Codex and others), Anthropic Messages
+      clients (Claude Code and others), and MCP and A2A agent traffic.
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:67-86"
+      - "ai:README.md:92-92"
+
+  - id: praxis-ai-process
+    kind: label
+    elements: [gw2]
+    text: >-
+      The AI image runs praxis-ai as its entrypoint and exposes ports 8080 (proxy) and 9901
+      (admin); its built-in health check probes http://127.0.0.1:9901/healthy. The health
+      endpoint binds to admin.metrics_address (127.0.0.1:9901 in the built-in default config),
+      so a mounted config must set it for the check to pass.
+    sources:
+      - "ai:Containerfile:154-159"
+      - "ai:docs/developing/release.md:243-245"
+      - "ai:server/src/default.yaml:11-14"
+
+  - id: model-providers-2
+    kind: label
+    elements: [m2]
+    text: Praxis AI routes inference traffic to inference providers.
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:68-68"
+      - "ai:assets/praxis-ai-architecture.svg:142-142"
+      - "ai:README.md:92-92"
+
+  - id: agent-backends-2
+    kind: label
+    elements: [k2]
+    text: Praxis AI routes MCP and A2A traffic to MCP and A2A backends.
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:147-147"
+      - "ai:README.md:70-71"
+
+  - id: clients-to-praxis-ai
+    kind: connects
+    elements: [a_c2_gw2]
+    text: Clients send their traffic through the one gateway.
+    sources:
+      - "ai:README.md:89-92"
+
+  - id: praxis-ai-to-models
+    kind: connects
+    elements: [a_gw2_m2]
+    text: The gateway routes inference requests to inference providers.
+    sources:
+      - "ai:README.md:92-92"
+      - "ai:assets/praxis-ai-architecture.svg:142-149"
+
+  - id: praxis-ai-to-agent-backends
+    kind: connects
+    elements: [a_gw2_k2]
+    text: The gateway routes MCP calls and A2A task follow-ups to agent backends.
+    sources:
+      - "ai:README.md:70-71"
+      - "ai:assets/praxis-ai-architecture.svg:147-149"
+
+  # --- panel 3: multi-region with AGN ----------------------------------------------
+  - id: panel-3-agn
+    kind: contains
+    elements: [p3_frame, p3_frame_label, site_a, site_b, c3, ext, note3, lbl_swim, lbl_mtls]
+    text: >-
+      AGN connects inference providers across Kubernetes clusters, cloud services, and external
+      APIs; it is a technical preview. Edge and provider fleets are replicated independently,
+      so an edge in one region may select a provider in another. Clients and external APIs sit
+      outside the sites.
+    sources:
+      - "grid:README.md:3-10"
+      - "grid:README.md:31-42"
+      - "grid:docs/architecture/overview.md:59-60"
+
+  - id: site-a-consumer
+    kind: contains
+    elements: [site_a, site_a_label, crs, op_a, cm, pod, lbl_overlay]
+    text: >-
+      The consumer or edge cluster runs the consumer gateway. Each site has its own AGN
+      operator (one SWIM node per site) that watches the site's cluster-scoped Grid custom
+      resources and writes a routing overlay ConfigMap for each gateway reference of a
+      GridNetwork.
+    sources:
+      - "grid:docs/architecture/overview.md:86-94"
+      - "grid:docs/architecture/overview.md:216-216"
+      - "grid:docs/architecture/overview.md:271-277"
+      - "grid:docs/architecture/overview.md:324-326"
+      - "grid:docs/architecture/overview.md:354-355"
+      - "grid:docs/architecture/crds.md:9-9"
+
+  - id: gateway-pod
+    kind: contains
+    elements: [pod, pod_label, sync, cgw, lbl_file]
+    text: >-
+      The grid-overlay-sync container runs as a sidecar (and init container) next to the Praxis
+      AI container in the gateway Pod; it writes the overlay into a shared emptyDir that the
+      Praxis container mounts read-only.
+    sources:
+      - "grid:README.md:19-21"
+      - "grid:docs/architecture/overview.md:488-500"
+      - "grid:docs/architecture/overview.md:516-518"
+      - "grid:docs/architecture/overview.md:528-532"
+
+  - id: site-b-provider
+    kind: contains
+    elements: [site_b, site_b_label, op_b, crs_b, pgw, pb]
+    text: >-
+      The provider cluster runs the provider gateway and the private inference endpoint behind
+      it, keeps provider credentials and private backend addresses, and has its own AGN
+      operator.
+    sources:
+      - "grid:docs/architecture/overview.md:99-112"
+      - "grid:docs/architecture/overview.md:324-326"
+
+  - id: panel-3-title
+    kind: label
+    elements: [p3_frame_label]
+    text: >-
+      AGN spans sites in several Kubernetes clusters (an east edge may select a west provider)
+      and is a technical preview. No version is shown: the AGN gateway chart's default is not
+      the AI gateway release this guide covers.
+    sources:
+      - "grid:README.md:3-10"
+      - "grid:docs/architecture/overview.md:59-60"
+
+  - id: site-a-label
+    kind: label
+    elements: [site_a_label]
+    text: The dedicated topology names a consumer or edge cluster.
+    sources:
+      - "grid:docs/architecture/overview.md:84-94"
+
+  - id: site-b-label
+    kind: label
+    elements: [site_b_label]
+    text: The dedicated topology names a provider cluster.
+    sources:
+      - "grid:docs/architecture/overview.md:99-106"
+
+  - id: grid-custom-resources
+    kind: label
+    elements: [crs, crs_b]
+    text: >-
+      The operator watches Kubernetes custom resources: five cluster-scoped Grid CRDs
+      (GridNetwork, GridSite, InferenceProvider, AgentToolProvider, SiteInvite). A provider site
+      declares its InferenceProvider for its local operator.
+    sources:
+      - "grid:README.md:17-18"
+      - "grid:docs/architecture/overview.md:214-224"
+      - "grid:docs/architecture/overview.md:261-264"
+
+  - id: agn-operator
+    kind: label
+    elements: [op_a, op_b]
+    text: >-
+      The AGN Operator is the Kubernetes control plane: it watches Grid CRDs, exchanges provider
+      state, scores candidates, and publishes versioned routing overlays.
+    sources:
+      - "grid:docs/architecture/overview.md:205-205"
+      - "grid:README.md:17-19"
+
+  - id: overlay-configmap
+    kind: label
+    elements: [cm]
+    text: For Praxis AI gateways, the operator publishes the routing overlay in a ConfigMap.
+    sources:
+      - "grid:README.md:18-19"
+      - "grid:docs/architecture/overview.md:354-360"
+
+  - id: overlay-sync
+    kind: label
+    elements: [sync]
+    text: The grid-overlay-sync sidecar watches one named ConfigMap and writes valid revisions.
+    sources:
+      - "grid:docs/architecture/overview.md:488-488"
+      - "grid:docs/architecture/overview.md:517-517"
+
+  - id: consumer-gateway
+    kind: label
+    elements: [cgw]
+    text: The consumer or edge gateway is a Praxis AI gateway.
+    sources:
+      - "grid:README.md:37-38"
+      - "grid:docs/architecture/overview.md:428-430"
+
+  - id: provider-gateway
+    kind: label
+    elements: [pgw]
+    text: The provider gateway is a Praxis AI gateway.
+    sources:
+      - "grid:docs/architecture/overview.md:49-49"
+      - "grid:docs/architecture/overview.md:434-434"
+
+  - id: private-backend
+    kind: label
+    elements: [pb]
+    text: >-
+      The provider gateway forwards to a private inference backend; private inference requests
+      must go through a provider gateway.
+    sources:
+      - "grid:docs/architecture/overview.md:51-51"
+      - "grid:README.md:40-40"
+      - "grid:README.md:46-47"
+
+  - id: client-3
+    kind: label
+    elements: [c3]
+    text: The client of the consumer or edge gateway is a workload or an external client.
+    sources:
+      - "grid:docs/architecture/overview.md:87-87"
+      - "grid:README.md:38-38"
+
+  - id: external-api
+    kind: label
+    elements: [ext]
+    text: A consumer gateway can call external APIs directly.
+    sources:
+      - "grid:README.md:41-41"
+      - "grid:README.md:45-46"
+
+  - id: note-request-path-and-credentials
+    kind: label
+    elements: [note3]
+    text: >-
+      The operator remains outside the request path. Provider credentials belong at the gateway
+      making the final backend call (the provider gateway for a remote private backend, the
+      consumer gateway for a direct API call); overlays carry credential references only, and
+      AGN does not copy Secret values across clusters.
+    sources:
+      - "grid:README.md:44-49"
+      - "grid:docs/architecture/overview.md:458-471"
+      - "grid:docs/architecture/overview.md:481-481"
+
+  # --- panel 3 arrows: control-plane state (dashed) -----------------------------------
+  - id: crs-to-operator-a
+    kind: connects
+    elements: [a_crs_opa]
+    text: The operator watches the Grid custom resources (control-plane state).
+    sources:
+      - "grid:README.md:17-17"
+      - "grid:README.md:33-33"
+
+  - id: crs-to-operator-b
+    kind: connects
+    elements: [a_crsb_opb]
+    text: >-
+      The provider site's InferenceProvider is validated by the local AGN operator, which records
+      it as local state.
+    sources:
+      - "grid:docs/architecture/overview.md:261-264"
+
+  - id: swim-peers
+    kind: connects
+    elements: [a_swim, lbl_swim]
+    text: >-
+      Operators exchange membership and provider state with peer operators over SWIM (foca,
+      membership gossip); SWIM members are other sites' operators.
+    sources:
+      - "grid:README.md:17-18"
+      - "grid:README.md:34-34"
+      - "grid:docs/architecture/overview.md:291-293"
+      - "grid:docs/architecture/overview.md:324-326"
+
+  - id: operator-to-configmap
+    kind: connects
+    elements: [a_opa_cm, lbl_overlay]
+    text: The operator publishes the routing overlay in a ConfigMap.
+    sources:
+      - "grid:README.md:18-19"
+      - "grid:README.md:35-35"
+      - "grid:docs/architecture/overview.md:491-492"
+
+  - id: configmap-to-sync
+    kind: connects
+    elements: [a_cm_sync]
+    text: overlay-sync watches the ConfigMap through the Kubernetes API.
+    sources:
+      - "grid:README.md:19-20"
+      - "grid:README.md:36-36"
+      - "grid:docs/architecture/overview.md:493-494"
+
+  - id: sync-to-gateway
+    kind: connects
+    elements: [a_sync_cgw, lbl_file]
+    text: >-
+      overlay-sync delivers a local file that the Praxis AI gateway reloads without restarting.
+    sources:
+      - "grid:README.md:19-21"
+      - "grid:README.md:37-37"
+      - "grid:docs/architecture/overview.md:495-499"
+
+  # --- panel 3 arrows: inference requests (solid) -------------------------------------
+  - id: client-to-consumer
+    kind: connects
+    elements: [a_c3_cgw]
+    text: The client sends inference requests to the consumer gateway.
+    sources:
+      - "grid:README.md:38-38"
+      - "grid:docs/architecture/overview.md:429-430"
+
+  - id: consumer-to-provider
+    kind: connects
+    elements: [a_cgw_pgw, lbl_mtls]
+    text: >-
+      The consumer gateway selects a provider gateway from its local overlay and calls it over
+      gateway-to-gateway mTLS; consumer and edge gateways never route directly to private
+      inference endpoints.
+    sources:
+      - "grid:README.md:39-39"
+      - "grid:docs/architecture/overview.md:431-434"
+      - "grid:docs/architecture/overview.md:188-189"
+
+  - id: provider-to-backend
+    kind: connects
+    elements: [a_pgw_pb]
+    text: >-
+      The provider gateway validates the route, injects the final-hop credential, and forwards to
+      the authorized local backend.
+    sources:
+      - "grid:README.md:40-40"
+      - "grid:docs/architecture/overview.md:65-69"
+      - "grid:docs/architecture/overview.md:435-438"
+
+  - id: consumer-to-external-api
+    kind: connects
+    elements: [a_cgw_ext]
+    text: A consumer gateway can call external APIs directly.
+    sources:
+      - "grid:README.md:41-41"
+      - "grid:README.md:45-46"
+
+  # --- legend --------------------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_sw_user, lg_user, lg_sw_platform, lg_platform, lg_sw_admin, lg_admin,
+               lg_line_solid, lg_solid, lg_line_dashed, lg_dashed]
