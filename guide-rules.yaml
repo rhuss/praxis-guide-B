@@ -79,3 +79,11 @@ rules:
       - '(?i)\balpha\b'
     forbid:
       - 'praxis-ai (-V|--version)'
+
+  # Task 12: overview/deployment-shapes
+  - glob: content/modules/ROOT/pages/overview/deployment-shapes.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '(?i)source build'
+      - '\{praxis-version\}'
+      - '\{ai-version\}'

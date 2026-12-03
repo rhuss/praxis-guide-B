@@ -1,5 +1,6 @@
 * Overview
 ** xref:index.adoc[Start here]
+** xref:overview/deployment-shapes.adoc[Deployment shapes]
 ** xref:overview/versions-and-support.adoc[Versions and support]
 * How Praxis works
 ** xref:architecture/life-of-a-request.adoc[Life of a request]
