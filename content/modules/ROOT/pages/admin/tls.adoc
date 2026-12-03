@@ -389,7 +389,7 @@ podman run --rm \
 // expect: exit 0
 
 . Restart the container, because the change is inside the listener's `tls` block.
-`podman restart` stops the running container and starts it again with the same options, `--userns=keep-id` included.
+`podman restart` stops the running container and starts it again.
 +
 [source,bash]
 ----
