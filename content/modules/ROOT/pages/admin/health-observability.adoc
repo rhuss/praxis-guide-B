@@ -3,8 +3,8 @@
 // Sources:
 // praxis:docs/operating/configuration.md:169-172,174-187,198-204,230-236
 // praxis:docs/operating/health-checking.md:15-18,320-325,335-349,351-379,383-385
-// praxis:docs/operating/observability.md:52-57,59-64,66-70,74-77,123-125,127-134,162-172,176-198,221-247,400-406,549-557,585-587,589-593,606-615,722-729,731-757,797-801,805-806,812-813,817-838,870-874
-// praxis:docs/operating/diagnostics.md:72-76,115-117
+// praxis:docs/operating/observability.md:52-57,59-64,66-70,74-77,123-125,127-134,162-172,176-198,221-247,400-406,549-557,585-587,589-593,606-615,722-729,731-757,797-801,805-806,812-813,817-838,870-874,896
+// praxis:docs/operating/diagnostics.md:72-76,88-100,115-117
 // praxis:docs/operating/security-hardening.md:105-110,114,122-136,138-142
 // praxis:docs/operating/tracing.md:3-6,10-17
 // praxis:docs/operating/build-features.md:152-153,256-258
@@ -20,7 +20,7 @@
 // praxis:crates/core/src/logging.rs:108-111,778-786
 // praxis-ai-core:docs/operating/configuration.md:135-143,147-153,171-173,176-180
 // praxis-ai-core:docs/operating/health-checking.md:245-246,258-264
-// praxis-ai-core:docs/operating/observability.md:22-30,66-71,461-491,519-520,535-539,556-560
+// praxis-ai-core:docs/operating/observability.md:22-30,66-71,77-94,108-125,231-244,344-345,461-491,519-520,535-539,556-560,576
 // praxis-ai-core:docs/operating/diagnostics.md:98-100
 // praxis-ai-core:crates/protocol/src/http/pingora/health/pingora_glue.rs:231-247,264-267
 // praxis-ai-core:crates/protocol/src/http/pingora/health/service.rs:130-138,204-234,240-254,409-434,523-541
