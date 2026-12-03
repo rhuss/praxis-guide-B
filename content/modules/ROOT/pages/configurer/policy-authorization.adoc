@@ -41,7 +41,7 @@ The first policy on xref:configurer/policy-model.adoc[Policy model and a first p
 This page adds rules over what a request asks for: the tools that an inference request offers to the model, and the MCP tools, prompts, and resources that an agent calls.
 Attribute checks stay in policy rules.
 Decisions over the structured request body, or over a caller and a resource, go to an embedded decision point: Cedar, CEL, or OPA.
-The procedure extends the policy document `praxis-ai-config/llm-policy.yaml` of the first policy with two tool rules for OpenAI Responses requests.
+The procedure extends the policy document `praxis-ai-config/llm-policy.yaml` of the first policy with two tool rules for the tool lists of OpenAI Responses and Chat Completions requests.
 
 [NOTE]
 ====
