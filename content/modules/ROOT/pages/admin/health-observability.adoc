@@ -231,7 +231,7 @@ The gateway adds its own series from AI filters.
 `praxis_ai_prompt_tokens_total` and `praxis_ai_output_tokens_total` appear once the backend supplies token usage and the `token_count` filter parses it.
 The Praxis AI operations checklist warns that token labels are not tenant authorization and that missing provider usage does not mean zero billing.
 
-When Prometheus scrapes the listener from outside its host or container, the upstream observability guide binds it to a non-loopback interface, for example `0.0.0.0:9902`.
+When Prometheus scrapes pod IPs, the upstream observability guide binds the metrics listener to a non-loopback interface, for example `0.0.0.0:9902`.
 That needs no `insecure_options.allow_public_admin`, and the guide restricts the metrics port with network controls.
 
 === Access logs
