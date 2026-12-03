@@ -164,3 +164,14 @@ rules:
       - '(?i)file descriptor'
     forbid:
       - '/api/stats'
+
+  # Task 20: admin/persistence
+  - glob: content/modules/ROOT/pages/admin/persistence.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '/var/lib/praxis'
+      - '(?i)disposable by design'
+      - '^\[(WARNING|CAUTION)\]'
+    forbid:
+      - 'pg_dump|pg_restore'
+      - 'sqlite://[^/]'

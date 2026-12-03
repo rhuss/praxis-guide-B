@@ -1,0 +1,463 @@
+= Persistence and recovery
+
+// Sources:
+// ai:docs/architecture/response-store.md:3-4,26-30,32-35,50-51,66-68,77-82,89-91,95-111,131-133,167-174,183-190,218-219,222-229,233-238,243-247,301-307,309-313,322-332,336-342,357-366,368-378,380-390,398-410
+// ai:docs/operations/store/schema-migration.md:3-5,12-23,25-27,29-32
+// ai:docs/operations/store/legacy-item-position-repair.md:3-8,10-14,17,113-116
+// ai:docs/guides/managed-responses.md:21-22,39-42,59-68,211
+// ai:docs/filters/core/state_owner.md:6,10
+// ai:docs/filters/agents/openai_responses_store.md:18-19,22-28,32-34
+// ai:docs/filters/agents/openai_conversations.md:6,10,12,21-34
+// ai:docs/architecture/postgres-cryptographic-boundary.md:98-99,105-110,129-140,148-150,159-163
+// ai:docs/developing/cli-vllm-through-praxis.md:388-394,401-405,409-410,426-441
+// ai:docs/operations/README.md:78-82
+// ai:docs/features.md:82-83
+// ai:docs/conformance/openai-responses-state-conformance.md:136-137
+// ai:Containerfile:126-136,150,152
+// ai:server/Cargo.toml:52
+// ai:server/src/store_provision.rs:623-648,1129-1132,1138-1145
+// ai:server/src/server.rs:721-724
+// ai:server/src/reaper.rs:80-110
+// ai:examples/configs/openai/conversations/conversations.yaml:8-11,29-38,53-60,65-67
+// ai:apis/src/openai/conversations/handlers.rs:66-126,128-150
+// ai:apis/src/openai/conversations/contracts.rs:229-252,307-313
+// praxis-ai-core:docs/architecture/life-of-a-request.md:151
+// praxis-ai-core:docs/operating/observability.md:557-558
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-rm.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-volume-inspect.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-volume-rm.1.html
+// url:https://sqlite.org/wal.html
+
+Praxis AI can keep Responses and Conversations records in a store, so that retrieval, deletion, and input-item pagination survive a gateway restart.
+This page covers where that state lives, how long the gateway keeps it, which failures lose it, and what the upstream documentation says about backup and restore.
+Then you keep a SQLite store on a Podman volume and check that a conversation survives a new container.
+xref:architecture/state-and-agents.adoc[State and agent traffic] explains what the store holds and how the gateway replays history from it.
+
+Responses, Conversations, and their stores are experimental and absent from the default build, and the standard image builds `full` without them.
+Of the published images, only `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` contains them.
+It builds `full,openai-all,store-all`, which includes both store backends, SQLite and PostgreSQL.
+
+[WARNING]
+====
+The upstream recipe that composes gateway-managed state describes itself as a single-owner loopback lab.
+It has no ingress authentication, and it warns against exposing that setup as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: upgrades are recreate-only, and Praxis does not migrate a store in place.
+A schema upgrade therefore starts with an empty store.
+====
+
+== Where the gateway keeps state
+
+Two filters write to a store.
+`openai_responses_store` persists Responses records, and `openai_conversations` serves all `/v1/conversations` endpoints from the store.
+Each filter names a `backend`, `sqlite` or `postgres`, and a `database_url`.
+The server provisions the database pools at startup, before the store readiness gate admits traffic, and request filters never open pools themselves.
+
+[cols="1,2,2"]
+|===
+| Backend | Where the data lives | Constraints
+
+| SQLite, file-backed
+| A database file in SQLite's https://sqlite.org/wal.html[write-ahead logging (WAL)] mode.
+| The file must sit on local storage that supports WAL shared memory, not on a network filesystem.
+In the container, it belongs under `/var/lib/praxis`.
+
+| SQLite, in memory (`sqlite::memory:`)
+| The memory of the gateway process, behind a single-connection pool.
+| The database is transient.
+
+| PostgreSQL
+| A PostgreSQL database, reached through a connection pool.
+| The default TLS mode is `verify-full`.
+By default, the gateway rejects database hosts given as DNS names or private addresses.
+|===
+
+=== SQLite in the container
+
+In the image, the gateway runs as the user `praxis` with UID 100, in the working directory `/etc/praxis`.
+That directory is root-owned, and a relative SQLite path resolves against it, so the gateway cannot create its database file there.
+Point `database_url` at the state directory `/var/lib/praxis` instead, which the image creates for the user `praxis`:
+
+[source,yaml]
+----
+database_url: "sqlite:///var/lib/praxis/responses.db?mode=rwc"
+----
+
+The image does not declare `/var/lib/praxis` as a volume, so that runs leave no anonymous volume behind.
+Without a volume, the database lives in the container's writable layer and goes away with the container.
+A volume mounted at `/var/lib/praxis` keeps the database across container restarts.
+For Podman, the upstream instructions add the volume option `:U`, which changes the owner and group of the volume recursively to the UID and GID used in the container.
+
+The steps on this page start the gateway as the image's user `praxis`, without `--userns=keep-id`.
+That option runs the container process under your own UID and overrides the image's `USER` instruction, while the image prepares `/var/lib/praxis` for the user `praxis`.
+
+A file-backed database uses WAL, so that a reader does not block a writer's commit.
+Long-lived readers can delay checkpoints and grow the WAL, and the upstream response store design says to monitor disk usage and transaction duration.
+
+=== PostgreSQL
+
+The PostgreSQL backend keeps the state in a PostgreSQL database that the gateway connects to.
+These settings and rules apply to both store filters:
+
+Connection pool:: Without a `pool` block, the sqlx defaults apply: `max_connections = 10`, `idle_timeout = 600s`, and `acquire_timeout = 30s`.
+xref:admin/capacity.adoc[Capacity planning] counts the pooled connections in the descriptor budget.
+TLS:: `ssl_mode` defaults to `verify-full`, and also accepts `disable`, `prefer`, `require`, and `verify-ca`.
+`ssl_root_cert` names a PEM root CA certificate for the two verifying modes.
+`ssl_client_cert` and `ssl_client_key` add client-certificate authentication, and the key must be an unencrypted PKCS#8 file with mode `0600`.
+Certificate-only profile:: With `require_certificate_authentication: true`, the filter fails at startup unless `ssl_mode` is `verify-full`, both client files are set, and no password reaches the connection, including through `PGPASSWORD`.
+The server half, a `cert` rule in `pg_hba.conf`, is a prerequisite that you verify yourself, because the proxy cannot enforce it.
+Address checks:: By default, the gateway rejects a database host given as a DNS name, localhost, a loopback, private, link-local, cloud metadata, or unspecified address, or a Unix socket.
+`allow_private_database_url: true` relaxes the checks for local development and tests, while cloud metadata, unspecified, and multicast addresses stay blocked.
+The checks run again on every connection attempt.
+Credentials:: `database_url` is a secret field, wrapped to keep it out of logs.
+The URL can omit the password, because SQLx reads `PGPASSWORD` from the process environment, which you pass to the container with `-e PGPASSWORD`.
+Start order:: Start PostgreSQL first.
+The store pool connects at startup, and the gateway exits after three immediate retries on a refused connection.
+Shared databases:: The upgrade guide asks for a dedicated database.
+When a PostgreSQL database also holds unrelated data, it says to create a new database for Praxis AI instead of dropping the shared one.
+
+=== Owners in the store
+
+Every record carries its owner identity: `tenant_id`, `owner_issuer`, and `owner_subject`.
+Every read, write, and delete is scoped by that identity, and a lookup under another owner returns nothing.
+The owners of one store share its tables, and the owner columns keep their records apart.
+The `state_owner` filter sets the owner from trusted identity sources, and its `single_tenant` mode gives every request the same owner.
+That mode suits only a deployment that forms one trust domain.
+xref:architecture/state-and-agents.adoc[State and agent traffic] describes the owner modes.
+
+== Retention
+
+Without a `ttl`, the reaper is disabled, and the store purges nothing on its own.
+Both store filters accept three retention fields:
+
+`ttl`:: The retention period, in humantime format such as `7d`, `24h`, or `30m`.
+Omit it to disable the reaper.
+`sweep_interval`:: How often the reaper runs.
+The default is `1h`.
+`sweep_batch_size`:: The maximum number of records purged per sweep batch.
+The default is 1000.
+
+For example, this Conversations store purges records seven days after their creation:
+
+[source,yaml]
+----
+- filter: openai_conversations
+  backend: sqlite
+  database_url: "sqlite:///var/lib/praxis/conversations.db?mode=rwc"
+  ttl: 7d
+  sweep_interval: 1h
+  sweep_batch_size: 1000
+----
+
+The rules of the reaper decide what disappears and when:
+
+* The TTL counts from a record's creation, not from its last access.
+A conversation older than the TTL is purged even when it was used recently.
+* Each server process runs one reaper per distinct TTL-enabled store backend.
+It sweeps responses, conversations, conversation items, events, and approvals, and it deletes records older than the TTL in bounded batches.
+* The reaper sweeps each table by its own `created_at` and does not cascade.
+A child row created later than its parent, such as a conversation item, can outlive a purged parent until its own `created_at` passes the cutoff.
+* Each batch commits on its own.
+When a batch fails or exceeds its database wait, the gateway logs a warning that starts with `ttl reaper:`, and the sweep resumes at the next interval with its earlier batches kept.
+* A change to the retention fields takes effect when the pipeline reloads, as xref:admin/config-lifecycle.adoc[Configuration lifecycle] describes.
+* The TTL is not a storage-capacity guarantee.
+Tenant storage quotas are tracked in https://github.com/praxis-proxy/ai/issues/1626[ai#1626].
+
+Within one database, no two stores may assign different retention to the same physical table, and that includes one store with a `ttl` and one without.
+The gateway rejects such a configuration before it serves, with an error that names both stores.
+In the upstream managed recipe, the Responses store and the Conversations store both name the table `openai_conversations`, so their retention fields must match.
+
+== Failures that lose state
+
+In these events, stored state is lost or becomes unusable:
+
+[cols="2,3"]
+|===
+| Event | Effect
+
+| The container is removed while the SQLite database is in its writable layer
+| The database goes away with the container.
+A volume at `/var/lib/praxis` keeps it.
+
+| The gateway stops while the store uses an in-memory SQLite database
+| The state is lost, because an in-memory database is transient.
+
+| A new release needs a newer store schema
+| The release refuses to start against the old store.
+Upgrades are recreate-only, so the replacement store starts empty.
+
+| A record passes its `ttl`
+| The reaper deletes it, whether or not it was used recently.
+
+| Old and new binaries write the same conversation tables
+| An older writer can permanently erase the preserved legacy history prefix, and an older reader cannot replay the new representation.
+A mixed-version rolling upgrade against the same conversation tables is not supported.
+
+| A client drops a foreground streaming request
+| The request may be interrupted.
+Nothing keeps generation running or guarantees a replayable event log.
+
+| A streamed response exceeds `max_event_count` or `max_event_bytes`
+| Event capture stops, and the response cannot be replayed.
+The live stream and the plain JSON record are unaffected.
+|===
+
+== Failures that cost availability
+
+In these events, the gateway stops, keeps its previous store, or fails single requests:
+
+[cols="2,3"]
+|===
+| Event | Effect
+
+| The store cannot be provisioned at startup
+| Startup stops: the gateway prints `fatal: initial response-store provisioning failed:` with the backend error and exits with code 1.
+Listeners do not stay up serving `503` responses.
+
+| A store change fails to provision during a configuration reload
+| The gateway rejects only the new generation, and the active generation keeps serving.
+A later reload can retry.
+
+| Pool opening or schema preparation waits on a database lock
+| A 30-second deadline ends the wait, so the lock cannot block a reload or shutdown indefinitely.
+
+| A request that needs the store reaches a store that is not provisioned
+| The request fails closed with HTTP 500.
+The store readiness gate normally keeps traffic away from that state.
+
+| A Conversations request meets a storage failure
+| The request gets a generic JSON error with HTTP 500.
+|===
+
+xref:admin/health-observability.adoc[Health and observability] describes the optional store readiness listener, which reports whether store provisioning is ready.
+
+== Keep a SQLite store on a volume
+
+A volume at `/var/lib/praxis` is what keeps a SQLite store when its container goes away.
+These steps start the experimental image with a small check configuration that serves only the local Conversations API.
+Creating a conversation needs no model call, so you can test the volume without a model backend.
+The steps replace the container `praxis-ai` of xref:admin/deploy-gateway.adoc[Deploy the AI gateway] and use its configuration directory `praxis-ai-config`.
+
+. Remove the running gateway container.
+`podman rm -f` stops and removes it.
++
+[source,bash]
+----
+podman rm -f praxis-ai
+----
+
+. Pull the experimental image.
++
+[source,bash,subs="attributes+"]
+----
+podman pull --platform linux/amd64 ghcr.io/praxis-proxy/ai:{ai-experimental-image}
+----
+
+. Create the file `praxis-ai-config/state-check.yaml`:
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: state-check
+    address: "0.0.0.0:8080"
+    filter_chains: [state-check]
+
+filter_chains:
+  - name: state-check
+    filters:
+      - filter: state_owner
+        mode: single_tenant
+        tenant_id: default
+      - filter: ai_operation
+      - filter: openai_conversations
+        backend: sqlite
+        database_url: "sqlite:///var/lib/praxis/conversations.db?mode=rwc"
+----
++
+The chain follows the upstream Conversations example.
+`state_owner` gives every request one shared owner, `ai_operation` classifies the request, and `openai_conversations` serves `/v1/conversations` from a SQLite database under `/var/lib/praxis`.
+The tables keep their default names, `openai_conversations` and `openai_conversation_items`.
+The chain selects no cluster, so a request to any other path gets HTTP 502.
+
+. Validate the configuration with the experimental image.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  --validate -c /etc/praxis/state-check.yaml
+----
+// expect: exit 0
+
+. Start the gateway with a volume at `/var/lib/praxis`.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v praxis-ai-state:/var/lib/praxis:U \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  -c /etc/praxis/state-check.yaml
+----
++
+`praxis-ai-state` names a volume, and Podman creates it on first use.
+`:U` hands the volume to the user that the container runs as.
+The other options are those of the deploy page.
+
+. Check that the store is provisioned.
+The default log level `info` includes the line.
+Repeat the command if it runs before startup finishes.
++
+Check: the log contains the provisioning line.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep 'persisted-state stores provisioned'
+----
+// expect: contains "all persisted-state stores provisioned"
++
+If the container has stopped instead, its log ends with `fatal: initial response-store provisioning failed:` and the cause.
+
+. Create a conversation.
++
+Check: the gateway answers with a conversation object whose `id` starts with `conv_`.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/conversations \
+  -H 'content-type: application/json' -d '{}'
+----
+// expect: contains "conv_"
+
+. Set the `id` value from the response in place of `<conversation-id>`:
++
+[source,bash]
+----
+export CONVERSATION_ID='<conversation-id>'
+----
+
+. Replace the container with a new one that mounts the same volume.
+`podman rm` does not remove named volumes, not even with its `--volumes` option.
++
+[source,bash,subs="attributes+"]
+----
+podman rm -f praxis-ai
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v praxis-ai-state:/var/lib/praxis:U \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  -c /etc/praxis/state-check.yaml
+----
+
+. Read the conversation from the new container.
+Repeat the request if it runs before startup finishes.
+Without the volume, the new container would start with an empty database and answer HTTP 404 with `No conversation found with id`.
++
+Check: the gateway returns the conversation with the same `id`.
++
+[source,bash]
+----
+curl --fail-with-body "http://127.0.0.1:8080/v1/conversations/$CONVERSATION_ID"
+----
+// expect: exit 0 and contains "conv_"
+
+. Show where the volume keeps the database on the host.
+`podman volume inspect` prints the host directory of a volume as its `Mountpoint`.
++
+Check: the command prints a directory whose path contains the volume name.
++
+[source,bash]
+----
+podman volume inspect --format '{{.Mountpoint}}' praxis-ai-state
+----
+// expect: contains "praxis-ai-state"
++
+The database file `conversations.db` lives in that directory, so the directory must be on local storage that supports WAL shared memory, not on a network filesystem.
+
+To return to the gateway of the deploy page, remove the container with `podman rm -f praxis-ai` and run the start command of that page.
+The volume stays until you remove it.
+
+== Back up the store
+
+Upstream asks for backups at two points.
+The schema upgrade guide asks for a backup of the old database before a store is recreated, if its contents may still be needed for audit or manual recovery.
+The response store design asks you to back up the conversation tables before any upgrade, after you stop conversation traffic and drain in-flight requests and all old writers.
+The operations checklist adds that persisted deployments keep a tested backup and rollback procedure.
+
+For a file-backed SQLite database, the response store design says to use SQLite's backup facilities.
+Copying an active database file alone can miss committed changes that are still in its WAL.
+Upstream names no backup command or tool for SQLite, and it describes no backup method for PostgreSQL.
+
+Stored history and tool output may hold sensitive content, as the upstream managed recipe notes, and a backup holds the same content.
+
+== What the sources say about restore
+
+No upstream document describes a restore procedure, for SQLite or for PostgreSQL.
+What the sources say about recovery is narrower:
+
+* A backup taken before a schema upgrade serves audit or manual recovery.
+A current release refuses to start against an older schema, and the upgrade guide says not to edit only the schema-version row to make a newer binary accept an older schema.
+* Rolling back to a binary that reads only the conversation cache needs each affected cache rebuilt from its legacy prefix and ordered item rows.
+The response store design says to do that with a backup and the deployment's own migration procedure, before any instance resumes traffic.
+* Duplicate conversation item positions in data from before https://github.com/praxis-proxy/ai/pull/570[ai#570] make store startup fail.
+A manual SQL repair recovers that historical data after a stop and a backup, but it is not an upgrade path, and a current release must not run against the repaired database.
+* An invalid legacy conversation cache is repaired through the store's owner-scoped method `compare_and_swap_conversation_messages`, by an integration or an operator.
+There is no public HTTP repair endpoint.
+
+== Recreate the store for a schema upgrade
+
+Current releases require store schema version 5 and refuse to start against an older store.
+They do not migrate a store in place, and they never stamp a newer version on an old schema.
+The policy is the same for the Responses store, the Conversations store, and a backend that the two share.
+
+[CAUTION]
+====
+Recreating the store discards every stored response and conversation.
+Take the backup first if you may still need its contents.
+====
+
+The upstream procedure has five steps:
+
+. Stop every gateway instance that uses the store.
+. Back up the old database if its contents may still be needed for audit or manual recovery.
+. Provision an empty, dedicated PostgreSQL database or a new SQLite database file.
+If the existing database is dedicated to Praxis AI, you may instead drop and recreate it after you verify the backup.
+. Update `database_url` if the replacement uses a new location.
+. Start the gateway.
+Startup provisioning creates and validates the complete table set before the service becomes ready.
+
+The volume of the previous section holds a database that only the gateway uses.
+Podman removes only volumes that no container uses, so remove the container before the volume:
+
+[source,bash]
+----
+podman rm -f praxis-ai
+podman volume rm praxis-ai-state
+----
+
+The next start with `-v praxis-ai-state:/var/lib/praxis:U` creates a new volume.
+
+Do not run old and new binaries against the same conversation tables.
+If both must run at the same time, the response store design says to give them separate tables.
+
+== Where next
+
+xref:architecture/state-and-agents.adoc[State and agent traffic] explains what the store holds and which other state the gateway keeps.
+xref:admin/health-observability.adoc[Health and observability] covers the store readiness listener.
+xref:admin/capacity.adoc[Capacity planning] counts the store pools in the descriptor budget.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes a reload applies.
+
+Further pages continue from here:
+
+* State and tool exchanges covers the filter configuration for managed Responses, Conversations, and tools.
+* Upgrades and version compatibility covers the release upgrade sequence.

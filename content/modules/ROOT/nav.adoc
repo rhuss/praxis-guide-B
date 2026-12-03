@@ -16,4 +16,5 @@
 ** xref:admin/tls.adoc[TLS and mTLS]
 ** xref:admin/health-observability.adoc[Health and observability]
 ** xref:admin/capacity.adoc[Capacity planning]
+** xref:admin/persistence.adoc[Persistence and recovery]
 ** xref:admin/config-lifecycle.adoc[Configuration lifecycle]
