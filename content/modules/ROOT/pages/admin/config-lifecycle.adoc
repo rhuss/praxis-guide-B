@@ -336,7 +336,7 @@ Continue with <<restart-for-startup-only-changes>>, also when your change is in 
 == Restart for startup-only changes
 
 Some settings bind or initialize when the server starts, so only a restart applies them.
-`podman restart` stops a running container and starts it again with the configuration file that is on disk.
+`podman restart` stops a running container and starts it again, and the server reads its configuration file at that start.
 On the gateway, a restart also builds the health registry that `/ready` reads.
 
 . Restart the container of the server that you changed.
