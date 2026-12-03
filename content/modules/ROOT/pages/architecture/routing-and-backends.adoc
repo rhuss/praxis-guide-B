@@ -39,6 +39,8 @@
 // ai:docs/filters/routing/intelligent_route.md:7-15,38-40,137-138
 // ai:docs/filters/agents/mcp.md:6
 // ai:examples/configs/openai/operation-classifier.yaml:1-5,10-21,28-36,46-49,75-78,134-166,259-263
+// praxis:crates/protocol/src/http/pingora/handler/request_filter/request_head.rs:138-144
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/request_filter/request_head.rs:132-138
 // ai:examples/configs/mcp-classifier-routing.yaml:3-6,37-48
 // ai:examples/configs/model-to-provider.yaml:21-40
 // ai:examples/configs/inference/fallback-with-provider-translation.yaml:1-8,29-31,37,47-74
@@ -74,8 +76,7 @@ It can also list `headers`, which must all be present with the given values, com
 After `path_rewrite` or `url_rewrite`, the router matches the rewritten path.
 For headers, it sees the changes that earlier filters made in the same phase.
 A header that such a filter set or added matches by its new value, and a header that it removed no longer matches.
-Headers written in the request-head phase are a different case.
-The Praxis AI `ai_operation` classifier writes its headers in the request-head phase as pending mutations, and its documentation states that the `router` does not see them during request-phase matching.
+Headers that a filter writes in the request-head phase, such as the Praxis AI `ai_operation` classifier, are applied to the request at the end of that phase, so request-phase `router` matching sees them too.
 The `host` is always read from the request as the client sent it.
 
 When no route matches, the router rejects the request with status 404.

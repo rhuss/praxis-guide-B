@@ -30,6 +30,7 @@
 // ai:Cargo.lock:4034-4037
 // ai:docs/architecture/ai-inference.md:3-4,8-11,36-48,55-58,78-84,133-137
 // ai:examples/configs/openai/operation-classifier.yaml:28-36
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/request_filter/request_head.rs:132-138
 // ai:docs/guides/routing.md:3-5,48,55-62
 // ai:docs/filters/README.md:12-16,44-47
 // ai:docs/architecture/response-store.md:3-4,50-59,66-68,113-153
@@ -87,8 +88,8 @@ It identifies the operation from the HTTP method, the normalized path, and the p
 It publishes a typed operation match in the request extensions, plus metadata and filter results for branch chains.
 A filter that reads the body later in a StreamBuffer pre-read therefore already has the match.
 
-The headers that `ai_operation` sets are pending mutations, which Praxis applies when it forwards the request.
-Its example configuration states that the `router` does not see them in the request phase, and the example branches on the published filter results instead.
+Praxis applies the headers that head-phase filters such as `ai_operation` set to the request at the end of the head phase, so the pre-read, the body filters, `router` matching in the request phase, and the upstream all see them.
+The `ai_operation` example configuration branches on the published filter results instead of matching these headers.
 xref:architecture/routing-and-backends.adoc[Routing and backends] covers this pattern.
 
 The `policy` filter embeds the Praxis Policy Engine (PPE), and it uses the head phase for admission.
