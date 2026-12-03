@@ -26,7 +26,7 @@
 // ai:docs/filters/reference.md:1-7
 // praxis-ai-core:Cargo.toml:28-29,74
 // praxis-ai-core:docs/filters/reference.md:1-6
-// policy:README.md:12-13,54-55,61-64
+// policy:README.md:12-17,54-55,61-64
 // policy:CHANGELOG.md:20,30-31,45,82
 // policy:docs/content/apl/index.md:1-5
 // grid:README.md:3-10,134-139,141-144
@@ -44,11 +44,11 @@ It also states the support status of each product, names the topics that the gui
 The guide covers four products.
 Praxis is a Rust-based framework for building proxy servers, and its release includes the standalone `praxis` proxy server.
 Praxis AI is an AI gateway built on Praxis.
-The Praxis Policy Engine is the policy engine for Praxis, and the `policy` filter embeds it.
+The Praxis Policy Engine is a policy evaluator for agent traffic that decides who may call which tool, what data comes back, and where that data may go next; the `policy` filter embeds it.
 The AI Grid Network (AGN) connects inference providers across Kubernetes clusters, cloud services, and external APIs, and its operator publishes routing state for Praxis AI gateways.
 
 Each product releases from its own repository under its own version number.
-Praxis, Praxis AI, and AGN use Semantic Versioning, with the version set once in the root `Cargo.toml` and inherited by the workspace crates.
+Praxis, Praxis AI, and AGN use Semantic Versioning, with the version set in the root `Cargo.toml` and inherited by the workspace crates.
 The policy engine versions and releases its crates together, so one version covers the whole set.
 
 The Praxis AI documentation states that Praxis, Praxis AI, and the policy engine are versioned independently, and that appearing together in the documentation does not make them a tested compatibility set.
@@ -135,7 +135,7 @@ The `Cargo.lock` file at the release tag records the Praxis commit.
 
 Pages never type the pinned versions or commits.
 They take each value from the guide's baseline, so text, image tags, and links on every page move together when the baseline moves.
-An image reference names the immutable release tag, for example `ghcr.io/praxis-proxy/ai:{ai-version}`.
+An image reference names the release tag, for example `ghcr.io/praxis-proxy/praxis:{praxis-version}`, which the Praxis release process publishes as an immutable tag.
 
 The moving tags can point elsewhere.
 For Praxis, the `<major>.<minor>` and `latest` tags advance only after a stable release is published, so a pre-release gets only its `<version>` and `sha-<hash>` tags.
