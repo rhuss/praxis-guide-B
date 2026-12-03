@@ -16,7 +16,7 @@
 // praxis:docs/operating/build-features.md:48-54,152
 // praxis:docs/operating/security-hardening.md:101-110,112-136,237-245
 // praxis:docs/operating/observability.md:805-806,870-874
-// praxis:docs/operating/fips.md:3-10,20-31,57-63,72-76,88-93,196-208
+// praxis:docs/operating/fips.md:3-10,20-31,57-68,72-76,88-93,196-208,224-234
 // praxis:docs/operating/tls.md:46-47
 // praxis:docs/filters/http/security/policy.md:94
 // url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
@@ -285,7 +285,8 @@ Praxis does all of its cryptography in the system OpenSSL library.
 On a Red Hat Enterprise Linux (RHEL) 9 host in FIPS mode, the provider of that library is a FIPS 140-3 validated module.
 Praxis itself is not a validated module and never turns FIPS mode on: the host does.
 Podman on RHEL passes the host's FIPS mode into the container.
-The OpenSSL in the FIPS image then activates the validated provider itself, without a flag, an environment variable, or a configuration setting.
+The OpenSSL in the FIPS image then activates its FIPS provider itself, without a flag, an environment variable, or a configuration setting.
+That provider is the image's own module, not the host's, and at this release the image carries a module in validation, not the validated one.
 On a host that is not in FIPS mode, the same image runs with OpenSSL's default provider, and the startup log says so.
 The upstream {praxis-blob}/docs/operating/fips.md[FIPS 140-3 guide] lists the host prerequisites.
 
