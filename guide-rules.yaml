@@ -16,3 +16,12 @@ rules:
         message: "containers: podman, never docker"
       - pattern: 'praxis-proxy/(praxis|ai):latest'
         message: "pin image tags through baseline attributes, never :latest"
+
+  # Task 5: architecture/listeners-chains-filters
+  - glob: content/modules/ROOT/pages/architecture/listeners-chains-filters.adoc
+    require:
+      - 'filter_chains'
+      - 'failure_mode'
+      - '(?i)branch'
+    forbid:
+      - '(?i)kv stores? (are|is) durable'

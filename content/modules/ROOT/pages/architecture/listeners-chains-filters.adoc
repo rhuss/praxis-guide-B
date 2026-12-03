@@ -1,0 +1,294 @@
+= Listeners, filter chains, and filters
+
+// Sources:
+// praxis:docs/operating/configuration.md:63-70,92-95,146-161
+// praxis:docs/operating/configuration.md:272-297
+// praxis:docs/operating/configuration.md:437-467
+// praxis:docs/operating/configuration.md:469-501
+// praxis:docs/operating/configuration.md:794-799
+// praxis:docs/operating/configuration.md:996-1001
+// praxis:docs/architecture/overview.md:110-117
+// praxis:docs/architecture/pipeline-concepts.md:9-34
+// praxis:docs/architecture/pipeline-concepts.md:36-78
+// praxis:docs/architecture/pipeline-concepts.md:80-91
+// praxis:docs/architecture/pipeline-concepts.md:101-121
+// praxis:docs/architecture/pipeline-concepts.md:138-170
+// praxis:docs/architecture/life-of-a-request.md:215-220
+// praxis:docs/filters/README.md:38-66
+// praxis:docs/filters/README.md:85-92
+// praxis:docs/filters/README.md:158-167
+// praxis:docs/filters/README.md:192-243
+// praxis:docs/filters/README.md:256-266
+// praxis:docs/filters/README.md:699-718
+// praxis:docs/filters/branch-chains.md:3-18
+// praxis:docs/filters/branch-chains.md:20-61
+// praxis:docs/filters/branch-chains.md:91-140
+// praxis:docs/filters/branch-chains.md:187-230
+// praxis:docs/filters/http/traffic_management/rate_limit.md:16
+// praxis:docs/filters/http/traffic_management/sticky_sessions.md:28-31
+// praxis:examples/configs/pipeline/failure-mode.yaml:5-13
+// praxis:crates/core/src/config/filters.rs:33-42
+// praxis:crates/server/src/reload.rs:164-167
+// praxis-ai-core:docs/operating/configuration.md:216-222
+// praxis-ai-core:docs/architecture/pipeline-concepts.md:52-55
+// praxis-ai-core:docs/filters/README.md:172-174
+// praxis-ai-core:docs/security/policy-enforcement.md:163-164
+// praxis-ai-core:docs/filters/http/security/policy.md:66
+// praxis-ai-core:crates/core/src/health.rs:232-237
+// ai:docs/operations/README.md:70-76
+// ai:server/src/reload.rs:48-191,466-478
+
+A Praxis configuration describes traffic handling with three building blocks.
+A listener accepts connections on an address.
+A filter is one processing step for a request, and a filter chain is a named, ordered list of filters.
+Each listener names the chains it runs, and at startup Praxis joins them into one pipeline for that listener.
+
+[NOTE]
+====
+This page describes the standalone proxy, Praxis {praxis-version}.
+The Praxis AI image embeds a different Praxis snapshot (commit `{praxis-ai-core-commit-short}`), and its documentation describes the same listener and chain model.
+Where the AI image behaves differently, the page says so.
+====
+
+== Listeners
+
+A listener has a required `name`, an `address`, an optional `tls` block, an optional `protocol` that defaults to `http`, and a list of `filter_chains`.
+The `name` identifies the listener uniquely, and Praxis uses it to resolve the listener's pipeline at startup.
+An HTTP listener needs at least one filter chain.
+Only a `protocol: tcp` listener that routes through `upstream` or `cluster` may leave `filter_chains` out.
+
+The protocol limits which filters a listener can run.
+HTTP filters such as `router` and `load_balancer` work only on HTTP listeners.
+TCP filters such as `tcp_access_log` work on both, because the protocol stack of an HTTP listener includes TCP.
+
+Adding, removing, or rebinding a listener needs a restart.
+A configuration reload does not apply such a change and logs it as a warning.
+
+== Filter chains
+
+Filter chains live at the top level of the configuration.
+Each chain has a `name` and an ordered list of `filters`, and listeners refer to chains by name in `filter_chains`.
+When a listener lists several chains, Praxis concatenates their filters in the listed order.
+One chain can serve many listeners without being copied.
+
+In this example, two listeners share two of their chains:
+
+[source,yaml]
+----
+listeners:
+  - name: public
+    address: "0.0.0.0:8080"
+    filter_chains:
+      - security
+      - observability
+      - routing
+
+  - name: internal
+    address: "0.0.0.0:9090"
+    filter_chains:
+      - observability
+      - routing
+----
+
+The public listener runs security, observability, and routing.
+The internal listener skips security and shares the other two chains.
+
+The Praxis documentation calls this config-time assembly pipelining.
+Pipelining decides which processing a request receives.
+Routing is a separate step: the `router` filter picks an upstream cluster for each request.
+
+Chains exist only in the configuration.
+The result of the concatenation is one flat pipeline per listener, built at startup, in which the chain boundaries disappear.
+Nothing at runtime records which chain a filter came from.
+Filter entry names span the whole pipeline, so a branch in the `security` chain can jump to a filter named `routing` in the `routing` chain.
+
+== Filters
+
+A filter is a processing unit that runs once per request.
+Every filter hook returns an action.
+`Continue` passes the request to the next filter, `Reject` ends it with an HTTP response, and `Release` forwards buffered body data upstream in `StreamBuffer` mode.
+
+Filters also write to the request context that later filters and the proxy read.
+The context holds the selected cluster (`ctx.cluster`) and endpoint (`ctx.upstream`), a rewritten path (`ctx.rewritten_path`), header changes for the upstream request, and filter results for branch chains.
+
+This guide sorts filter work into four kinds:
+
+* Route: select a cluster or an endpoint, as `router` and `load_balancer` do.
+* Transform: change the request or the response, as `headers`, `path_rewrite`, and `url_rewrite` do.
+* Observe: produce access logs and request IDs, as `access_log` and `request_id` do.
+* Respond: answer the client directly with `Reject`, as `static_response`, `redirect`, and `rate_limit` do.
+
+The four kinds are a simplification for this guide.
+The Praxis filter documentation sorts the built-in HTTP filters into the categories `observability`, `payload_processing`, `security`, `traffic_management`, and `transformation`.
+
+=== Failure mode
+
+The `failure_mode` field of a filter entry decides what happens when the filter returns an error.
+With `closed`, the default, Praxis aborts the request, and the upstream example configuration names a 500 response for that case.
+With `open`, Praxis logs the error and continues with the next filter.
+
+Praxis refuses `failure_mode: open` on filters registered as security filters, such as `ip_acl` and `forwarded_headers`.
+An error in such a filter would otherwise bypass security enforcement.
+Setting `insecure_options.allow_open_security_filters: true` turns the refusal into a warning.
+
+== Ordering effects
+
+On the request path, filters run forward, from the first filter in the pipeline to the last.
+On the response path, they run in reverse, and only the filters that ran during the request phase take part.
+Request body filters run forward, and response body filters run in reverse.
+When a filter returns `Reject`, the pipeline stops and the client receives the error response.
+
+Praxis validates the order when it builds a pipeline.
+The checks include the router coming before the load balancer, cluster alignment, and the placement of security filters.
+
+Some filters depend on the work of earlier ones.
+The router reads `ctx.rewritten_path` before the original URI, so a pipeline can rewrite a path first and route on the result.
+When `path_rewrite` and `url_rewrite` both appear in one pipeline, only the last one takes effect.
+Validation rejects that combination unless the later filter sets `allow_rewrite_override: true`.
+
+== Conditions
+
+Three condition systems decide whether a filter or a branch runs.
+Each one applies at a different point.
+
+[cols="2,2,2"]
+|===
+|Field |Evaluated |Matches against
+
+|`conditions` (`when` and `unless`) on a filter entry
+|Request phase
+|Path, method, headers
+
+|`response_conditions` on a filter entry
+|Response phase
+|Response status, headers
+
+|`on_result` on a branch chain
+|After the filter runs, before the pipeline moves on
+|The key-value results the filter wrote
+|===
+
+Request and response conditions are independent, and one filter can carry both.
+A request condition also gates the response hook of the filter, so a filter skipped on the request is skipped on the response as well.
+
+A chain can declare its own `conditions:` block.
+Praxis prepends it to the request conditions of every filter in the chain, so a filter runs only when the chain condition and its own conditions both match.
+Listener-wide effects are not gated.
+A `StreamBuffer` body filter in a gated chain still buffers and size-limits every body on the listener, and `compression` in a gated chain still applies to every eligible response.
+
+== Branch chains
+
+Branch chains add conditional paths to a pipeline.
+A filter writes a result, and a branch attached to that filter reads it to decide whether to divert, short-circuit, skip ahead, or loop back.
+Branch chains cover short-circuit responses, skipping filters a request does not need, retry loops, and separate paths for gRPC and JSON-RPC requests.
+
+A branch lives in the `branch_chains` field of a filter entry.
+Its `on_result` block names the host filter, the expected `result`, and an optional `key` that defaults to `status`.
+A branch without `on_result` always fires.
+The `chains` list of the branch holds the filters to run, as references to top-level chains, as inline chains, or both.
+
+This example blocks a request when the `guardrails` filter flags a header:
+
+[source,yaml]
+----
+filter_chains:
+  - name: main
+    filters:
+      - filter: guardrails
+        action: flag
+        rules:
+          - target: header
+            name: "X-Danger"
+            contains: "true"
+        branch_chains:
+          - name: block_banned
+            on_result:
+              filter: guardrails
+              result: blocked
+            rejoin: terminal
+            chains:
+              - name: blocked_response
+                filters:
+                  - filter: static_response
+                    status: 403
+
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: backend
+      - filter: load_balancer
+        clusters:
+          - name: backend
+            endpoints: ["127.0.0.1:3000"]
+----
+
+When `guardrails` flags a request, it writes `status=blocked` to its filter results.
+The branch condition matches, the static 403 response fires, and `rejoin: terminal` stops the pipeline.
+Other requests continue to the router.
+
+The `rejoin` field decides where the pipeline continues after the branch:
+
+[cols="1,3"]
+|===
+|`rejoin` value |Effect
+
+|`next` (default)
+|Continue with the filter after the branch point.
+
+|`terminal` or `client`
+|Stop the pipeline.
+In an ordinary routing pipeline the branch must select an upstream itself or produce the response, and a terminal branch that does neither fails closed with a 500.
+
+|An entry name ahead of the branch point
+|Skip forward to that filter.
+
+|An entry name behind the branch point
+|Re-enter at that filter.
+This requires `max_iterations`, and once the limit is exceeded the branch falls through to `Continue`.
+|===
+
+Two kinds of filter name appear in branch configuration.
+The Praxis documentation calls confusing them the most common source of misconfiguration.
+
+`on_result.filter` takes the type name of the filter implementation, such as `guardrails`.
+`rejoin` takes the entry name, the `name:` that the configuration gives a filter entry.
+A router entry with `name: routing` has the type name `router` and the entry name `routing`.
+
+Filter results are keyed by type name and cleared after the branch evaluation at each filter.
+A branch therefore only ever sees the results of its own host filter.
+Two instances of the same filter type share one result slot.
+Branches on one filter are evaluated in order, the first match with a rejoin other than `next` wins, and one filter can carry up to 16 branches.
+
+A filter inside a branch chain runs its `on_request` and `on_response` hooks but not its body hooks (`on_request_body`, `on_response_body`).
+It never runs the `on_request_head` hook either.
+The Praxis AI policy documentation draws the consequence for the AI image: keep body-processing `policy` filters in the main pipeline, because branch chains do not run body hooks.
+
+== State across requests
+
+Filters run per request, but some state outlives a single request.
+In the standalone proxy it includes rate limiter and circuit breaker state, sticky-session bindings, endpoint health, and key-value store entries.
+The `rate_limit` filter manages all of its state locally.
+
+Key-value stores are runtime caches, not durable storage.
+With the in-memory backend, entries live in process memory and are lost when the process exits.
+
+Praxis watches its configuration file.
+When the file changes, Praxis validates the new configuration, rebuilds the pipelines, and swaps them in without a restart.
+Requests already in flight finish on the old pipeline.
+
+A reload resets rate limiters and circuit breakers.
+The Praxis documentation tells operators to expect a brief burst window for rate limiters and a closed circuit for circuit breakers right after a reload.
+
+Three kinds of state survive a reload of the standalone proxy:
+
+* Key-value store entries.
+* Sticky-session bindings of a cluster whose session settings (`max_entries`, `ttl_secs`, and `eviction`) did not change.
+* The unhealthy flag of an endpoint whose cluster `health_check` did not change.
+The failure count behind the flag is not carried over, so new probes must confirm recovery before the endpoint rejoins rotation.
+
+The Praxis AI server reloads through its own code.
+When the new configuration contains `rate_limit` or `circuit_breaker` filters, it logs a warning that their state has been reset.
+Unlike the standalone server, it builds a fresh endpoint health registry from the new configuration and carries no unhealthy flags over.
+
+The Praxis AI operations guide adds that a reload can reset in-memory budgets and local routing affinity, and that no filter should be assumed to coordinate across replicas.
+Rate-limit counters of the `policy` filter, for example, belong to each limiter instance, are not shared between replicas, and reset when the configuration reloads.
