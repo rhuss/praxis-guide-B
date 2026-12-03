@@ -29,6 +29,7 @@
 // praxis:examples/configs/pipeline/failure-mode.yaml:5-13
 // praxis:crates/core/src/config/filters.rs:33-42
 // praxis:crates/server/src/reload.rs:164-167,231-258
+// praxis:crates/core/src/config/listener.rs:98-99
 // praxis-ai-core:docs/operating/configuration.md:216-222
 // praxis-ai-core:docs/architecture/pipeline-concepts.md:52-55
 // praxis-ai-core:docs/filters/README.md:172-174
@@ -36,10 +37,11 @@
 // praxis-ai-core:docs/filters/http/security/policy.md:66
 // praxis-ai-core:crates/core/src/health.rs:232-237
 // ai:docs/operations/README.md:70-76
-// ai:server/src/reload.rs:48-191,466-478
+// ai:server/src/reload.rs:48-191,239-240,258-273,466-478
+// ai:server/src/watcher.rs:196
 // ai:server/src/pipelines.rs:189-200,687-700
 // ai:server/Cargo.toml:45,49-52
-// ai:.github/workflows/release.yaml:174
+// ai:.github/workflows/release.yaml:158-162,174
 
 A Praxis configuration describes traffic handling with three building blocks.
 A listener accepts connections on an address.
@@ -71,6 +73,7 @@ Adding, removing, or rebinding a listener needs a restart.
 A configuration reload logs such a change as a warning and does not apply it, with two exceptions.
 Removing a bound TCP listener makes the whole reload fail, and nothing changes.
 The same applies to removing a bound HTTP listener that has a `forward_proxy` block, which exists only in `forward-proxy` builds.
+The Praxis AI server has no such exceptions: its reload logs an added or removed listener as a warning that a restart is required and swaps in the new pipelines anyway.
 
 == Filter chains
 
