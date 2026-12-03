@@ -255,3 +255,12 @@ rules:
       - '(?i)restart'
     forbid:
       - '(?i)\bvalue:\s*"?sk-'
+  # Task 29: configurer/state-tools
+  - glob: content/modules/ROOT/pages/configurer/state-tools.adoc
+    require:
+      - '^Check:'
+      - '\{ai-experimental-image\}'
+      - '^\[WARNING\]'
+      - '(?i)loopback'
+      - 'sqlite:///var/lib/praxis'
+      - 'max_infer_iters'

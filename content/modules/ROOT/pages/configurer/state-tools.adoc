@@ -1,0 +1,788 @@
+= State and tool exchanges
+
+// Sources:
+// ai:docs/guides/managed-responses.md:3-7,15-20,33-35,39-42,44-120,122-127,145-149,151-199,201-207,211-223,226-228,241-243
+// ai:docs/architecture/response-store.md:32-36,50-51,66-68,77-82,104-111,131-133,373,392-396
+// ai:docs/filters/agents/openai_responses_store.md:10,12,30-32
+// ai:docs/filters/agents/openai_conversations.md:6,10,12,14,20,32
+// ai:docs/filters/agents/openai_agentic_loop.md:6,10,12,20-21
+// ai:docs/filters/agents/openai_mcp_connector.md:6,10,12,14,16,22-25,27,31-42
+// ai:docs/filters/agents/openai_responses_rehydrate.md:6
+// ai:docs/filters/agents/openai_responses_proxy.md:6,10
+// ai:docs/filters/agents/anthropic_mcp_connector.md:6
+// ai:docs/filters/apis/openai_responses_request.md:6,14,26
+// ai:docs/filters/apis/openai_tool_parse.md:6
+// ai:docs/filters/apis/openai_stream_events.md:6
+// ai:docs/filters/core/ai_operation.md:6
+// ai:docs/filters/core/state_owner.md:10
+// ai:docs/filters/agents/mcp.md:8,18,20,22,24,41-45
+// ai:docs/filters/agents/a2a.md:6,10,28-34
+// ai:docs/filters/README.md:24-25
+// ai:docs/architecture/agentic-protocols.md:30-31,83-84,102-104,186-187,212-213,247-249,278,293-295
+// ai:docs/conformance/openai-responses-state-conformance.md:86-90,92,114-116,121,131-137
+// ai:docs/developing/release.md:138-142
+// ai:docs/developing/cli-vllm-through-praxis.md:388-393
+// ai:docs/features.md:80-83,97-98,124-125
+// ai:docs/operations/README.md:72-74
+// ai:docs/operations/store/schema-migration.md:3-5,12
+// ai:examples/configs/a2a-task-routing.yaml:1-92
+// ai:examples/configs/mcp-stateless-broker.yaml:3-13,25-54
+// ai:server/Cargo.toml:40-59,69-70
+// ai:apis/Cargo.toml:109-114
+// ai:filters/src/register.rs:131-149,384-394,417-425,440-448,480-519,534-545,560-567
+// ai:Containerfile:126-136,150-152
+// ai:server/src/store_provision.rs:1129-1131,1138-1143
+// ai:server/src/server.rs:721-723
+// ai:apis/src/openai/conversations/handlers.rs:92-93,352
+// ai:apis/src/openai/responses/mod.rs:813-824
+// ai:apis/src/openai/conversations/item_contracts.json:5187-5190
+// ai:apis/src/mcp_client/subrequest_transport.rs:358-366
+// praxis-ai-core:crates/core/src/config/insecure_options.rs:187-189,196-210
+// praxis-ai-core:crates/core/src/config/validate/cluster/endpoints.rs:163-175
+// praxis-ai-core:crates/core/src/config/validate/cluster/health_check.rs:312-319
+// praxis-ai-core:crates/filter/src/registry.rs:412-419
+// praxis-ai-core:docs/operating/security-hardening.md:67-69
+// praxis-ai-core:docs/filters/http/traffic_management/iterative_request_router.md:14,25-27,58,62
+// praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:47
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:27
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-pull.1.html
+
+Praxis AI can own the state of OpenAI Responses requests, serve the Conversations API, and run a model and its MCP tools in a loop.
+It can also broker MCP traffic and send A2A follow-ups to the agent that owns a task, without holding any model state.
+This page turns each of these switches on and states where each one keeps its state, what bounds it, and how it fails.
+You compose a managed Responses pipeline with a SQLite store, run it on a volume, and check the store, a conversation, and an MCP tool approval.
+Then you configure A2A task routing on the standard image.
+
+The steps continue from xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+There, the container `praxis-ai` reads its configuration from the directory `praxis-ai-config`, mounted at `/etc/praxis`.
+xref:architecture/state-and-agents.adoc[State and agent traffic] explains who owns which state and how the gateway replays history.
+xref:admin/persistence.adoc[Persistence and recovery] covers the store backends, retention, backups, and schema upgrades.
+
+[#pick-the-image]
+== Pick the image
+
+Managed state and tool execution need the experimental image, while protocol routing for agents runs on the standard one.
+The experimental image is the standard build plus extra features, so it contains every filter of the standard image as well.
+
+[cols="2,3,2"]
+|===
+| Capability | Filters | Image
+
+| Managed Responses requests
+| `openai_responses_request`, `openai_responses_proxy`, `openai_stream_events`
+| Experimental
+
+| Response store and history replay
+| `openai_responses_store`, `openai_responses_rehydrate`
+| Experimental
+
+| Conversations
+| `openai_conversations`
+| Experimental
+
+| Agentic loop
+| `openai_agentic_loop`
+| Experimental
+
+| MCP tool execution for Responses clients
+| `openai_mcp_connector`
+| Experimental
+
+| Owner identity, tool parsing, and the loop's router
+| `state_owner`, `openai_tool_parse`, `iterative_request_router`
+| Standard
+
+| MCP classification and brokering
+| `mcp`
+| Standard
+
+| A2A classification and task routing
+| `a2a`
+| Standard
+
+| MCP tool execution for Anthropic Messages clients
+| `anthropic_mcp_connector`
+| Neither.
+It needs a source build with the Cargo feature `anthropic-mcp-connector-filter`.
+|===
+
+The experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` builds the features `full,openai-all,store-all`.
+They add the experimental OpenAI groups and both store backends, SQLite and PostgreSQL, and no other experimental filters.
+`anthropic_mcp_connector` is a separate experimental feature, so neither image registers it.
+A configuration that names a filter the image lacks fails with an unknown filter type error, so validate every file with the image that you deploy.
+Upstream ties the graduation of Responses, Conversations, the stores, and the loop from experimental to workload and autoscaling coverage, tracked in https://github.com/praxis-proxy/ai/issues/1717[ai#1717].
+
+[WARNING]
+====
+The upstream recipe that composes gateway-managed state describes itself as a single-owner loopback lab.
+It has no ingress authentication, and it warns against exposing that setup as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: upgrades are recreate-only, and Praxis does not migrate a store in place.
+The pipeline on this page keeps those limits: `state_owner` gives every request the same owner, and the start command publishes the listener on the host's loopback address only.
+====
+
+== What each switch keeps and costs
+
+Each switch adds a filter with its own state, its own bounds, and its own way to fail:
+
+[cols="2,2,3,3"]
+|===
+| Switch | Keeps state in | Bounded by | When it fails
+
+| Response store: `openai_responses_store` with `openai_responses_rehydrate`
+| A SQLite or PostgreSQL database.
+| `ttl` for retention, which is off when unset.
+`max_event_count` and `max_event_bytes` for the replay log of a streamed response.
+| A store that cannot be provisioned at startup stops the gateway.
+A store change that fails at a reload leaves the active store generation serving.
+A request that needs the store when none is provisioned gets HTTP 500.
+
+| Conversations: `openai_conversations`
+| The same database pool as the response store, when both filters use the same backend configuration.
+| Optional `rate_limit` admission, with one budget for all local operations.
+| A storage failure returns a generic JSON error with HTTP 500.
+A streamed turn is stored before the client receives `response.completed`, unless `failure_mode: open` opts out.
+An incomplete or failed stream appends no turn.
+
+| Agentic loop: `openai_agentic_loop` in an `iterative_request_router` step
+| The client request, for as long as its rounds run.
+| `max_infer_iters` and `max_retained_bytes` of the loop.
+`max_iterations` and `timeout_ms` of the router.
+| At `max_infer_iters`, the loop returns HTTP 508 Loop Detected.
+A retained-payload overflow returns HTTP 413 for the initial payload or HTTP 502 for a buffered provider response.
+A stream that has already started gets one SSE error event instead.
+
+| MCP tool execution: `openai_mcp_connector`
+| Pending approvals, in the response store.
+| `max_calls_per_round`, `max_parallel_calls`, `max_result_bytes`, `max_total_result_bytes`, `discovery_timeout_ms`, and `call_timeout_ms`.
+| An approval resume needs the response store and rehydration.
+With `minimum_approval: always` and no persistence, the request fails closed: `store: false` gets HTTP 400, and a missing store gets HTTP 500.
+
+| MCP brokering: `mcp` with `servers`
+| With `backend_sessions`, a session map in the memory of one filter instance.
+| `backend_sessions.max_sessions` and `backend_sessions.idle_timeout_ms`.
+| In the default `current` profile without `backend_sessions`, `tools/call` returns the JSON-RPC error `-32601`.
+A reload or a restart invalidates every outstanding gateway session ID, so clients get HTTP 404 and initialize again.
+
+| A2A task routing: `a2a` with `task_routing`
+| An in-process map of one gateway process.
+| `ttl_seconds` and `terminal_ttl_seconds`, each at most 2,592,000 seconds (30 days).
+| A follow-up with an unknown task ID takes the static route.
+A reload rebuilds the pipelines and can reset local routing affinity.
+|===
+
+The Praxis AI operations guide says not to assume that any filter coordinates across gateway replicas.
+Check the lifetime of each filter before you run more than one gateway instance.
+
+[#compose-the-managed-pipeline]
+== Compose the managed pipeline
+
+Native forwarding of Responses requests leaves state and hosted tools with the upstream provider.
+For the gateway to validate requests, keep history, persist state, and run tools, the chain needs the whole managed pipeline, because `openai_responses_proxy` on its own is not enough.
+With it, a client continues a turn with `previous_response_id` or `conversation`, and the gateway answers `+GET /v1/responses/{id}+` from its store without calling the backend.
+
+You need a native `/v1/responses` backend that the gateway container can reach.
+The upstream recipe asks for one that supports function tools, returns complete Responses objects, and implements Responses SSE if you test streaming.
+A backend that serves only Chat Completions needs a different adapter chain, such as the upstream {ai-blob}/examples/configs/openai/responses/responses-to-chat-completions.yaml[`responses-to-chat-completions.yaml`].
+
+. Pull the experimental image.
++
+[source,bash,subs="attributes+"]
+----
+podman pull --platform linux/amd64 ghcr.io/praxis-proxy/ai:{ai-experimental-image}
+----
+
+. Write the file `praxis-ai-config/managed.yaml` with this content:
++
+--
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: managed
+    address: "0.0.0.0:8080"
+    filter_chains: [managed]
+
+filter_chains:
+  - name: managed
+    filters:
+      - filter: state_owner
+        mode: single_tenant
+        tenant_id: local-lab
+      - filter: ai_operation
+      - filter: openai_responses_request
+        on_invalid: reject
+      - filter: openai_tool_parse
+      - filter: openai_responses_store
+        backend: sqlite
+        database_url: "sqlite:///var/lib/praxis/managed.db?mode=rwc"
+        responses_table: openai_responses
+        conversations_table: openai_conversations
+      - filter: openai_conversations
+        backend: sqlite
+        database_url: "sqlite:///var/lib/praxis/managed.db?mode=rwc"
+        conversations_table: openai_conversations
+        items_table: openai_conversation_items
+      - filter: openai_responses_rehydrate
+      - filter: iterative_request_router
+        initial_step: inference
+        max_iterations: 4
+        max_response_bytes: 8388608
+        max_stream_response_bytes: 67108864
+        timeout_ms: 360000
+        steps:
+          - name: inference
+            filters:
+              - filter: openai_stream_events
+              - filter: openai_mcp_connector
+                discovery_timeout_ms: 5000
+                outbound_chain:
+                  name: mcp-outbound
+                  filters:
+                    - filter: request_id
+                max_calls_per_round: 4
+                max_parallel_calls: 2
+                max_result_bytes: 1048576
+                max_total_result_bytes: 4194304
+              - filter: openai_agentic_loop
+                max_infer_iters: 3
+                max_retained_bytes: 67108864
+              - filter: openai_responses_proxy
+              - filter: router
+                routes:
+                  - path_prefix: "/"
+                    cluster: inference
+              - filter: load_balancer
+                clusters:
+                  - name: inference
+                    read_timeout_ms: 300000
+                    endpoints: ["10.0.0.61:8000"]
+            on_result:
+              - filter: openai_agentic_loop
+                key: action
+                value: loop
+                next: inference
+              - default: true
+                done: true
+----
+
+Replace `10.0.0.61:8000` with the address of your Responses backend.
+The chain runs these filters in order:
+
+`state_owner`:: Gives every request the same tenant, issuer, and `shared` subject in `single_tenant` mode.
+That mode suits only a deployment that forms one trust domain, and shared multi-user deployments use `trusted_owner` or `trusted_headers` instead.
+`ai_operation`:: Classifies the operation from the request head.
+`openai_conversations` needs it earlier in the same chain.
+`openai_responses_request`:: Processes the Responses body once and initializes the request state.
+`on_invalid: reject` refuses a body that cannot be classified.
+On the managed path, the filter rejects `code_interpreter`, `background: true`, and a non-null `prompt` with HTTP 400, because the gateway does not implement them.
+`openai_tool_parse`:: Parses the tool definitions and `tool_choice` and publishes routing facts without changing the body.
+`openai_responses_store` and `openai_conversations`:: Share one database file under `/var/lib/praxis` and the table `openai_conversations`.
+They run before rehydration and inference, and in reverse order on the response, so the gateway appends a conversation turn before it stores the successful response.
+`openai_responses_rehydrate`:: Fetches the response named in `previous_response_id`, requires its status to be `completed`, and loads the full history.
+`iterative_request_router`:: Runs the step `inference` once per round.
+When `openai_agentic_loop` reports the action `loop`, the first `on_result` rule runs the step again, and any other result returns the response to the client.
+Filters in the step `inference`:: `openai_stream_events` composes the rounds into one logical Responses stream.
+`openai_mcp_connector` discovers MCP tools in the first round and executes the calls that the loop assigns to it.
+`openai_responses_proxy` rebuilds the request body from the assembled history and strips `previous_response_id`, which the gateway has already resolved.
+`router` and `load_balancer` send each round to the backend.
+
+The file follows the upstream {ai-blob}/docs/guides/managed-responses.md[managed Responses recipe] with four changes:
+
+* `admin.metrics_address` and the listener address `0.0.0.0:8080` come from the deploy page.
+* `database_url` points at `/var/lib/praxis`, the writable state directory of the image.
+The recipe uses a scratch directory under `/tmp`, and a relative SQLite path would resolve against the root-owned working directory `/etc/praxis`.
+* The backend endpoint is an RFC 1918 address, so the file needs no `insecure_options` block.
+Validation rejects loopback, link-local, unspecified, and cloud metadata endpoints without `allow_private_endpoints`, while RFC 1918 addresses pass.
+The runtime private-address check does not apply to a literal `host:port` endpoint.
+The recipe sets `allow_private_endpoints` and `allow_private_upstreams` for its backend and MCP server on loopback.
+* The file injects no backend key.
+The recipe adds `credential_injection` after `router` in the step and sends the key from `BACKEND_API_KEY` to the cluster `inference` only.
+If your backend needs a key, add that filter as in xref:configurer/credentials.adoc#inject-a-key-per-cluster[Inject a key per cluster], without the recipe's `strip_client_credential` field.
+That field is deprecated, because the filter always replaces a value that the client sent for the header.
+--
+
+. Validate the file with the experimental image.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  --validate -c /etc/praxis/managed.yaml
+----
+// expect: exit 0
++
+The standard image rejects the file with an `unknown filter type` error, because it does not register `openai_responses_request` and the other experimental filters.
+A passing validation does not prove that the backend implements the Responses wire contract.
+
+. Replace the running gateway with one that uses the file and a volume at `/var/lib/praxis`.
++
+[source,bash,subs="attributes+"]
+----
+podman rm -f praxis-ai
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v praxis-ai-state:/var/lib/praxis:U \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  -c /etc/praxis/managed.yaml
+----
++
+`-p 127.0.0.1:8080:8080` publishes the listener on the host's loopback address only.
+The volume `praxis-ai-state` keeps the database across new containers, and xref:admin/persistence.adoc[Persistence and recovery] explains the volume and its `:U` option.
+
+. Check that the store is provisioned.
+Repeat the command if it runs before startup finishes.
++
+Check: the log contains the provisioning line.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep 'persisted-state stores provisioned'
+----
+// expect: contains "all persisted-state stores provisioned"
++
+If the container has stopped instead, its log ends with `fatal: initial response-store provisioning failed:` and the cause.
+
+. Set `MODEL` to a model that your backend serves, and send a first request.
++
+Check: the gateway answers with a completed Responses object that has an `id` and output items.
++
+[source,bash]
+----
+export MODEL='<backend-model>'
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H 'content-type: application/json' \
+  -d "{\"model\":\"$MODEL\",\"input\":\"Say hello\",\"store\":true}"
+----
+// expect: exit 0 and contains "completed"
+
+. Set `RESPONSE_ID` to the `id` value of that response, and read the response back.
+The store filter serves this request, and it never reaches the backend.
++
+Check: the gateway returns the stored response.
++
+[source,bash]
+----
+export RESPONSE_ID='<response-id>'
+curl --fail-with-body "http://127.0.0.1:8080/v1/responses/$RESPONSE_ID"
+----
+// expect: exit 0 and contains "completed"
+
+. Create a conversation.
+The Conversations filter serves it locally, without a model call.
++
+Check: the gateway answers with a conversation object whose `id` starts with `conv_`.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/conversations \
+  -H 'content-type: application/json' -d '{}'
+----
+// expect: contains "conv_"
+
+. Set `CONVERSATION_ID` to the `id` value of the conversation, and send a turn in it.
++
+Check: the gateway answers with a completed Responses object.
++
+[source,bash]
+----
+export CONVERSATION_ID='<conversation-id>'
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H 'content-type: application/json' \
+  -d "{\"model\":\"$MODEL\",\"input\":\"Say hello again\",\"conversation\":\"$CONVERSATION_ID\"}"
+----
+// expect: exit 0 and contains "completed"
++
+A request may name either `previous_response_id` or `conversation`.
+With both, the gateway answers HTTP 400 with `mutually_exclusive_parameters`.
+
+. List the items of the conversation.
++
+Check: the items contain the input of the turn.
++
+[source,bash]
+----
+curl --fail-with-body "http://127.0.0.1:8080/v1/conversations/$CONVERSATION_ID/items"
+----
+// expect: exit 0 and contains "Say hello again"
+
+=== Bounds in the managed pipeline
+
+The file sets these bounds, taken from the upstream recipe:
+
+[cols="2,1,4"]
+|===
+| Field | In the file | What it limits
+
+| `max_iterations` of `iterative_request_router`
+| 4
+| The iterations of the router before it aborts.
+The default is 10, and the maximum is 100.
+
+| `timeout_ms` of `iterative_request_router`
+| 360000
+| The end-to-end deadline of the whole exchange in milliseconds, including a streamed final response.
+The default is 30000.
+
+| `max_response_bytes` of `iterative_request_router`
+| 8388608
+| The buffered response body bytes of one sub-request.
+
+| `max_stream_response_bytes` of `iterative_request_router`
+| 67108864
+| The cumulative bytes of one logical streamed response.
+
+| `max_infer_iters` of `openai_agentic_loop`
+| 3
+| The inference rounds of the loop, from 1 to 100.
+The default is 10, and reaching the limit returns HTTP 508.
+
+| `max_retained_bytes` of `openai_agentic_loop`
+| 67108864
+| The payload that the request retains across all rounds, from 4 KiB to 256 MiB.
+The default is 64 MiB, and the ceiling cannot be disabled.
+The listener clamps its raw request body limit to at most one thirty-second of this value, and the router's buffered response limit to at most one eighth.
+
+| `max_calls_per_round` of `openai_mcp_connector`
+| 4
+| The MCP calls processed from one model response, and the approval responses accepted in one resume.
+The range is 1 to 1024, and the default is 32.
+
+| `max_parallel_calls` of `openai_mcp_connector`
+| 2
+| The concurrent MCP calls when `parallel_tool_calls` is enabled.
+The range is 1 to 64, and the default is 8.
+
+| `max_result_bytes` of `openai_mcp_connector`
+| 1048576
+| The retained bytes of one MCP result.
+The minimum is 1 KiB, and the default is 1 MiB.
+
+| `max_total_result_bytes` of `openai_mcp_connector`
+| 4194304
+| The retained bytes of one MCP result batch.
+The default is 8 MiB.
+
+| `discovery_timeout_ms` of `openai_mcp_connector`
+| 5000
+| The timeout of each server's `tools/list` call in milliseconds, which is also the default.
+Inside the router, the router's remaining deadline caps it.
+
+| `read_timeout_ms` of the cluster `inference`
+| 300000
+| Each read on the upstream connection, in milliseconds.
+A timeout before the response starts gets the client HTTP 504, and a timeout during a stream closes the connection with the body cut short.
+|===
+
+`call_timeout_ms`, which the file does not set, bounds each MCP `tools/call` exchange with a default of 30000 milliseconds, and the router's remaining deadline caps it as well.
+
+== Call an MCP tool with approval
+
+The MCP connector lets the model call tools on an MCP server, and the gateway executes the calls between inference rounds.
+An approval requirement stops the gateway before the call and hands the decision to the client.
+The steps need an MCP server with a harmless tool that you may call, reachable from the gateway container.
+
+Three rules decide what the connector may reach:
+
+* A `server_url` that the client chose never receives the client's request headers.
+Put credentials for the MCP server into the `authorization` field of the tool entry, never into an outbound chain that reaches arbitrary MCP URLs.
+* The connector refuses to dial an MCP server at a private or reserved address, such as an RFC 1918, loopback, or link-local address, unless `insecure_options.allow_private_upstreams` is `true`.
+That option lifts the check for every upstream of the gateway, and the upstream recipe says that in production each callout needs destination restrictions, TLS, authentication, and its own outbound policy.
+* `connectors` lists the MCP servers that you, as the operator, allow.
+Each has a `tool_policy` that defaults to `deny` and takes effect when `tool_admission.mode` is `protected`.
+`require_connector: true` rejects tool entries that do not reference one of them, and `minimum_approval: always` requires approval for every call, whatever the client asks for.
+
+xref:configurer/credentials.adoc[Provider credentials] configures `callout_credentials`, which fills the connector's `user_credential` and `authorization_assertion` slots per user.
+
+. Set the URL of your MCP server and the name of the harmless tool.
++
+[source,bash]
+----
+export MCP_SERVER_URL='<mcp-server-url>'
+export MCP_TOOL='<safe-tool-name>'
+----
+
+. Write a request that declares the tool with `require_approval: "always"`, and send it.
++
+Check: when the model selects the tool, the response contains an `mcp_approval_request` item instead of a tool result.
++
+[source,bash]
+----
+cat > mcp-request.json <<EOF
+{
+  "model": "$MODEL",
+  "input": "Use $MCP_TOOL to answer this harmless test question.",
+  "tools": [{
+    "type": "mcp",
+    "server_label": "local-test",
+    "server_url": "$MCP_SERVER_URL",
+    "allowed_tools": ["$MCP_TOOL"],
+    "require_approval": "always"
+  }]
+}
+EOF
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H 'content-type: application/json' -d @mcp-request.json
+----
+// expect: exit 0 and contains "mcp_approval_request"
+
+. Set `RESPONSE_ID` to the `id` of the response and `APPROVAL_ID` to the `id` of the `mcp_approval_request` item, then approve the call.
+The approval names the earlier response, repeats the tools declaration, and adds an `mcp_approval_response` item.
++
+Check: the response contains the executed `mcp_call` and the model's final output.
++
+[source,bash]
+----
+export RESPONSE_ID='<response-id>'
+export APPROVAL_ID='<approval-request-id>'
+cat > mcp-approval.json <<EOF
+{
+  "model": "$MODEL",
+  "previous_response_id": "$RESPONSE_ID",
+  "tools": [{
+    "type": "mcp",
+    "server_label": "local-test",
+    "server_url": "$MCP_SERVER_URL",
+    "allowed_tools": ["$MCP_TOOL"],
+    "require_approval": "always"
+  }],
+  "input": [{
+    "type": "mcp_approval_response",
+    "approval_request_id": "$APPROVAL_ID",
+    "approve": true
+  }]
+}
+EOF
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H 'content-type: application/json' -d @mcp-approval.json
+----
+// expect: exit 0 and contains "mcp_call"
++
+With `"approve": false`, the gateway executes no tool call.
+Output text alone does not prove that the tool ran, so check the records of the MCP server and the number of inference rounds as well.
+
+Client function tools work differently: they go back to the client to execute, and a tool declaration that the gateway recognizes does not mean the gateway has an executor for it.
+The upstream {ai-blob}/examples/configs/openai/responses/agentic-loop.yaml[`agentic-loop.yaml`] example covers the full approval and denial lifecycle.
+
+== Route MCP and A2A traffic
+
+MCP brokering and A2A routing are separate capabilities from managed Responses.
+They run on the standard image, need no store, and do not execute model tools.
+xref:configurer/route-ai.adoc[Route model traffic] routes MCP requests by tool name with `mcp` and `router`.
+
+=== Broker MCP tools
+
+With a `servers` key, the `mcp` filter acts as a broker with a static tool catalog.
+`tools/list` returns the tools of all configured servers as one catalog, and `tools/call` goes to the server that owns the tool.
+This excerpt of the upstream {ai-blob}/examples/configs/mcp-stateless-broker.yaml[`mcp-stateless-broker.yaml`] example uses the stateless profile, which has no protocol sessions and no `initialize` handshake:
+
+[source,yaml]
+----
+- filter: mcp
+  path: /mcp
+  max_body_bytes: 65536
+  protocol_profile: stateless
+  cache_ttl_ms: 300000
+  cache_scope: public
+  servers:
+    - name: weather
+      cluster: weather-mcp
+      path: /mcp
+      tool_prefix: "weather_"
+      tools:
+        - name: get_weather
+          description: Get current weather
+          inputSchema:
+            type: object
+            properties:
+              city:
+                type: string
+        - name: forecast
+          description: Get weather forecast
+    - name: calendar
+      cluster: calendar-mcp
+      path: /mcp
+      tool_prefix: "cal_"
+      tools:
+        - name: create_event
+          description: Create a calendar event
+        - name: list_events
+          description: List calendar events
+----
+
+In the stateless profile, `tools/call` goes to the cluster of the server that exposes the tool name, and the broker strips the public prefix, such as `weather_`, before it forwards the call.
+The default profile is `current`, which is session-based.
+There, `tools/call` needs `backend_sessions`, and the broker keeps one backend session per gateway session and server in memory.
+Several broker replicas behind one gateway address are not supported yet, so a client must reach the same replica for the lifetime of its session.
+xref:architecture/state-and-agents.adoc[State and agent traffic] describes the session map and the signed session IDs.
+
+[#route-a2a-follow-ups]
+=== Route A2A follow-ups to the task owner
+
+An A2A client that asks about a task must reach the agent that created it.
+With task routing, the `a2a` filter records which cluster answered with a task ID or a context ID, from JSON responses and from SSE streams.
+It sends `GetTask`, `CancelTask`, `SubscribeToTask`, and the push-notification configuration methods for a known task to the agent that created the task.
+`ListTasks`, `SendMessage`, and `SendStreamingMessage` with a known `contextId` go to the agent that owns the context, and a task route wins over a context route.
+
+`task_routing.store` is required when task routing is enabled, and `local` is its only value.
+The upstream example calls local storage useful for development, testing, or a single gateway instance, and says that routing across replicas needs an external state store.
+At this version, task routing therefore holds only within one gateway process.
+
+. Write the file `praxis-ai-config/a2a-routing.yaml` with this content:
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: a2a
+    address: "0.0.0.0:8080"
+    filter_chains: [a2a-task-routing]
+
+filter_chains:
+  - name: a2a-task-routing
+    filters:
+      - filter: a2a
+        max_body_bytes: 65536
+        on_invalid: continue
+        headers:
+          method: x-praxis-a2a-method
+          family: x-praxis-a2a-family
+          context_id: x-praxis-a2a-context-id
+          task_id: x-praxis-a2a-task-id
+          streaming: x-praxis-a2a-streaming
+        task_routing:
+          enabled: true
+          store: local
+          route_cluster_header: x-praxis-a2a-route-cluster
+          ttl_seconds: 3600
+          terminal_ttl_seconds: 300
+          max_response_body_bytes: 65536
+
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            headers:
+              x-praxis-a2a-route-cluster: "agent-a"
+            cluster: "agent-a"
+          - path_prefix: "/"
+            headers:
+              x-praxis-a2a-route-cluster: "agent-b"
+            cluster: "agent-b"
+          - path_prefix: "/"
+            headers:
+              x-praxis-a2a-method: "SendMessage"
+            cluster: "agent-a"
+          - path_prefix: "/"
+            headers:
+              x-praxis-a2a-streaming: "true"
+            cluster: "agent-a"
+          - path_prefix: "/"
+            cluster: "agent-b"
+
+      - filter: load_balancer
+        clusters:
+          - name: "agent-a"
+            endpoints:
+              - "10.0.0.71:9001"
+          - name: "agent-b"
+            endpoints:
+              - "10.0.0.72:9002"
+----
++
+Replace the endpoints with the addresses of your two agents.
+On a route hit, the `a2a` filter sets `x-praxis-a2a-route-cluster` to the owning cluster, and the first two routes match it.
+A new `SendMessage` and every streaming method go to `agent-a`.
+Unknown task IDs, unknown context IDs, and traffic that is not A2A take the last route to `agent-b`.
+A route expires after `ttl_seconds` while its task is not terminal, and after `terminal_ttl_seconds` once the task is `completed`, `failed`, `canceled`, or `rejected`.
++
+The file differs from the upstream {ai-blob}/examples/configs/a2a-task-routing.yaml[`a2a-task-routing.yaml`] example in two places.
+`admin.metrics_address` and the listener address `0.0.0.0:8080` come from the deploy page, and the agents use RFC 1918 addresses instead of loopback, so the file needs no `insecure_options` block.
+
+. Validate the file with the standard image.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/a2a-routing.yaml
+----
+// expect: exit 0
+
+To run the route, replace the container `praxis-ai` as in <<compose-the-managed-pipeline>>, with the image `ghcr.io/praxis-proxy/ai:{ai-version}` and `-c /etc/praxis/a2a-routing.yaml`.
+The route needs no volume, because the task map lives in the gateway process.
+
+[#when-a-check-fails]
+== When a check fails
+
+[cols="2,3"]
+|===
+| Message or symptom | What to change
+
+| `unknown filter type: 'openai_responses_store'`, or the same error for another managed filter
+| The standard image ran the file.
+Validate and start it with the experimental image.
+For `anthropic_mcp_connector`, see <<pick-the-image>>.
+
+| The container stops, and its log ends with `fatal: initial response-store provisioning failed:`
+| The gateway could not provision the store at startup.
+The message names the backend error.
+
+| HTTP 500 with `unable to open database file`
+| `database_url` holds a relative SQLite path, which resolves against the root-owned `/etc/praxis`.
+Point it at `/var/lib/praxis`.
+
+| HTTP 400 with `mutually_exclusive_parameters`
+| The request carries both `previous_response_id` and `conversation`.
+Send one of them.
+
+| HTTP 400 with `cannot continue from response with status '<status>'`
+| The response named in `previous_response_id` has a status other than `completed`.
+
+| HTTP 400 for `background: true`, a non-null `prompt`, or `code_interpreter`
+| The managed path does not implement them.
+Send prompt content in `input` instead of a `prompt` template.
+
+| HTTP 404 for `+GET /v1/responses/{id}+`
+| The response is not in the store.
+The GET ran before the response was stored, or the request set `store: false`.
+
+| HTTP 508 Loop Detected
+| The loop reached `max_infer_iters`.
+Its maximum is 100.
+
+| HTTP 413, HTTP 502, or one SSE error event on a large exchange
+| The retained payload exceeded `max_retained_bytes`.
+Reserves count several times the raw bytes, so a request can fail well below the configured value.
+
+| HTTP 504, or a stream that ends early
+| The router's `timeout_ms` or the cluster's `read_timeout_ms` expired.
+`timeout_ms` also cuts a streamed final response.
+
+| JSON-RPC error `-32601` for `tools/call` at the MCP broker
+| The broker runs the `current` profile without `backend_sessions`.
+Configure `backend_sessions`, or use `protocol_profile: stateless`.
+|===
+
+== Where next
+
+* xref:architecture/state-and-agents.adoc[State and agent traffic] explains replay, owners, and which state outlives a request.
+* xref:admin/persistence.adoc[Persistence and recovery] covers PostgreSQL, retention with `ttl`, backups, and the recreate-only schema upgrade.
+* xref:admin/health-observability.adoc[Health and observability] describes the optional store readiness listener.
+* xref:configurer/credentials.adoc[Provider credentials] injects backend keys and per-user callout credentials.
+
+Further pages continue from here:
+
+* Tools and agents describes the tool exchanges from the application's side.
+* Conversation state describes `previous_response_id`, `conversation`, and `store` for application developers.
