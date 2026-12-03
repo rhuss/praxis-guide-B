@@ -1,0 +1,386 @@
+= Route HTTP traffic
+
+// Sources:
+// praxis:docs/filters/http/traffic_management/router.md:6,12,14,25-29
+// praxis:docs/filters/http/traffic_management/load_balancer.md:6,10,26-28,44,59
+// praxis:docs/filters/http/traffic_management/static_response.md:6,10,16-20
+// praxis:docs/filters/http/transformation/headers.md:6,10-25
+// praxis:docs/filters/README.md:549-550,559
+// praxis:docs/developing/getting-started.md:186-192,213,215
+// praxis:docs/operating/security-hardening.md:37-71
+// praxis:docs/operating/configuration.md:26-42,82-87,95,169-175,301-302,1005-1009,1035-1037
+// praxis:docs/quickstart.md:63-68,89-93
+// praxis:examples/configs/traffic-management/path-based-routing.yaml:1-14,23-79
+// praxis:examples/configs/traffic-management/trusted-private-endpoints.yaml:11-15,29-35
+// praxis:examples/configs/transformation/header-manipulation.yaml:9-15,31-46
+// praxis:examples/configs/operations/container-default.yaml:1-7,13-18,22-40
+// praxis:Containerfile:83-90
+// praxis:crates/filter/src/path_match.rs:4-7,14-23,25-31
+// praxis:crates/filter/src/builtins/http/traffic_management/router/matching.rs:91-96,111-126,128-154
+// praxis:crates/filter/src/condition/request.rs:229-239
+// praxis:crates/filter/src/pipeline/checks.rs:173-189,355-407
+// praxis:crates/filter/src/pipeline/http_utils.rs:352-360
+// praxis:crates/filter/src/builtins/http/traffic_management/static_response.rs:140-147
+// praxis:crates/core/src/config/validate/cluster/endpoints.rs:41-50,55-120,147-175
+// praxis:crates/core/src/config/validate/cluster/health_check.rs:290-299,312-349
+// praxis:crates/core/src/connectivity/peer.rs:111-133,825-866
+// praxis:crates/core/src/connectivity/trusted_private.rs:48-52
+// praxis:crates/server/src/main.rs:78-82
+// praxis:crates/server/src/startup_checks.rs:32-36
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-rm.1.html
+
+This page sets up the standalone Praxis proxy to route HTTP traffic to your own backends.
+You write one configuration with four filters: `router`, `load_balancer`, `static_response`, and `headers`.
+Then you validate it with the image that you deploy, start the proxy, and send a request to each route.
+
+The configuration starts from the upstream example {praxis-blob}/examples/configs/traffic-management/path-based-routing.yaml[`path-based-routing.yaml`].
+It targets the image `ghcr.io/praxis-proxy/praxis:{praxis-version}` and continues from xref:admin/deploy-proxy.adoc[Deploy the standalone proxy], where the proxy reads `praxis-config/config.yaml`.
+xref:overview/first-run.adoc[First run] shows the smallest chain with a router and a load balancer.
+xref:architecture/routing-and-backends.adoc[Routing and backends] explains how the two filters pick a backend, and xref:configurer/configuration-model.adoc[The configuration model] covers the blocks of the file.
+
+== The four filters
+
+`router`:: Picks the cluster for a request, from its path, its host, and its headers.
+It sets the cluster but picks no endpoint.
+`load_balancer`:: Picks an endpoint of that cluster, using the cluster's strategy.
+`static_response`:: Returns a fixed response without contacting any upstream.
+`headers`:: Adds, sets, or removes headers on the request to the upstream and on the response to the client.
+
+Every filter entry can carry `conditions`, which decide per request whether the filter runs.
+xref:configurer/configuration-model.adoc#conditions[Conditions] lists their fields.
+
+== Match paths
+
+Each route matches the path in one of two ways: `path` for an exact path, or `path_prefix` for a prefix.
+A route sets exactly one of them and names its `cluster`.
+An exact match beats every prefix match, and among prefix routes the longest prefix wins.
+When two routes have paths of the same length, the route with more constraints wins, counting its `host` and each of its `headers`.
+
+`path_prefix` matches at a segment boundary.
+The prefix `/api` matches `/api`, `/api/`, and `/api/v1`, but not `/apikeys`.
+A trailing slash on the prefix makes no difference, so `/api/` matches `/api` as well.
+
+A route with a `host` applies only to requests for that host.
+The router compares the request's host without its port and without a trailing dot.
+A route without `host` matches any host.
+A route can also list `headers`, which must all be present with the given values, compared case-sensitively.
+xref:architecture/routing-and-backends.adoc[Routing and backends] describes which header changes of earlier filters the router sees, and the 404 for a request that matches no route.
+
+`conditions` limit the other filters to some requests.
+The upstream example sets `Cache-Control` on responses only for `GET` and `HEAD` requests under `/static/`, with a `path_prefix` and a `methods` condition.
+The `path_prefix` condition uses the same segment-boundary match as the router.
+
+== Spread traffic over several backends
+
+A cluster lists its `endpoints` as `host:port` strings, or as objects with an `address` and a `weight`.
+The weight defaults to 1, and an endpoint with a higher weight receives proportionally more traffic.
+The cluster's `load_balancer_strategy` defaults to `round_robin`, and xref:architecture/routing-and-backends.adoc#choosing-an-endpoint-with-load_balancer[Choosing an endpoint] lists the other strategies.
+
+An address may appear only once in a cluster.
+To send more traffic to one endpoint, raise its weight instead of listing it twice.
+
+Every cluster that a route names must exist in the `load_balancer`, or validation fails.
+A cluster in the `load_balancer` that no route names produces a warning.
+
+== Answer without a backend
+
+`static_response` returns a fixed `status`, optional `headers`, and an optional `body`.
+The status must be between 200 and 599.
+The proxy owns response framing, so `headers` rejects framing and hop-by-hop headers such as `content-length`, `transfer-encoding`, and `connection`.
+The filter suits health checks, status endpoints, and stub routes, combined with `conditions` that select the paths it answers.
+
+A `static_response` without conditions answers every request, so validation rejects it when other filters follow it.
+Put an unconditional `static_response` last in the chain.
+The configuration that ships in the image does that: it answers `/` with status 200 under a condition and every other path with an unconditional 404.
+
+[NOTE]
+====
+`static_response` answers by rejecting the request with its configured status.
+The proxy therefore logs a `request rejected by filter` warning for every response that the filter sends, a status 200 included.
+====
+
+== Change headers
+
+The `headers` filter takes six lists:
+
+* `request_add`, `request_set`, and `request_remove` change the request that goes to the upstream.
+* `response_add`, `response_set`, and `response_remove` change the response that goes to the client.
+
+An `_add` entry appends a value and keeps existing ones, while a `_set` entry overwrites any existing value.
+The `_remove` lists take header names.
+This filter from the upstream header example adds two request headers, adds and sets response headers, and strips `Server` from responses:
+
+[source,yaml]
+----
+- filter: headers
+  request_add:
+    - name: "X-Forwarded-By"
+      value: "praxis"
+    - name: "X-Request-Source"
+      value: "gateway"
+  response_add:
+    - name: "X-Request-Served-By"
+      value: "praxis-gateway"
+  response_set:
+    - name: "X-Powered-By"
+      value: "praxis"
+    - name: "X-Frame-Options"
+      value: "DENY"
+  response_remove:
+    - "Server"
+----
+
+[#private-backends]
+== Reach backends on private addresses
+
+Praxis checks upstream addresses at two points, as protection against server-side request forgery (SSRF) and DNS rebinding.
+
+When it loads a configuration, at validation and at startup::
+Praxis rejects an endpoint that is a loopback, link-local, or cloud metadata IP address.
+It also rejects host names that commonly resolve to such addresses: `localhost`, names that end in `.localhost`, `.local`, or `.internal`, and `metadata`.
+RFC 1918 addresses are not flagged.
+When it connects to a host-name endpoint::
+Praxis resolves the name and refuses an answer in the RFC 1918, loopback, link-local, CGNAT, or IPv6 unique-local ranges.
+The client gets the 502 of an unreachable upstream, and the proxy log names the refused address.
+Endpoints written as an IP address and port skip this check.
+`--validate` checks the spelling of a host name but does not resolve it, so this refusal shows up only at runtime.
+
+An RFC 1918 address such as `10.0.0.11:3000` therefore passes both checks without any opt-in.
+Three settings relax the checks:
+
+[cols="2,1,3"]
+|===
+| Setting | Checks | What it allows
+
+| `insecure_options.allow_private_endpoints`
+| At load
+| Endpoints that are or resolve to loopback, link-local, or cloud metadata addresses, in every cluster.
+
+| `insecure_options.allow_private_upstreams`
+| At connect
+| DNS answers in the RFC 1918, loopback, link-local, CGNAT, and IPv6 unique-local ranges, for every upstream.
+
+| `trusted_private_endpoints` on an inline `load_balancer` cluster
+| Both
+| The listed host names of that cluster may resolve to RFC 1918 or IPv6 unique-local addresses.
+Their `.local` or `.internal` names pass the load check.
+Loopback, link-local, and cloud metadata addresses stay refused.
+|===
+
+[CAUTION]
+====
+The `insecure_options` flags are intended for development and testing only.
+The Praxis {praxis-blob}/docs/developing/getting-started.md#insecure-options[developer documentation] says never to enable them in production, because each flag demotes a security check from an error to a warning.
+The server logs a warning at startup for every active flag.
+====
+
+The upstream examples, `path-based-routing.yaml` among them, set `allow_private_endpoints: true` because their backends listen on loopback.
+The upstream {praxis-blob}/docs/quickstart.md[quickstart] calls that opt-in appropriate for local development, not for configurations that point at real backends.
+Leave the `insecure_options` block out when you adapt an example to your backends.
+
+For a host name that resolves into private space, use `trusted_private_endpoints`.
+The Praxis {praxis-blob}/docs/operating/security-hardening.md[security hardening guide] prefers it over `allow_private_upstreams`, which lifts the check for every upstream.
+The list takes host names only and applies to HTTP clusters only.
+Listing a host trusts whoever controls its DNS with the RFC 1918 and unique-local ranges.
+Write the endpoint as a fully qualified name with a trailing dot, such as `static.example.internal.:4000`, so that resolver search domains cannot substitute another name.
+The list entry needs no dot, because matching ignores it.
+For a name that someone else controls, the hardening guide relies on TLS hostname verification: keep `verify` on, pin the CA, and let the SNI be the listed name.
+xref:admin/tls.adoc[TLS and mTLS] covers the cluster `tls` block.
+
+== Build and run the configuration
+
+The configuration on this page routes three path prefixes to three clusters, answers a status path itself, and adds a cache header for static content.
+Validation with the image that you deploy catches an unknown cluster, an unreachable filter, or a sensitive endpoint before the proxy starts.
+
+. Write the file `praxis-config/config.yaml` with this content.
+If the directory does not exist yet, create it with `mkdir praxis-config`, and run the remaining commands from the directory that contains it.
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9902"
+
+listeners:
+  - name: default
+    address: "0.0.0.0:8080"
+    filter_chains:
+      - main
+
+filter_chains:
+  - name: main
+    filters:
+      - filter: static_response
+        status: 200
+        headers:
+          - name: Content-Type
+            value: application/json
+        body: '{"status": "ok"}'
+        conditions:
+          - when:
+              path: "/healthz"
+
+      - filter: router
+        routes:
+          - path_prefix: "/api/"
+            cluster: api
+
+          - path_prefix: "/static/"
+            cluster: static
+
+          - path_prefix: "/"
+            cluster: default
+
+      - filter: headers
+        response_set:
+          - name: "Cache-Control"
+            value: "public, max-age=300"
+        conditions:
+          - when:
+              path_prefix: "/static/"
+              methods: [GET, HEAD]
+
+      - filter: load_balancer
+        clusters:
+          - name: api
+            endpoints:
+              - "10.0.0.11:3000"
+              - "10.0.0.12:3000"
+              - "10.0.0.13:3000"
+
+          - name: static
+            endpoints:
+              - "static.example.internal.:4000"
+            trusted_private_endpoints:
+              - "static.example.internal"
+
+          - name: default
+            endpoints:
+              - "10.0.0.21:5000"
+----
++
+Replace the endpoints with the addresses of your backends.
+The file differs from the upstream example in four places:
++
+* `admin.metrics_address` and the listener address `0.0.0.0:8080` come from the configuration that ships in the image.
+The proxy listener binds all interfaces of the container so that the published port reaches it, while the health and metrics listener stays on loopback for the image's health check.
+* A `static_response` answers `/healthz` before the router runs, so this path never reaches a backend.
+The upstream example routes `/healthz` to the `default` cluster and marks the response with a `headers` filter instead.
+* The `api` and `default` clusters use RFC 1918 addresses instead of loopback, so the file needs no `insecure_options` block.
+* The `static` cluster reaches its backend by a host name under `.internal`, which it lists in `trusted_private_endpoints`.
++
+With these routes, `/api/users` goes to the `api` cluster, which spreads requests over its three endpoints in turn.
+`/static/index.html` goes to `static`, and every other path, `/apikeys` included, goes to `default`.
+
+. Validate the configuration with the image that you deploy.
+The image's entrypoint runs `praxis -c /etc/praxis/config.yaml`, so the command appends only `--validate`.
+It runs the parsing and validation path of startup, including filter pipeline construction and ordering checks, and binds no listener port.
+On failure, it prints `invalid configuration:` and the error, and <<when-a-check-fails>> names the fix for the common messages.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm \
+  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
+----
+// expect: exit 0
+
+. Start the proxy with the new file.
+If the container `praxis` from the deploy page still runs, remove it first with `podman rm -f praxis`.
+To apply the file to the running container without a restart instead, follow xref:admin/config-lifecycle.adoc#apply-a-change-to-the-standalone-proxy[Apply a change to the standalone proxy].
+A reload applies routes and load balancer endpoints and weights, while a new listener address needs a restart.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis \
+  --cap-drop all \
+  -p 8080:8080 \
+  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/praxis:{praxis-version}
+----
++
+`/healthy` on the health and metrics listener answers once the server accepts connections, so repeat the check if it runs before startup finishes.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis wget -qO- http://127.0.0.1:9902/healthy
+----
+// expect: contains "ok"
+
+. Request the status path, which the proxy answers itself.
++
+Check: the response has status 200 and the body `{"status": "ok"}`.
++
+[source,bash]
+----
+curl -i http://127.0.0.1:8080/healthz
+----
+// expect: contains "200" and contains '"status": "ok"'
+
+. Send one request to each cluster, and print the status code of each response.
++
+Check: three lines with the status codes of your backends, none of them 502.
+If a line shows 502, read the proxy log and look up its message in <<when-a-check-fails>>.
++
+[source,bash]
+----
+for path in /api/users /static/index.html /; do
+  curl -s -o /dev/null -w "$path %{http_code}\n" "http://127.0.0.1:8080$path"
+done
+----
+// expect: lines == 3 and not-contains " 502"
+
+. Request a static path and read the response headers.
++
+Check: the response carries `Cache-Control: public, max-age=300`, which the `headers` filter sets for `GET` and `HEAD` requests under `/static/`.
++
+[source,bash]
+----
+curl -s -D - -o /dev/null http://127.0.0.1:8080/static/index.html
+----
+// expect: contains "max-age=300"
+
+[#when-a-check-fails]
+== When a check fails
+
+`--validate` prints its errors after `invalid configuration:`.
+A refused connection shows up in the proxy log, which `podman logs praxis` prints.
+
+[cols="2,3"]
+|===
+| Message | What to change
+
+| `resolves to a sensitive address; set insecure_options.allow_private_endpoints: true to allow`
+| An endpoint is a loopback, link-local, or cloud metadata address, or a name such as `localhost` or one that ends in `.local` or `.internal`.
+For a `.local` or `.internal` name that you trust, list it in the cluster's `trusted_private_endpoints` instead of setting the flag.
+
+| `unconditional static_response at position <n> makes subsequent filters unreachable`
+| Give the `static_response` `conditions`, or move it to the end of the chain.
+
+| `references cluster '<name>' which is not defined in the load_balancer configuration`
+| Add the cluster to the `load_balancer`, or correct the cluster name in the route.
+
+| `resolved to private/reserved IP address <ip>; set insecure_options.allow_private_upstreams to allow`
+| A host-name endpoint resolved into private space.
+List the host name in the `trusted_private_endpoints` of its cluster.
+
+| `is in trusted_private_endpoints but resolved to <ip>, outside the ranges a trusted host may reach`
+| The listed name resolved to an address that no trusted host may reach, such as loopback or a metadata address.
+Correct the DNS record or the endpoint.
+|===
+
+== Where next
+
+* xref:architecture/routing-and-backends.adoc[Routing and backends] covers the load-balancing strategies, endpoint health, and retries.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] applies a validated change to a running proxy.
+* xref:admin/tls.adoc[TLS and mTLS] covers TLS to the backends of a cluster.
+
+Further pages of the Gateway configuration guide continue from here:
+
+* Route model traffic routes model requests to providers through the AI gateway.
+* Tune traffic covers timeouts, circuit breaking, rate limits, and endpoint health.
+* Filter catalog states which image includes each filter.
