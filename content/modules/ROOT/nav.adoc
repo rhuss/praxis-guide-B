@@ -10,6 +10,8 @@
 ** xref:architecture/policy-evaluation.adoc[Policy evaluation]
 ** xref:architecture/state-and-agents.adoc[State and agent traffic]
 ** xref:architecture/deployment-topologies.adoc[Deployment topologies]
+* Application developer guide
+** xref:developer/choose-api-path.adoc[Choose an API path]
 * xref:configurer/index.adoc[Gateway configuration guide]
 ** xref:configurer/configuration-model.adoc[The configuration model]
 ** xref:configurer/route-http.adoc[Route HTTP traffic]

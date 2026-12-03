@@ -338,3 +338,12 @@ rules:
       - 'xref:admin/index\.adoc'
     forbid:
       - '(?i)experimental image[^.]*token_(ceiling|rate_limit)'
+
+  # Task 38: developer/choose-api-path
+  - glob: content/modules/ROOT/pages/developer/choose-api-path.adoc
+    require:
+      - '(?i)translation matrix'
+      - '\{ai-experimental-image\}'
+      - '(?i)native'
+    forbid:
+      - 'http-passthrough\.yaml'
