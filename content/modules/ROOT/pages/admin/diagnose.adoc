@@ -1,0 +1,638 @@
+= Diagnose a failing gateway
+
+// Sources:
+// ai:server/src/main.rs:34-46,55-58,64-77,80-100
+// ai:server/src/commands.rs:14-31,74-87
+// ai:server/src/dump.rs:15-62,94-189,243-252
+// ai:server/src/lib.rs:24
+// ai:server/src/server.rs:119,280-287,321-351,354-373,721-724
+// ai:server/src/watcher.rs:121,172-214
+// ai:server/src/reload.rs:64-67,147-148,179-188,200-211,258-287,464-478
+// ai:server/src/readiness.rs:22-29,37-52
+// ai:server/src/store_provision.rs:1138-1143
+// ai:server/src/default.yaml:16-18
+// ai:Containerfile:7,13-14,116,126-129,152-159
+// ai:Containerfile.fips:38
+// ai:docs/operations/README.md:15-19,22-23,47-48,57-62,65-68
+// ai:docs/operations/capacity-planning.md:74-75
+// ai:docs/operations/fips.md:18-19
+// ai:docs/operations/store/schema-migration.md:12
+// ai:docs/features.md:123-125
+// ai:docs/filters/README.md:35-38
+// ai:docs/getting-started/quickstart.md:112-115
+// ai:docs/getting-started/build-from-source.md:179-189
+// ai:docs/developing/cli-vllm-through-praxis.md:348-352,388-393,1095-1101
+// ai:docs/developing/release.md:135-142
+// ai:docs/conformance/translation-matrix.md:87,101-102
+// ai:docs/anthropic-messages.md:591-594,602-606
+// ai:docs/architecture/response-store.md:131-133
+// ai:docs/architecture/responses-retained-payload.md:237-239
+// ai:docs/filters/agents/openai_responses_store.md:12
+// ai:docs/filters/agents/openai_conversations.md:12
+// ai:docs/filters/agents/openai_agentic_loop.md:20
+// ai:docs/guides/managed-responses.md:39-42
+// praxis-ai-core:docs/operating/diagnostics.md:17-21,98-100,102-104
+// praxis-ai-core:docs/operating/configuration.md:135-149,270-273,376-377,404-411,618-636,765-781
+// praxis-ai-core:docs/operating/observability.md:84,89,106-130,134-152,222-227,231-244,474-487
+// praxis-ai-core:docs/operating/capacity-planning.md:1-19
+// praxis-ai-core:docs/operating/health-checking.md:380-391
+// praxis-ai-core:docs/getting-started/quickstart.md:81-85
+// praxis-ai-core:docs/architecture/life-of-a-request.md:145-153
+// praxis-ai-core:docs/architecture/body-buffering.md:17-21
+// praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:46-47,59-61
+// praxis-ai-core:docs/filters/http/security/policy.md:50,66,68,76
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:252-264
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:15-30,188-192,203-219,342-347,467-480
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2715-2745,3463-3469,3638-3660
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:632-635
+// praxis-ai-core:crates/protocol/src/http/pingora/health/pingora_glue.rs:231-247
+// praxis-ai-core:crates/protocol/src/http/pingora/metrics.rs:970-986
+// praxis-ai-core:crates/server/src/watcher.rs:347,399
+// praxis-ai-core:crates/core/src/logging.rs:4-12,220-222,807-809
+// praxis-ai-core:crates/core/src/server/pingora.rs:34-35,68-73
+// praxis:docs/operating/diagnostics.md:8-15,55-69,84-100,125-128
+// praxis:crates/server/src/main.rs:35-45
+// praxis:Containerfile:11,48
+// url:https://docs.podman.io/en/latest/markdown/podman-image-inspect.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-exec.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-logs.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-stop.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-rm.1.html
+// url:https://curl.se/docs/manpage.html
+
+A request through the Praxis AI gateway passes several layers: the client, the listener, the filters, the `policy` filter, the backend, the managed state, and the store behind that state.
+A failure in any of them reaches the client as an error status, a refused or dropped connection, or a stream that ends early.
+This page works from such a symptom to the layer that caused it.
+For each layer, it names the log lines, metrics, and health checks that separate it from its neighbors, and it links to the page that explains the layer.
+
+The commands continue from xref:admin/deploy-gateway.adoc[Deploy the AI gateway]: the container `praxis-ai` reads the directory `praxis-ai-config`, and its health listener runs on `127.0.0.1:9901`.
+The request ID checks need the `request_id` and `access_log` filters, which xref:admin/health-observability.adoc#add-access-logs-and-time-to-first-token-to-the-gateway[Health and observability] adds to the chain.
+
+== The layers of a request
+
+Each layer can answer the client itself, and the layers behind it then never see the request.
+So the first question is which layer wrote the response that the client received.
+
+[cols="1,2,2"]
+|===
+| Layer | What fails there | Explained in
+
+| Client
+| The request that the client sends and the connection that it holds.
+| <<client>> on this page.
+
+| Listener
+| Binding, TLS, connection limits, and file descriptors.
+| xref:admin/deploy-gateway.adoc[Deploy the AI gateway], xref:admin/tls.adoc[TLS and mTLS], and xref:admin/capacity.adoc[Capacity planning].
+
+| Filters
+| The filters that the binary contains, their order, routing, and body limits.
+| xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] and xref:architecture/life-of-a-request.adoc[Life of a request].
+
+| Policy
+| Identity, authorization, delegation, rate limits, and the inference checks of the `policy` filter.
+| xref:architecture/policy-evaluation.adoc[Policy evaluation].
+
+| Backend
+| The path to the provider and the provider account.
+| xref:architecture/routing-and-backends.adoc[Routing and backends].
+
+| State
+| Stored Responses and Conversations and their owners.
+| xref:architecture/state-and-agents.adoc[State and agent traffic].
+
+| Storage
+| The SQLite or PostgreSQL store behind the state.
+| xref:admin/persistence.adoc[Persistence and recovery].
+|===
+
+== What the gateway gives you to diagnose with
+
+The gateway's server binary, `praxis-ai`, takes three options: `-c` names the configuration file, `--validate` (`-t`) checks it, and `--dump` (`-T`) prints the effective configuration.
+It has no option that prints its version, so the image tag and the image digest identify the build.
+The Praxis AI operations checklist says to record the image digest and the enabled features with each configuration.
+
+`--validate` and `--dump` load the configuration and run the checks of the startup path, and then they exit without starting the gateway.
+A configuration can therefore pass both and still fail at startup on a busy port or a TLS file that cannot be loaded.
+Validation also does not prove backend compatibility, credentials, provider permissions, or tool execution.
+
+The health and metrics listener on `admin.metrics_address` serves `/healthy`, `/ready`, and `/metrics`.
+The gateway does not serve the diagnostic routes `/api/stats`, `/api/pipelines`, and `/api/log-level`, which the standalone proxy offers on `admin.address`.
+Its `/ready` returns `200` while the listener answers, also when a cluster has no healthy endpoint, and its cluster counts stop following the health checks after a configuration reload.
+xref:admin/health-observability.adoc[Health and observability] explains each endpoint and these limits.
+
+The log level comes from `RUST_LOG` when the process starts, and it defaults to `info`.
+`PRAXIS_LOG_FORMAT=json` switches the log to JSON.
+Without a runtime log level route, and with `runtime.log_overrides` applied only at the next start, you raise the gateway's log level by starting it again, as <<reproduce-a-failure-with-debug-logging>> shows.
+Only the log records configuration reloads: the gateway writes `config reload complete` or `config reload failed`, and it exports no reload metric.
+
+The counter `praxis_errors_total` counts each failed request once, labeled by its cause in `type`.
+The cause points to a layer:
+
+[cols="1,2,1"]
+|===
+| `type` | Meaning | Layer
+
+| `filter_reject`
+| A filter or a request-body limit rejected the request.
+| Filters or policy
+
+| `timeout`
+| An upstream connect, read, or write timed out.
+| Backend
+
+| `upstream_unavailable`
+| The upstream could not be reached.
+| Backend
+
+| `upstream_protocol`
+| The upstream was reached, but the exchange failed.
+| Backend
+
+| `downstream`
+| The client connection failed.
+| Client
+
+| `internal`
+| An internal proxy fault.
+| Gateway
+|===
+
+Requests that overload protection sheds before any filter runs are not in this counter.
+They count only in `praxis_overload_rejects_total`.
+
+== Find the failing layer
+
+These steps check the layers from the configuration to the provider.
+The first step whose result differs from its check points to the layer to read about in <<symptoms-by-layer>>.
+They use the standard image; for the experimental image, use the tag `{ai-experimental-image}`.
+
+. Record the digest of the image that the gateway runs.
++
+Check: the command prints a `sha256:` digest.
++
+[source,bash,subs="attributes+"]
+----
+podman image inspect --format '{{.Digest}}' ghcr.io/praxis-proxy/ai:{ai-version}
+----
+// expect: matches /sha256:[0-9a-f]{64}/
+
+. Validate the configuration with the same image.
+On failure, the command prints `invalid configuration:` with the error and exits with code 1.
+An unknown filter type usually means that the image was built without the feature of that filter.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/praxis-ai.yaml
+----
+// expect: exit 0
+
+. Write the effective configuration to a file with the same image.
+`--dump` runs the same checks as `--validate` and prints YAML: the configuration source, the configuration with its defaults, and `resolved_listeners`.
+For each listener, `resolved_listeners` lists its chains and its filters in execution order, each with its `failure_mode`.
+On failure, the command prints `dump failed:` and exits with code 1.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --dump -c /etc/praxis/praxis-ai.yaml > praxis-ai-effective.yaml
+----
++
+Check: the dump lists the listener `ai` of the deploy page.
++
+[source,bash]
+----
+grep -A 1 '^resolved_listeners:' praxis-ai-effective.yaml
+----
+// expect: contains "name: ai"
++
+The dump replaces the values of filter settings with known secret names, such as `api_key`, `password`, `token`, and `database_url`, with `[REDACTED]`.
+Settings under other names stay in the output, so review the file before you share it.
+The dump reads the file on disk: after a failed reload, the running gateway may still use an older configuration.
+
+. Check that the gateway accepts connections.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send a failing request again with the request ID `diagnose-1`, and keep the response headers.
+The command uses `OPENAI_API_KEY` and `OPENAI_MODEL` from the deploy page; send your own failing request in the same way.
++
+Check: the output starts with an HTTP status line.
++
+[source,bash]
+----
+curl -sS -i http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -H "X-Request-ID: diagnose-1" \
+  -d "{\"model\": \"$OPENAI_MODEL\", \"input\": \"Hello\"}"
+----
+// expect: matches /HTTP\/[0-9.]+ [1-5][0-9][0-9]/
++
+If `curl` cannot connect, look at the listener.
+An `X-Policy-Violation` header means that the `policy` filter answered, as <<policy-denials-that-look-like-gateway-errors>> explains.
+An HTTP error with an OpenAI error body, such as `401` for a bad key, means that the gateway reached the provider.
+
+. Read the access record of the request.
+The record names the cluster and the upstream address of the request, or `-` where it has none.
++
+Check: the log contains a record with the request ID.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep diagnose-1
+----
+// expect: contains "diagnose-1"
+
+. Read the request and error counters.
+`praxis_upstream_requests_total` counts only requests that reached an upstream endpoint, so its difference to `praxis_http_requests_total` is the responses that the gateway generated itself.
++
+Check: the metrics contain series of `praxis_http_requests_total`.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/metrics \
+  | grep -E '^praxis_(http_requests_total|upstream_requests_total|errors_total|overload_rejects_total)'
+----
+// expect: contains "praxis_http_requests_total"
+
+. If the failure started after a configuration change, read the reload lines of the log.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep -E 'config reload|failed to read config file|requires restart'
+----
++
+A `config reload failed` line means that the gateway rejected the file and still serves its previous configuration.
+A `requires restart` line names a change that has not taken effect.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists the changes that a reload applies.
+
+[#symptoms-by-layer]
+== Symptoms by layer
+
+[#client]
+=== Client
+
+The gateway sees a client only through its requests and the connection that it holds.
+
+[cols="1,2"]
+|===
+| Symptom | What it points to
+
+| A request gets a translation `400`
+| The translation rejected the request.
+Check the rejected fields, the version contract, the supported content blocks, and the explicit lossy opt-ins.
+
+| `praxis_errors_total` rises with `type="downstream"`
+| The client connection failed.
+
+| `praxis_http_requests_total` has series with `status_class="unknown"`
+| No response was written for those requests.
+
+| A slow upload stops before its body is complete
+| The listener's `downstream_read_timeout_ms` bounds how long the gateway waits for body data from the client.
+|===
+
+=== Listener
+
+[cols="1,2"]
+|===
+| Symptom | What it points to
+
+| The connection to port 8080 is refused
+| The gateway does not run, its startup failed, or it did not load your file.
+The log line `config file watcher started` names the file that the gateway loaded.
+Without a file, the gateway runs its built-in default configuration, whose listener binds `127.0.0.1:8080` inside the container.
+
+| `/healthy` answers, but the proxy port does not
+| With the default Pingora backend, binding an occupied address retries before it fails, while the admin endpoints may already answer.
+
+| The container stops after the start
+| Startup failed.
+Errors that the gateway catches itself start with `fatal:`.
+The Praxis configuration reference names the startup failures of the runtime: invalid YAML or missing required fields, an unknown chain reference, a certificate or key file that cannot be read or parsed, and an address that cannot be bound.
+
+| A TLS handshake fails
+| The listener's `tls` block or the client.
+xref:admin/tls.adoc[TLS and mTLS] has a table of TLS failures.
+
+| `503` with `Retry-After: 1` and no `X-Policy-Violation`
+| Overload protection shed the request before any filter ran.
+`praxis_overload_rejects_total` names the reason: `memory`, `file_descriptors`, `global_connections`, or `listener_connections`.
+
+| A burst of `502` responses, with `Too many open files` or `No file descriptors available` in the log
+| The process has run out of file descriptors, so accepting clients, connecting upstream, and resolving names fail together.
+`Too many open files` is the glibc text, and `No file descriptors available` is the musl text of the Alpine-based images.
+xref:admin/capacity.adoc[Capacity planning] explains the descriptor budget.
+
+| A listener change has no effect after a reload
+| Adding, removing, or rebinding a listener needs a restart.
+The gateway logs a `requires restart` warning for such a change and swaps the new pipelines in anyway.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists the other restart-only changes.
+|===
+
+=== Filters
+
+[cols="1,2"]
+|===
+| Symptom | What it points to
+
+| Startup or `--validate` fails with an unknown filter type
+| Usually, the binary was built without the feature of that filter.
+The FIPS image, for example, has no `policy` filter.
+
+| `404` for a path that the client expects to work
+| No route of the `router` matched.
+At log level `debug`, the router logs `no route matched` with the path.
+
+| `application/problem+json` where an OpenAI client expects `{"error": ...}`
+| The chain is missing `ai_operation`, so the error took the core error path without a formatter for the client's protocol.
+
+| `413` with the body `{"error":"request body too large"}`
+| A core body limit rejected the request.
+A request-body limit failure logs a warning with the limit, the bytes seen, and the rejection phase.
+
+| `500` without `X-Policy-Violation`
+| A filter returned an error, and its `failure_mode` is `closed`.
+With `open`, the gateway logs the error and continues.
+The dump shows the `failure_mode` of every filter.
+
+| The behavior of rate limits or circuit breakers changes after a reload
+| A reload rebuilds the filter pipelines, so rate limiters and circuit breakers start over.
+When the new configuration contains such filters, the gateway logs `stateful filters (rate_limit, circuit_breaker) have been reset`.
+|===
+
+=== Backend
+
+[cols="1,2"]
+|===
+| Symptom | What it points to
+
+| An HTTP error with an OpenAI error body
+| The gateway reached the provider.
+Authentication, permissions, model access, quota, and request validation fail independently of routing.
+Check the key, the model access, and the quota.
+
+| `502` and the log line `upstream hostname resolved to private/reserved IP address`
+| The endpoint's hostname resolves to a private address.
+The cluster must list the host in `trusted_private_endpoints`, which trusts only RFC 1918 and IPv6 unique-local addresses.
+
+| Another `502`, or no upstream response
+| The upstream could not be reached, and the gateway retries only idempotent requests.
+Check DNS, outbound HTTPS, CA trust, and the cluster, `Host` header, and TLS SNI of the route.
+Do not turn off TLS verification to get around a configuration error.
+`praxis_errors_total` counts these requests with `type="upstream_unavailable"`, and connect failures also count in `praxis_upstream_connect_failures_total`.
+
+| `504`
+| An upstream timeout expired before the response started.
+`read_timeout_ms` bounds each read, `write_timeout_ms` each write, and `total_connection_timeout_ms` the TCP and TLS handshake.
+`praxis_errors_total` counts these requests with `type="timeout"`.
+
+| `503` with `Retry-After: 1`, counted in `praxis_cluster_overload_rejects_total`
+| The cluster's `max_connections` ceiling is full.
+
+| Requests reach the wrong provider or model
+| Check the selection metadata, backend recordings, alias path match, fallback, catalog, and affinity.
+
+| `/ready` reports ok while a backend is down
+| On the gateway, `/ready` does not show upstream health through its status code.
+For clusters with a `health_check`, the log shows `endpoint transitioned to unhealthy` at `info` and `passive health: endpoint marked unhealthy` at `warn`.
+|===
+
+`praxis_upstream_requests_total` shows which endpoints answered, labeled by cluster, endpoint, and status class.
+
+=== State and storage
+
+Of the published images, only the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` contains managed Responses, Conversations, and their stores.
+
+[WARNING]
+====
+The upstream recipe that composes managed Responses describes itself as a single-owner loopback lab without ingress authentication.
+It warns against exposing that setup as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
+====
+
+[cols="1,2"]
+|===
+| Symptom | What it points to
+
+| The gateway exits at start with `fatal: initial response-store provisioning failed:`
+| The store could not be provisioned, and the gateway exits with code 1.
+
+| The first `/v1/responses` request fails with `500` and `unable to open database file`
+| The SQLite `database_url` points to a path that the container user cannot write.
+Point it at `/var/lib/praxis`, the state directory that the image provides.
+
+| A request that needs the store fails closed
+| The store is not provisioned.
+The optional store readiness listener, which the variable `PRAXIS_STORE_READINESS_ADDR` enables, answers its `/ready` with `503` while provisioning is pending or after it failed.
+
+| `+GET /v1/responses/{id}+` returns `404` for a response that a client created
+| The response is not persisted yet.
+For `stream=true`, a stored response without a complete replay log returns `400`.
+
+| A Conversations request returns `404`, `400`, or `500`
+| `404` means a missing owner-scoped resource, `400` a local validation error, and a generic JSON `500` a storage failure.
+
+| State is unavailable or belongs to the wrong owner
+| Check the store feature and backend, database permissions and migrations, the authenticated owner context, and whether the route is local or provider-owned.
+
+| `508 Loop Detected`
+| The agentic loop reached `max_infer_iters`.
+|===
+
+xref:admin/persistence.adoc[Persistence and recovery] lists the failures that lose state or cost availability.
+
+== Policy denials that look like gateway errors
+
+The `policy` filter answers a denial with a status that other layers also use.
+When the filter rejects a request, its response carries the header `X-Policy-Violation` with a violation code.
+Audit pipelines, access logs, and downstream proxies can classify the denial by that header without parsing the body.
+Read that header before you read the status.
+
+[cols="1,2,2"]
+|===
+| Status | From the `policy` filter, with `X-Policy-Violation` | From another layer
+
+| `200`
+| A denied MCP (Model Context Protocol) call gets a JSON-RPC error envelope with code `-32001`.
+| A stream that failed after its headers, as the next section describes.
+
+| `400`
+| `llm.duplicate_key`: the body repeats a JSON object key.
+A rate-limit denial can also declare `400`.
+| A translation that rejects request fields.
+
+| `401`
+| An identity or transport failure, with `WWW-Authenticate: Bearer`.
+A rate-limit denial can also declare `401`.
+| A provider that rejects the inference credentials, with an OpenAI error body.
+
+| `403`
+| An HTTP or inference deny, unless the policy's `denyWith` sets another status.
+| A provider that denies the permission.
+
+| `413`
+| `llm.body_too_large`: the body exceeds `llm.max_request_bytes`.
+| The core body limit, with the body `{"error":"request body too large"}`.
+
+| `429`
+| A rate-limit denial, with `Retry-After` when the policy reports a positive wait.
+| A `rate_limit` filter, counted in `praxis_rate_limit_limited_total` with `shadow="false"`.
+
+| `500`
+| `policy.delegation_failed` or `policy.unstrippable_credential` from delegation.
+`config.missing_protocol_metadata` when the protocol classifier that sets `mcp.method` is missing or misordered.
+| A filter error, a storage failure, or an upstream success response that the Anthropic translation cannot convert.
+
+| `503`
+| A rate-limit denial can declare `503`.
+| Overload protection or a cluster `max_connections` ceiling, both with `Retry-After: 1`.
+|===
+
+An inference deny answers with an OpenAI-compatible error envelope, the shape that a provider error has too.
+For a deny, its `type` is `policy_violation`, and its `code` is the violation code.
+Missing, unlisted, and ambiguous models fail closed by default: a model that no `llm:` route selects is denied with `llm.no_route`, and a body without a usable `model` with `llm.model_missing`.
+
+The rate-limit counters of the `policy` filter belong to each limiter instance.
+They are not shared between replicas, and they reset when the configuration reloads.
+
+The violation code names the rule that fired but carries no user data or claims.
+xref:architecture/policy-evaluation.adoc[Policy evaluation] explains the order in which the filter checks a request.
+
+== Streaming failures that look like upstream timeouts
+
+Once a response has sent its headers, its status can no longer change.
+A stream that fails later often still shows `200`, and the Praxis AI operations checklist says that an HTTP `200` alone does not show that a stream succeeded.
+Check the backend's terminal events, the idle and total deadlines, the server-sent events (SSE) limits, and the finalization of adapters and loops.
+
+[cols="1,2"]
+|===
+| What the client sees | What it points to
+
+| The body ends early after a `200`, with the connection closed
+| A cluster `read_timeout_ms` expired while the response was streaming.
+Before the response starts, the same timeout gives the client a `504`.
+`praxis_errors_total` counts it with `type="timeout"`.
+
+| A long stream stops once it passes 10 MiB
+| Streamed bodies count against `body_limits.max_response_bytes`, which defaults to 10 MiB, and the gateway aborts a response that crosses it.
+
+| Streams close while the gateway stops or restarts
+| After SIGTERM, in-flight requests get at most five seconds, and the long-running ones, such as streams, are cut when that grace period ends.
+xref:admin/capacity.adoc[Capacity planning] explains the grace period.
+
+| A connection error or an incomplete `200` on an Anthropic Messages translation
+| The filter could not translate the upstream success response after its headers were sent, so the gateway aborted the body.
+
+| A short, clean completion from an Anthropic Messages client to a Chat Completions backend
+| Two known translation gaps: a stream that ends without the `[DONE]` sentinel is reported as success (https://github.com/praxis-proxy/ai/issues/2044[ai#2044]), and an error chunk after a `200` is discarded (https://github.com/praxis-proxy/ai/issues/2045[ai#2045]).
+
+| One terminal SSE `error` event while HTTP stays `200`
+| The agentic loop of the experimental image ran out of its retained-payload budget after the response headers were sent.
+
+| `praxis_errors_total` rises with `type="downstream"`
+| The client, not the upstream, closed or broke the connection.
+|===
+
+[#reproduce-a-failure-with-debug-logging]
+== Reproduce a failure with debug logging
+
+The gateway reads its log level only when it starts, so a debug log needs a new container with `RUST_LOG` set.
+Run the failing request again against that container, and then return to the normal log level.
+
+[CAUTION]
+====
+The Praxis AI operations checklist says to keep prompts, secrets, and tool results out of unrestricted debug logs.
+====
+
+. Stop and remove the container.
++
+[source,bash]
+----
+podman stop praxis-ai
+podman rm praxis-ai
+----
+
+. Start the gateway again with `RUST_LOG=debug`.
+For the AI filters only, the upstream Anthropic Messages guide uses `RUST_LOG=praxis_ai_apis=debug,praxis_ai_filters=debug` instead.
+Add `-e PRAXIS_LOG_FORMAT=json` for JSON output.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -e RUST_LOG=debug \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/praxis-ai.yaml
+----
+
+. Check that the gateway accepts connections.
+Repeat the check if it runs before startup finishes.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send the failing request again, and read the log lines that it produced.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep diagnose-1
+----
+
+. Stop and remove the container again, and start it with the start command of xref:admin/deploy-gateway.adoc[Deploy the AI gateway], without `RUST_LOG`.
+
+== What a report needs
+
+The Praxis AI operations checklist names what makes a failure reproducible:
+
+* The image digest and the enabled features.
+* The redacted configuration, such as the reviewed dump.
+* The shape of the request and the response, and how the stream ended.
+* The log lines with their request IDs.
+* The backend that the request reached.
+* Whether the result came from a fixture replay or from a live provider or GPU run.
+
+== On the standalone proxy
+
+The standalone proxy runs the Praxis server, which offers more diagnostics than the gateway:
+
+* `praxis --version` prints the version, the network backend, and the policy features of the build.
+* `praxis --validate` and `praxis --dump` work like the gateway options, with the same binary, configuration, and environment as the affected instance.
+* With `admin.address` set, `/api/stats` reports the version, uptime, listener activity, and upstream health, and `/api/pipelines` shows the resolved live pipelines.
+* `/api/log-level` enables debug logging for a module and reverts it after a set time.
+* `/ready` returns `503` when a checked cluster has no healthy endpoint.
+* `praxis_config_reload_total`, labeled `result="success"` or `result="failure"`, counts reload outcomes.
+
+The upstream {praxis-blob}/docs/operating/diagnostics.md[diagnostics guide] shows the calls, and xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] lists the startup checks of the proxy.
+
+== Where next
+
+xref:admin/health-observability.adoc[Health and observability] explains the health listener, the metrics, and the access logs that this page reads.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] explains reloads and the changes that need a restart.
+xref:architecture/life-of-a-request.adoc[Life of a request] follows a request through the layers of this page.
+
+A further page builds on this one:
+
+* Troubleshoot a failing request, in the Application developer guide, covers the same failures from the client side.

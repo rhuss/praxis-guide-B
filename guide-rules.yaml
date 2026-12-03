@@ -197,3 +197,13 @@ rules:
       - '\{grid-blob\}/charts/praxis-gateway/values\.yaml'
     forbid:
       - 'grid_site_route|gridServing'
+
+  # Task 23: admin/diagnose
+  - glob: content/modules/ROOT/pages/admin/diagnose.adoc
+    require:
+      - '--dump'
+      - 'X-Policy-Violation'
+      - '(?i)too many open files'
+    forbid:
+      - 'praxis-ai --version'
+      - 'praxis-ai[^\n]*/api/(stats|pipelines|log-level)'
