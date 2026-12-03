@@ -3,10 +3,10 @@
 // Sources:
 // ai:docs/guides/routing.md:3-5,22-24,42-51,55-59,74-76,80-83
 // ai:docs/filters/routing/model_to_provider.md:10,12,14,18,26-33
-// ai:filters/src/inference/model_to_provider.rs:207-216,245-248,340-360,372-381
+// ai:filters/src/inference/model_to_provider.rs:207-216,245-248,275-277,340-360,372-381
 // ai:examples/configs/model-to-provider.yaml:15-43
 // ai:examples/configs/openai/responses/model-rewrite.yaml:1-2,14-22,35-46
-// ai:examples/configs/openai/operation-classifier.yaml:3-5,28-36,46-49,75-78,128-166,193-205,259-266
+// ai:examples/configs/openai/operation-classifier.yaml:3-5,10-15,46-49,75-78,128-166,193-205,259-266
 // ai:examples/configs/mcp-classifier-routing.yaml:3-14,24-48
 // ai:docs/filters/routing/intelligent_route.md:7-15
 // ai:docs/filters/routing/provider_route.md:6,10,21
@@ -28,6 +28,7 @@
 // ai:Containerfile:9-11,154-159
 // ai:server/Cargo.toml:24-27,58-59
 // ai:server/src/default.yaml:11-14
+// ai:server/src/server.rs:316-345
 // ai:server/src/main.rs:64-68
 // ai:server/src/commands.rs:14-19,35-66
 // ai:server/src/pipelines.rs:873-891
@@ -89,7 +90,7 @@ Writes the provider's model name into the body.
 `router` routes match that header.
 |===
 
-Give each `load_balancer` one selector.
+Do not put two kinds of cluster-selecting filters before one `load_balancer`.
 The Praxis AI routing guide places `model_to_provider` before the `load_balancer` with no competing router, and validation enforces the rule.
 When two different cluster-selecting filters, such as `router` and `model_to_provider`, precede the same load balancer, validation fails.
 The error names the rule: `pipeline contains multiple cluster-selecting filters before load_balancer`.
@@ -105,7 +106,7 @@ Its listener requires downstream mTLS, and `peer_identity_trust` must run before
 == Pick the image
 
 Every route that this page configures runs on the standard image.
-Filters that parse, manage, or translate OpenAI Responses requests run only on the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`.
+The `openai-responses` filters, which validate, manage, or translate Responses requests, run only on the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`.
 
 [cols="3,3,1"]
 |===
@@ -140,7 +141,7 @@ Anthropic Messages for Vertex AI (`anthropic_messages_to_vertexai_anthropic`), f
 A configuration that names a filter the image lacks fails validation with `unknown filter type`.
 Validate with the image that you deploy, because a file that passes on the experimental image can fail on the standard one.
 A passing validation proves that the filters are registered and that the static checks hold.
-It does not prove that a backend speaks the protocol, that a credential works, or that a model exists.
+It does not prove backend compatibility, working credentials, or tool execution.
 
 [#map-a-model-to-a-backend]
 == Map a model to a backend
@@ -200,7 +201,7 @@ filter_chains:
 ----
 +
 Replace the endpoints with the addresses of your Chat Completions backends, and `qwen-2.5-72b` with the model name that the `qwen-backend` cluster serves.
-The file differs from the upstream example {ai-blob}/examples/configs/model-to-provider.yaml[`model-to-provider.yaml`] in three places:
+Apart from the listener and cluster names, the file differs from the upstream example {ai-blob}/examples/configs/model-to-provider.yaml[`model-to-provider.yaml`] in three places:
 +
 * `admin.metrics_address` and the listener address `0.0.0.0:8080` come from the deploy page.
 The image's health check probes the first, and the published port reaches the second.
@@ -269,8 +270,7 @@ The listings are excerpts of upstream examples, so add the listener, the admin b
 
 The `ai_operation` filter classifies a request from its method, its normalized path, and its protocol headers, and publishes the application protocol as a filter result.
 It can also write the result to headers, here `x-praxis-ai-application-protocol` and `x-praxis-ai-operation`.
-It writes them in the request-head phase as pending mutations, so a `router` does not see them while it matches.
-Branch on the published result with `branch_chains` instead, as this excerpt of the upstream {ai-blob}/examples/configs/openai/operation-classifier.yaml[`operation-classifier.yaml`] example does:
+The upstream example branches on the published result with `branch_chains`, as this excerpt of {ai-blob}/examples/configs/openai/operation-classifier.yaml[`operation-classifier.yaml`] shows:
 
 [source,yaml]
 ----
@@ -392,7 +392,7 @@ The translation has limits that clients notice:
 * It is strict by default.
 A request with prompt caching markers (`cache_control`) or extended thinking (`thinking`) fails with status 400 at the gateway.
 `allow_lossy_features` on the translation filter lists features to drop instead.
-The gateway reports each drop with a warning log, a counter, and an `x-degraded-features` response header.
+The gateway reports the degradation with a warning log per request, a counter per feature, and an `x-degraded-features` response header.
 The upstream filter documentation notes that Claude Code always sends `cache_control` and `thinking`.
 * The translation rejects document blocks and non-empty citations with status 400.
 * `/v1/messages/count_tokens` has no Chat Completions equivalent, so a backend that serves only Chat Completions answers it with 404.
