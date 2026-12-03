@@ -186,3 +186,14 @@ rules:
       - '--validate'
     forbid:
       - ':latest(-fips|-experimental)?\b'
+
+  # Task 22: admin/multi-region
+  - glob: content/modules/ROOT/pages/admin/multi-region.adoc
+    require:
+      - '(?i)technical preview'
+      - 'image::agn-control-plane\.svg\["'
+      - '(?i)does not proxy'
+      - '\{grid-version\}'
+      - '\{grid-blob\}/charts/praxis-gateway/values\.yaml'
+    forbid:
+      - 'grid_site_route|gridServing'

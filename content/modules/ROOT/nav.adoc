@@ -19,3 +19,4 @@
 ** xref:admin/persistence.adoc[Persistence and recovery]
 ** xref:admin/config-lifecycle.adoc[Configuration lifecycle]
 ** xref:admin/upgrades.adoc[Upgrades and version compatibility]
+** xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)]
