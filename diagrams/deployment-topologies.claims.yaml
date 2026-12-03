@@ -261,10 +261,18 @@ claims:
   - id: provider-gateway
     kind: label
     elements: [pgw]
-    text: The provider gateway is a Praxis AI gateway.
+    text: >-
+      The provider gateway runs AGN's own grid-gateway operand image, not the Praxis AI image:
+      the praxis-gateway chart's provider role (praxisConfig.render.role: provider) and
+      cross-site gridServing both need image.flavor grid-gateway, and the grid-gateway operand
+      is distinct from the separately released Praxis AI image. Only the consumer gateway on the
+      overlay path is a Praxis AI gateway; AGN's own architecture diagram labels the provider
+      just "Provider gateway".
     sources:
-      - "grid:docs/architecture/overview.md:49-49"
-      - "grid:docs/architecture/overview.md:434-434"
+      - "grid:README.md:17-21,23-27,32-41,141-143"
+      - "grid:charts/praxis-gateway/templates/_helpers.tpl:247-248,547-548"
+      - "grid:charts/praxis-gateway/README.md:529-539"
+      - "grid:docs/release.md:30-32"
 
   - id: private-backend
     kind: label
