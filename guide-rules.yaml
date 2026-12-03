@@ -327,3 +327,14 @@ rules:
       - '\{praxis-version\}'
     forbid:
       - '(?i)\bstandard image'
+
+  # Task 37: configurer/index
+  - glob: content/modules/ROOT/pages/configurer/index.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - 'xref:configurer/configuration-model\.adoc'
+      - 'xref:configurer/policy-model\.adoc'
+      - 'xref:configurer/filter-catalog\.adoc'
+      - 'xref:admin/index\.adoc'
+    forbid:
+      - '(?i)experimental image[^.]*token_(ceiling|rate_limit)'

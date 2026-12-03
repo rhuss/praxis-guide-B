@@ -1,0 +1,140 @@
+= Gateway configuration guide
+
+// Sources:
+// why:problem@0add8bb8
+// why:outcome@6429ba79
+// praxis:README.md:11
+// praxis:docs/architecture/overview.md:9-20
+// praxis:docs/operating/configuration.md:3-8,12-14,26-30,65-70,92-95,100-101,274-276
+// praxis:docs/filters/http/traffic_management/router.md:12
+// praxis:docs/release.md:109-110,122,141
+// praxis:Containerfile:41,90
+// praxis:crates/server/Cargo.toml:53
+// praxis:Cargo.toml:77
+// praxis:SECURITY.md:5-7
+// praxis-ai-core:docs/filters/http/security/policy.md:6,34
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:6,10
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/host_plugins.rs:4-11
+// ai:README.md:9-13,41-49,70-71,96-98,157-160
+// ai:Cargo.toml:127,132
+// ai:Cargo.lock:4035-4037
+// ai:server/Cargo.toml:20-22,24-38,55,57-59,74-79
+// ai:server/src/main.rs:24,89-98
+// ai:server/src/watcher.rs:4-7
+// ai:server/src/reload.rs:237-247,258-287
+// ai:filters/src/register.rs:43-46,54-56,105-108,118-121,124-149,222-225,241-245,282-291,294-314,524-525
+// ai:docs/features.md:80-83,103,111,113,120-125
+// ai:docs/developing/release.md:132,135-142
+// ai:docs/getting-started/quickstart.md:11-15,19-20
+// ai:docs/guides/routing.md:48-49
+// ai:docs/operations/README.md:22-23
+// policy:README.md:15-17
+// policy:docs/content/auditing.md:19-22
+
+Your applications send requests to your own services and to model providers.
+On the way, each request needs decisions: which backend serves it, which provider key it carries, and whether its caller may use the model or tool that it asks for.
+When every application makes these decisions itself, each one holds its own provider key and may need a policy sidecar for its model and tool calls.
+In this section, you move the decisions into one gateway between your applications and their backends, and you write them in its YAML configuration file instead of in Rust code.
+At the end, your clients keep their API shape while the gateway selects the backend, injects the provider key, and decides which caller may use which model or tool.
+The keys and the rules then live in one configuration that you validate with the image that runs it, instead of in every application.
+
+The pages assume that an instance already runs.
+They continue from the containers that xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc[Deploy the AI gateway] start in the xref:admin/index.adoc[Platform administration guide].
+If you have never run the proxy, begin one step earlier with xref:overview/first-run.adoc[First run: proxy your first request].
+
+Start with xref:configurer/configuration-model.adoc[The configuration model], which goes through the blocks of the file and shows how to validate a file with the image that you deploy.
+
+== What you configure
+
+Praxis is a Rust-based framework for building proxy servers.
+Every behavior in Praxis is a filter, a step that each request passes through: routing, load balancing, and rate limiting are all filters, and named chains assemble them into a pipeline.
+The standalone proxy server, `praxis`, reads one YAML file that lists its listeners, the filter chains that each listener applies, and the settings of each filter.
+You can write new filters in Rust against the same interface as the built-in ones, but a provided build runs as it is, so in this section you write configuration, not code.
+
+Praxis AI is an AI gateway built on Praxis.
+It routes model requests to providers by API format or model, translates between provider APIs, and carries agent traffic.
+Praxis supplies its runtime, listeners, TLS, load balancing, and filter framework, and Praxis AI adds the AI filters and its own server, `praxis-ai`.
+The gateway reads the same YAML format through the Praxis code that it embeds, and it adds its AI filters to the built-in Praxis filters.
+That code is not the Praxis {praxis-version} release: the gateway image is built from a snapshot of the Praxis `main` branch at commit `{praxis-ai-core-commit-short}`.
+The pages name each place where the standalone proxy and the gateway behave differently.
+
+The Praxis Policy Engine decides who may call which tool, what data comes back, and where that data may go next.
+The gateway's `policy` filter runs the engine inside the gateway process, so the policy pages add no separate policy service.
+They describe the engine that the gateway image embeds, Praxis Policy Engine {ai-ppe-version}, while the standalone Praxis release pins version {praxis-ppe-version}.
+
+== Pages in this section
+
+The pages follow the order in which the request path grows.
+You start on the standalone proxy, because Praxis supplies the listeners, load balancing, and filter framework that the AI gateway runs on.
+The `router` of an HTTP route picks a cluster and leaves the endpoint to `load_balancer`, and a model route on the gateway ends in the same `load_balancer` filter.
+The AI gateway pages come second: model routes, provider credentials, gateway-managed state, and request controls.
+The four policy pages follow and build one policy document, from a first rule to a test plan that you run before rollout.
+Traffic tuning comes last, because it changes what happens to a request after a route has picked its cluster.
+The filter catalog is the lookup page for the whole section.
+
+xref:configurer/configuration-model.adoc[The configuration model]:: Read the blocks of the YAML file, validate a file with the image that you deploy, and learn which changes a running server picks up and which capabilities come from the build instead of the file.
+xref:configurer/route-http.adoc[Route HTTP traffic]:: Route requests on the standalone proxy with `router`, `load_balancer`, `static_response`, and `headers`: by path, host, and header, across several backends, and to backends on private addresses.
+xref:configurer/route-ai.adoc[Route model traffic]:: Choose the filter that selects a backend for each model request, map a client-facing model name to a backend, translate Anthropic Messages for a Chat Completions backend, and fall back to a second backend on an error.
+Every route on the page runs on the standard image, and only the Responses filters need the experimental one.
+xref:configurer/credentials.adoc[Provider credentials]:: Let the gateway add the provider key per cluster or per provider profile, rotate the keys, and keep headers that a client can set out of your trust decisions.
+xref:configurer/state-tools.adoc[State and tool exchanges]:: Turn on gateway-managed state for OpenAI Responses requests, Conversations, the agentic loop, and MCP tool calls with a SQLite store, then route A2A follow-ups to the agent that owns a task.
+The managed state needs the experimental image, and A2A routing runs on the standard one.
+xref:configurer/controls.adoc[Request controls]:: Screen content with an external guardrail service, capture identity headers, meter usage, and limit tokens, and learn which requests each control passes without inspection.
+The token limits need a source build.
+xref:configurer/policy-model.adoc[Policy model and a first policy]:: Learn how a policy document leads to a decision, then write a first policy that requires a valid JWT and lets callers with a given role use more models.
+xref:configurer/policy-authorization.adoc[Authorize models and tools]:: Add rules over the tools that a request offers to a model and over the MCP tools, prompts, and resources that an agent calls, and hand larger decisions to Cedar, CEL, or OPA.
+xref:configurer/policy-identity.adoc[Identity and delegation]:: Resolve several identities per request, map token claims into attributes, obtain a separate credential for each upstream, and pass the verified identity on in headers.
+xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing]:: Taint a session, redact fields, require out-of-band approval, and learn what the audit records hold, then test a policy change before rollout.
+Audit records need a sink, a plugin that the process embedding the policy engine registers, so the page also shows the source build that adds one.
+xref:configurer/tune-traffic.adoc[Tune traffic]:: Set timeouts, circuit breaking, rate limits, endpoint health, and the load-balancing strategy, then add a circuit breaker, timeouts, and a rate limit to the standalone proxy with a reload.
+xref:configurer/filter-catalog.adoc[Filter catalog]:: Look up a filter by the task that it serves, the image that includes it, and the page that configures it.
+
+== Which image a page needs
+
+Cargo features decide at build time which filters a binary registers, so the filters that a configuration can name depend on the image.
+A configuration that names a filter the binary was built without fails at startup with an unknown filter type error.
+Each page therefore names the image that its procedures use.
+
+[cols="2,3,3"]
+|===
+| Image | What it contains | Pages
+
+| Standalone proxy, `ghcr.io/praxis-proxy/praxis:{praxis-version}`
+| The Praxis filters of the default build.
+| xref:configurer/configuration-model.adoc[The configuration model], xref:configurer/route-http.adoc[Route HTTP traffic], and xref:configurer/tune-traffic.adoc[Tune traffic]
+
+| AI gateway, standard, `ghcr.io/praxis-proxy/ai:{ai-version}`
+| The `full` feature set: every AI filter that is not experimental, AWS request signing, and the `policy` filter.
+| xref:configurer/configuration-model.adoc[The configuration model], xref:configurer/route-ai.adoc[Route model traffic], xref:configurer/credentials.adoc[Provider credentials], `ai_guardrails`, `identity_header_guard`, and `external_metering` on xref:configurer/controls.adoc[Request controls], the four policy pages, and MCP and A2A routing on xref:configurer/state-tools.adoc[State and tool exchanges]
+
+| AI gateway, experimental, `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`
+| The standard build plus the experimental OpenAI groups (Responses, the agentic loop, the response store, Conversations, compaction, file resolve, and MCP tools) and the SQLite and PostgreSQL stores.
+| The managed state on xref:configurer/state-tools.adoc[State and tool exchanges], and the Responses routes on xref:configurer/route-ai.adoc[Route model traffic]
+
+| Source build
+| A Praxis AI binary that you build with the Cargo feature of each filter that you need.
+| The token limits on xref:configurer/controls.adoc[Request controls]
+|===
+
+The standard image leaves out managed Responses, Conversations, their stores, and the agentic loop, because upstream marks them experimental and off by default.
+The experimental image adds them and no other experimental filters.
+The filters `token_ceiling`, `token_rate_limit`, and `inflight_tracker` are in neither image, and each needs a source build with its own Cargo feature, such as `token-ceiling-filter`.
+For agent traffic, the `mcp` and `a2a` filters route requests on the standard image, while MCP tool execution for Responses clients, the `openai_mcp_connector` filter, needs the experimental image.
+The upstream quickstart states that the gateway image is built for `linux/amd64`, so other hosts need AMD64 emulation in the container runtime.
+xref:configurer/filter-catalog.adoc#which-image[Which image includes a filter] gives the build for every filter that this guide uses.
+
+== What this section owns
+
+This section decides what a configuration says: its routes, providers, credentials, controls, and policies.
+The xref:admin/index.adoc[Platform administration guide] owns how that configuration reaches a running instance, and every change that needs a restart, a rollout, or a certificate.
+
+Both servers watch their configuration file and reload their filter pipelines when it changes, without a restart.
+Adding or rebinding a listener and turning TLS on or off take effect only after a restart.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists which changes a reload applies on each server, and xref:admin/tls.adoc[TLS and mTLS] covers certificates.
+The code that calls the gateway belongs to the Application developer guide.
+
+== Support status
+
+Praxis AI is alpha software: its APIs, configuration, and operational behavior may change before `v1.0.0`.
+The Praxis security policy lists every 0.x release as unsupported (Alpha).
+xref:overview/versions-and-support.adoc[Versions and support] explains the release lines of the products and the release skew between the two images.
