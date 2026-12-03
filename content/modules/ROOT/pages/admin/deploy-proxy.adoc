@@ -19,6 +19,8 @@
 // praxis:docs/operating/fips.md:3-10,20-31,57-68,72-76,88-93,196-208,224-234
 // praxis:docs/operating/tls.md:46-47
 // praxis:docs/filters/http/security/policy.md:94
+// praxis:docs/filters/README.md:555-559
+// praxis:docs/filters/http/traffic_management/static_response.md:6
 // url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
 
 The standalone Praxis proxy runs as a container from the image that the Praxis release publishes.
@@ -267,16 +269,20 @@ The first failing check points to one stage:
 | Failed check | Stage to look at
 
 | `--validate` exits with a non-zero code
-| The configuration. The error follows `invalid configuration:`.
+| The configuration.
+The error follows `invalid configuration:`.
 
 | The container stops after the start
-| Startup. The log holds the error, for example a port that is unavailable, a TLS file that cannot be loaded, or the refusal to run as root.
+| Startup.
+The log holds the error, for example a port that is unavailable, a TLS file that cannot be loaded, or the refusal to run as root.
 
 | `/healthy` does not answer
-| The health and metrics listener. Either the server has not finished starting, or the configuration does not bind `admin.metrics_address` to `127.0.0.1:9902`.
+| The health and metrics listener.
+Either the server has not finished starting, or the configuration does not bind `admin.metrics_address` to `127.0.0.1:9902`.
 
 | Only the request from your machine fails
-| The proxy listener or the published port. The container port in `-p` must be the port of your listener address.
+| The proxy listener or the published port.
+The container port in `-p` must be the port of your listener address.
 |===
 
 == Deploy the FIPS variant
@@ -348,7 +354,7 @@ podman run -d --name praxis -e PRAXIS_REQUIRE_FIPS=1 \
 The FIPS build compiles in no experimental feature, so its log has no such warning.
 At startup, Praxis logs its crypto provider and the FIPS status, and the FIPS guide says to keep that line as evidence.
 +
-Check: the status line reports that FIPS is required.
+Check: on a RHEL 9 host in FIPS mode, the status line reports that FIPS is required.
 +
 [source,bash]
 ----
