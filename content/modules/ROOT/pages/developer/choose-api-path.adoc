@@ -7,8 +7,10 @@
 // ai:docs/developing/release.md:138-142
 // ai:server/Cargo.toml:25-27,59,63,65,68-70
 // ai:docs/getting-started/quickstart.md:28-53
-// ai:docs/conformance/translation-matrix.md:11-19,21-28,32-33,35,37-39,43,48,87-89,101-115,121-123,156-158,295-303
-// ai:docs/conformance/openai-responses-state-conformance.md:3-9,54-62
+// ai:docs/conformance/translation-matrix.md:11-19,21-28,32-33,35,37-39,43,48,59,87-89,101-115,121-123,156-158,191,226-228,261,295-303
+// ai:docs/conformance/openai-responses-state-conformance.md:3-9,13-14,24,54-62
+// ai:docs/conformance/coding-harness-compatibility.md:5,7,14,26,68
+// ai:examples/configs/openai/responses/client-tool-compat.yaml:2
 // ai:docs/conformance/README.md:3-4
 // ai:docs/anthropic-messages.md:10-12,20-21,35-36,88-95,97-99,345-347,351-352,358-359
 // ai:docs/filters/apis/openai_chat_completions_to_anthropic.md:6,10,20
@@ -29,27 +31,33 @@ The gateway configurer sets up the route for your path, as xref:configurer/route
 
 == Native, translated, and managed
 
-This guide sorts every path into one of three modes.
+This guide describes a model API path with three terms.
+A path is native or translated, and a managed path adds state that the gateway owns on top of either.
 
 Native::
-The gateway forwards your request in your API to a backend that serves the same API, without protocol conversion.
-The backend owns the semantics, so it decides which operations, models, and fields work.
+The backend serves your API, and the gateway passes your request on without protocol conversion.
+Without managed filters, the backend owns the semantics, so it decides which operations, models, and fields work.
 A route that matches `/v1` does not make the gateway implement every `/v1` API itself.
 
 Translated::
 The gateway converts your request to the backend's API and converts the response back to yours.
-Only the documented mapping works, and buffered and streamed responses each need their own filter and their own evidence.
+Only the documented mapping works, and buffered and streamed responses each need their own evidence.
+Some translations, such as Anthropic Messages to Chat Completions, use a separate filter for streamed responses.
+An adaptation, such as the Azure OpenAI filter, changes the request for the provider without converting the protocol, and the translation matrix rates it like a translation.
 
 Managed::
 The gateway implements part of the API itself and keeps its state, such as stored Responses history or the Conversations endpoints.
+Managed Responses still has a backend, which serves Responses (native) or Chat Completions (translated).
 Every managed path is experimental.
 
 [NOTE]
 ====
-The upstream documentation uses "native" in two opposite senses.
-The client and provider guide uses it as this page does: the gateway forwards the bytes without protocol conversion, and the backend owns the semantics.
+The upstream documentation uses "native" in more than one sense.
+In its definitions, the client and provider guide uses it as this page does: the bytes go through without protocol conversion, and the backend owns the semantics.
+The same guide writes "gateway-managed native Responses" for a managed pipeline whose backend serves Responses.
+The state conformance page calls such a pipeline the native lane, and the native Codex route of the coding-harness page runs a configuration that needs the experimental features `openai-agentic-loop` and `store-sqlite`.
 The translation matrix gives the status `native` to an operation that Praxis implements locally and whose payload it owns, and it calls unchanged forwarding `passthrough`.
-This guide writes "native" in the client guide's sense and writes the matrix statuses in code format, such as `native` and `passthrough`.
+This guide uses "native" for a backend that serves your API, "managed" whenever the gateway owns part of the API, and code format for the matrix statuses, such as `native` and `passthrough`.
 ====
 
 == Pick the path
@@ -94,7 +102,7 @@ Entra ID injection and Google Cloud token acquisition need a source build.
 | Anthropic Messages
 | Anthropic models on Vertex AI
 | Endpoint adaptation.
-| Source build with the Cargo feature `vertex-anthropic-filter`
+| Source build with the Cargo feature `vertex-anthropic-filter`, plus `gcp-adc-filter` for token acquisition
 
 | OpenAI Responses
 | A Responses backend
@@ -105,7 +113,7 @@ The gateway supplies no state, validation, or tool execution.
 | OpenAI Responses
 | A Responses or Chat Completions backend, with the state at the gateway
 | Managed.
-Translated as well when the backend serves Chat Completions.
+The backend serves Responses (native) or Chat Completions (translated).
 | Experimental
 
 | OpenAI Conversations
@@ -120,7 +128,7 @@ Translated as well when the backend serves Chat Completions.
 
 | A2A
 | A2A agents
-| Classified and routed, with task follow-ups sent to the agent that owns the task.
+| Classified and routed, optionally with task follow-ups sent to the agent that owns the task.
 | Standard
 |===
 
@@ -132,9 +140,10 @@ The first request on xref:admin/deploy-gateway.adoc[Deploy the AI gateway] is a 
 To choose a path:
 
 . Start from the API that your client speaks.
-A coding harness fixes that choice: upstream runs Codex through OpenAI Responses, Claude Code through Anthropic Messages, and OpenCode and pi through Chat Completions.
+For coding harnesses, upstream runs Codex through OpenAI Responses, Claude Code through Anthropic Messages, and OpenCode and pi through Chat Completions.
 . Find the row for the backend that serves your model on the route, and read its mode and image.
 . If the row needs the experimental image, the deployment must run `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`, because a configuration for that path fails at startup on the standard image.
+<<managed-state>> states the upstream limits of managed paths.
 . For a translated path, read the rejected fields, the lossy features, and the known gaps in the translation matrix before you rely on a feature.
 <<read-the-translation-matrix>> describes how.
 . Before you rely on a route, check provider credentials, permissions, model availability, and operation support in your deployment, as the upstream client guide advises.
@@ -167,6 +176,7 @@ It also removes the `anthropic-version` header before the request reaches the ba
 `n` therefore produces no extra completions, and `seed` does not make generation deterministic.
 The translation sets an omitted token limit to 4096 and rejects other unsupported fields with status 400.
 
+[#managed-state]
 === Managed state
 
 * On managed Responses, Praxis claims conformance only for the state that it implements.
@@ -179,7 +189,7 @@ xref:architecture/state-and-agents.adoc[State and agent traffic] explains how th
 
 [WARNING]
 ====
-The upstream recipe that composes gateway-managed state describes itself as a single-owner loopback lab.
+The upstream {ai-blob}/docs/guides/managed-responses.md[managed Responses recipe], which composes gateway-managed state, describes itself as a single-owner loopback lab.
 It has no ingress authentication, and it warns against exposing it as a multi-tenant service without authenticated owner scoping.
 The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
 ====
@@ -189,7 +199,7 @@ The Praxis AI schema upgrade guide calls response and conversation state disposa
 * The `mcp` and `a2a` filters parse the JSON-RPC envelope of a request and promote protocol metadata to headers, metadata, and filter results.
 They are always compiled, so the standard image has them.
 * Protocol discovery and routing do not execute model tools.
-* The upstream conformance material covers selected OpenAI APIs and five translation surfaces, and it has no MCP or A2A rows.
+* None of the upstream conformance material rates MCP or A2A protocol traffic through the `mcp` and `a2a` filters.
 These paths therefore carry classification and routing, not a conformance claim.
 * For the gateway to run MCP tools for a model, use a managed Responses path.
 MCP tool execution there needs the experimental `openai-mcp-tools` group, a store backend, and configured MCP servers.
@@ -225,6 +235,11 @@ Find the column for your path first:
 
 A native path has no column.
 The matrix lists the APIs that it does not translate in its Native surfaces table, where native Chat Completions and Anthropic Messages appear as `passthrough`.
+The OpenAI Responses rows of that table use the matrix's own sense of the statuses.
+They rate `POST /v1/responses` as `native`, an operation with a contract that Praxis owns.
+They rate the retrieval, delete, and input item operations as `passthrough`, which `openai_responses_store` answers locally when it is in the chain.
+The matrix adds that these modes are classification defaults, not transport guarantees.
+Read them together with <<managed-state>>: a Responses route without the managed filters forwards every field and claims none of the state behavior.
 
 Then read the column in this order:
 
@@ -261,6 +276,7 @@ The backend's semantics apply.
 . Treat every `gap` cell as unsupported.
 The matrix says that `gap` is not a support level and to treat it as unsupported until the linked blocker closes.
 A cell carries the status of the feature's main path: `gap` wins when any accepted input goes silently wrong, and `lossy` wins when any accepted input loses information.
+An explicit rejection of a sub-case does not demote a cell, so a `translated` cell can still answer some inputs with status 400, which the surface notes record.
 . Read the surface section below the matrix.
 It names the filters that the cells assume and how the surface handles unrecognized fields, and it explains its `lossy` and `gap` cells.
 . Read the facts in "Before you read the matrix".
@@ -270,7 +286,7 @@ Explicit filter and body-limit rejections carry their own bodies.
 
 === Gap cells on the client translation paths
 
-Two translated paths start from a client API other than Chat Completions.
+Two translated paths in the matrix start from a client API other than Chat Completions.
 Their `gap` cells change what your client sees:
 
 [cols="2,2,4,1"]
@@ -297,7 +313,7 @@ Usage on buffered responses is correct.
 
 | OpenAI Responses to Chat Completions
 | Server-side state continuation
-| On a continuation, the gateway skips stored output items of types outside its list without an error, so the model loses hosted-tool history.
+| On a continuation, the gateway skips every stored output item whose type it does not replay, without an error, so the model loses hosted-tool history.
 An unknown `previous_response_id` returns 400 where OpenAI returns 404.
 | https://github.com/praxis-proxy/ai/issues/2048[ai#2048]
 
