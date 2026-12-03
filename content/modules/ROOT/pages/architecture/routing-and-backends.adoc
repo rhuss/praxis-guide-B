@@ -1,8 +1,11 @@
 = Routing and backends
 
 // Sources:
-// praxis:docs/filters/http/traffic_management/router.md:6,10-16,25-29
+// praxis:docs/filters/http/traffic_management/router.md:6,10-16,25-29,34-35,48
 // praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:264-268,633-635
+// praxis:crates/filter/src/builtins/http/traffic_management/router/matching.rs:32-37
+// praxis:crates/filter/src/builtins/http/traffic_management/load_balancer/entry.rs:133-140
+// praxis:crates/core/src/config/cluster/retry_policy.rs:14-15,333-337,384-399
 // praxis:docs/filters/http/traffic_management/load_balancer.md:6,10,16-17,26-28,33,38-39,44
 // praxis:docs/filters/http/traffic_management/load_balancer.md:61,70,75,79
 // praxis:crates/core/src/config/cluster/load_balancer_strategy.rs:112-118,138-152
@@ -17,10 +20,15 @@
 // praxis:crates/core/src/config/validate/inline_clusters.rs:428-433
 // praxis-ai-core:docs/filters/http/traffic_management/router.md:10-16
 // praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/matching.rs:32-37
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/load_balancer/entry.rs:218-225
+// praxis-ai-core:crates/core/src/config/cluster/retry_policy.rs:14-15,384-399
 // praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:10,45,62,71,76,80
 // praxis-ai-core:docs/operating/load-balancing.md:3-6,140-152,188-199
 // praxis-ai-core:docs/operating/configuration.md:685-704
 // praxis-ai-core:crates/filter/Cargo.toml:84
+// ai:Cargo.lock:4034-4037
+// ai:apis/src/operation_classifier/mod.rs:39-43,205-222
 // ai:server/src/server.rs:111,227,585-607
 // ai:server/src/pipelines.rs:723-724
 // ai:server/Cargo.toml:98
@@ -30,7 +38,7 @@
 // ai:docs/filters/routing/model_to_provider.md:6,10-18,28-33
 // ai:docs/filters/routing/intelligent_route.md:7-15,38-40,137-138
 // ai:docs/filters/agents/mcp.md:6
-// ai:examples/configs/openai/operation-classifier.yaml:1-5,10-21,46-49,75-78,134-166,259-263
+// ai:examples/configs/openai/operation-classifier.yaml:1-5,10-21,28-36,46-49,75-78,134-166,259-263
 // ai:examples/configs/mcp-classifier-routing.yaml:3-6,37-48
 // ai:examples/configs/model-to-provider.yaml:21-40
 // ai:examples/configs/inference/fallback-with-provider-translation.yaml:1-8,29-31,37,47-74
@@ -63,9 +71,11 @@ When several prefixes match, the longest one wins.
 A route can add a `host`, and a route without one matches any host.
 It can also list `headers`, which must all be present with the given values, compared case-sensitively.
 
-The router sees the request as earlier filters in the pipeline left it.
-After `path_rewrite` or `url_rewrite`, it matches the rewritten path.
-A header that an earlier filter set or added matches by its new value, and a header that an earlier filter removed no longer matches.
+After `path_rewrite` or `url_rewrite`, the router matches the rewritten path.
+For headers, it sees the changes that earlier filters made in the same phase.
+A header that such a filter set or added matches by its new value, and a header that it removed no longer matches.
+Headers written in an earlier phase are a different case.
+The Praxis AI `ai_operation` classifier writes its headers in the request-head phase as pending mutations, and its documentation states that the `router` does not see them during request-phase matching.
 The `host` is always read from the request as the client sent it.
 
 When no route matches, the router rejects the request with status 404.
@@ -234,8 +244,9 @@ The cluster for requests that match no model and path mapping.
 It does not retry a failed mapped inference on another provider.
 
 Several endpoints in one cluster::
-Without a `retry_policy`, a cluster keeps the legacy behavior: it retries connect failures, with three attempts, for idempotent methods, and on the same endpoint.
-Creating a chat completion is a `POST` request, and a `POST` is retried only when the cluster's retry policy sets `allow_non_idempotent`.
+Without a `retry_policy`, a cluster keeps the legacy behavior: up to three retries after the first try, for connect failures and idempotent methods only, on the same endpoint.
+Creating a chat completion is a `POST` request, and a `POST` is retried only when a retry policy sets `allow_non_idempotent`.
+That policy can sit on the cluster or on a `router` route, whose `retry_policy` overrides the cluster's policy and is merged onto it.
 
 `intelligent_route` session affinity::
 When a bound candidate becomes ineligible, the filter can select another eligible candidate, and with none left the request gets 404.
