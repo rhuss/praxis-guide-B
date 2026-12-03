@@ -1,0 +1,300 @@
+diagram: agn-control-plane
+claims:
+  # --- bands -----------------------------------------------------------------------
+  - id: band-control-plane
+    kind: label
+    elements: [band_cp, sep1]
+    text: >-
+      AGN is the control plane that prepares routing state for Praxis AI gateways: it watches
+      Kubernetes resources, learns remote provider state, scores candidates, and writes a local
+      routing overlay. AGN decides what should be routable.
+    sources:
+      - "grid:docs/architecture/overview.md:3-13"
+
+  - id: band-handoff
+    kind: label
+    elements: [band_handoff, sep2a, sep2b]
+    text: >-
+      Between the operator and the gateway sits a handoff: the operator applies a versioned
+      routing overlay ConfigMap, and grid-overlay-sync delivers it to Praxis AI as a file.
+    sources:
+      - "grid:docs/architecture/overview.md:28-32"
+      - "grid:docs/architecture/overview.md:483-500"
+
+  - id: band-data-plane
+    kind: label
+    elements: [band_dp]
+    text: >-
+      Praxis AI performs the actual request routing; AGN sits above the Praxis data plane. The
+      request hot path stays local: Praxis makes the final request-time provider choice from the
+      loaded overlay.
+    sources:
+      - "grid:docs/architecture/overview.md:10-17"
+      - "grid:docs/architecture/overview.md:36-37"
+      - "grid:docs/architecture/overview.md:201-201"
+      - "grid:docs/routing.md:17-17"
+
+  # --- control plane band -------------------------------------------------------------
+  - id: grid-custom-resources
+    kind: label
+    elements: [crs]
+    text: >-
+      The operator watches Grid custom resources (GridNetwork, GridSite, InferenceProvider,
+      AgentToolProvider, SiteInvite; cluster-scoped, API group grid.praxis.fast/v1alpha1) in the
+      local Kubernetes cluster; each operator renders from its local Kubernetes CRDs.
+    sources:
+      - "grid:README.md:17-17"
+      - "grid:docs/architecture/overview.md:214-224"
+      - "grid:docs/architecture/overview.md:271-277"
+      - "grid:docs/architecture/crds.md:3-9"
+
+  - id: local-health
+    kind: label
+    elements: [health]
+    text: >-
+      Local health is the operator's own observation of its providers: health probes of the
+      provider endpoint (default {spec.endpoint}/health, triggered by InferenceProvider CRs) and
+      operator-side scrapes of provider metrics, which set the Ready condition and feed overlay
+      scoring. It is the "local health" and "local observed provider/site status" input of the
+      operator's routing view.
+    sources:
+      - "grid:docs/architecture/crds.md:1136-1144"
+      - "grid:docs/architecture/crds.md:1164-1166"
+      - "grid:docs/architecture/crds.md:1279-1282"
+      - "grid:docs/installation/existing-clusters.md:179-180"
+      - "grid:docs/architecture/overview.md:29-29"
+      - "grid:docs/architecture/overview.md:271-277"
+
+  - id: agn-operator
+    kind: label
+    elements: [op]
+    text: >-
+      The AGN Operator is the Kubernetes control plane: it watches Grid CRDs, exchanges provider
+      state, scores candidates, and publishes versioned routing overlays.
+    sources:
+      - "grid:docs/architecture/overview.md:205-205"
+      - "grid:docs/architecture/overview.md:3-6"
+
+  - id: peer-operator
+    kind: label
+    elements: [peer]
+    text: >-
+      SWIM membership is site-granular: each AGN Operator is one SWIM node carrying its site's
+      identity, and SWIM members are other sites' operators. The operator exchanges membership
+      and provider state with these peer operators.
+    sources:
+      - "grid:README.md:17-18"
+      - "grid:docs/architecture/overview.md:324-328"
+
+  # --- handoff band ---------------------------------------------------------------------
+  - id: overlay-configmap
+    kind: label
+    elements: [cm]
+    text: >-
+      For each gateway reference, the operator writes a ConfigMap named
+      grid-overlay-{network}-{gateway} ({network} is the GridNetwork name, {gateway} the consumer
+      gateway Service name). Its routing-overlay.json is the versioned envelope with a schema
+      version, a content-addressed semantic revision, and a matching SHA-256 digest; a ConfigMap
+      annotation exposes schema, revision, and digest.
+    sources:
+      - "grid:docs/installation/existing-clusters.md:76-81"
+      - "grid:docs/architecture/overview.md:354-368"
+      - "grid:docs/architecture/overview.md:283-287"
+      - "grid:docs/architecture/overview.md:390-391"
+
+  - id: overlay-sync
+    kind: label
+    elements: [sync]
+    text: >-
+      The recommended handoff uses the grid-overlay-sync container: the sidecar watches one named
+      ConfigMap, rejects invalid replacements, atomically writes valid revisions, and retains the
+      last-known-good file (an init container writes the first valid overlay before Praxis starts).
+    sources:
+      - "grid:README.md:19-21"
+      - "grid:docs/architecture/overview.md:488-488"
+      - "grid:docs/architecture/overview.md:516-517"
+
+  - id: gateway-pod
+    kind: contains
+    elements: [pod, pod_label, sync, cgw, lbl_file]
+    text: >-
+      The grid-overlay-sync init and sidecar containers run next to the Praxis AI container in the
+      gateway Pod; they write the overlay into a shared emptyDir that the Praxis container mounts
+      read-only. Only the sync containers mount the Kubernetes API token; the Praxis container
+      receives no Kubernetes API credential.
+    sources:
+      - "grid:README.md:19-21"
+      - "grid:docs/architecture/overview.md:488-500"
+      - "grid:docs/architecture/overview.md:516-518"
+      - "grid:docs/architecture/overview.md:528-532"
+
+  # --- data plane band ------------------------------------------------------------------
+  - id: consumer-gateway
+    kind: label
+    elements: [cgw]
+    text: >-
+      The Praxis AI consumer gateway validates the schema, digest, scope, provenance, and candidate
+      bounds of the envelope before accepting it. An invalid cold-start overlay keeps the gateway
+      from becoming ready; an invalid replacement does not displace the in-memory last-known-good
+      snapshot.
+    sources:
+      - "grid:README.md:37-38"
+      - "grid:docs/architecture/overview.md:393-396"
+      - "grid:docs/architecture/overview.md:518-525"
+      - "grid:docs/routing.md:987-991"
+
+  - id: client
+    kind: label
+    elements: [client]
+    text: A workload or external client sends requests to the consumer or edge gateway.
+    sources:
+      - "grid:README.md:38-38"
+      - "grid:docs/architecture/overview.md:87-87"
+      - "grid:docs/architecture/overview.md:429-430"
+
+  - id: provider-gateway
+    kind: label
+    elements: [pgw]
+    text: >-
+      The consumer gateway forwards to a Praxis AI provider gateway, which may be local or in a
+      remote site; private inference requests go through a provider gateway even within the same
+      site.
+    sources:
+      - "grid:README.md:39-39"
+      - "grid:README.md:46-47"
+      - "grid:docs/architecture/overview.md:185-191"
+      - "grid:docs/architecture/overview.md:434-434"
+
+  - id: private-backend
+    kind: label
+    elements: [pb]
+    text: The provider gateway forwards only to an authorized private inference backend.
+    sources:
+      - "grid:README.md:40-40"
+      - "grid:docs/architecture/overview.md:51-51"
+      - "grid:docs/architecture/overview.md:65-69"
+
+  - id: external-api
+    kind: label
+    elements: [ext]
+    text: A consumer gateway can call external APIs directly.
+    sources:
+      - "grid:README.md:41-41"
+      - "grid:README.md:45-46"
+
+  - id: note-request-path
+    kind: label
+    elements: [note]
+    text: >-
+      A request does not call Kubernetes, SWIM, CRDT, or the AGN Operator to decide where to go;
+      AGN, Kubernetes, Prometheus, and EPP are not consulted synchronously for every request.
+      intelligent_route serves requests from the accepted snapshot. (Ruling: requests do reach a
+      provider gateway, possibly in a peer site, over mTLS; the note rules out only Kubernetes,
+      the operator, and SWIM or CRDT state.)
+    sources:
+      - "grid:docs/architecture/overview.md:32-37"
+      - "grid:docs/routing.md:17-17"
+      - "grid:README.md:44-45"
+
+  # --- control-plane state (dashed) -------------------------------------------------------
+  - id: crs-to-operator
+    kind: connects
+    elements: [a_crs_op]
+    text: The operator watches the Grid custom resources (dashed, control-plane state).
+    sources:
+      - "grid:README.md:17-17"
+      - "grid:README.md:33-33"
+      - "grid:README.md:44-44"
+
+  - id: health-to-operator
+    kind: connects
+    elements: [a_health_op]
+    text: >-
+      Local health enters the operator's routing view: probe and scrape results set provider
+      readiness and feed overlay scoring.
+    sources:
+      - "grid:docs/architecture/overview.md:28-30"
+      - "grid:docs/architecture/overview.md:273-277"
+      - "grid:docs/architecture/crds.md:1279-1282"
+
+  - id: swim-peers
+    kind: connects
+    elements: [a_swim, lbl_swim]
+    text: >-
+      The operator and its peers exchange SWIM membership (which peer operators are alive) and
+      CRDT provider and site state, in both directions, by gossip.
+    sources:
+      - "grid:README.md:17-18"
+      - "grid:README.md:34-34"
+      - "grid:docs/architecture/overview.md:261-266"
+      - "grid:docs/architecture/overview.md:289-305"
+
+  - id: operator-to-configmap
+    kind: connects
+    elements: [a_op_cm, lbl_overlay]
+    text: The operator publishes the routing overlay in the ConfigMap.
+    sources:
+      - "grid:README.md:18-19"
+      - "grid:README.md:35-35"
+      - "grid:docs/architecture/overview.md:491-492"
+
+  - id: configmap-to-sync
+    kind: connects
+    elements: [a_cm_sync, lbl_watch]
+    text: grid-overlay-sync watches the ConfigMap through the Kubernetes API.
+    sources:
+      - "grid:README.md:19-20"
+      - "grid:README.md:36-36"
+      - "grid:docs/architecture/overview.md:493-494"
+
+  - id: sync-to-gateway
+    kind: connects
+    elements: [a_sync_cgw, lbl_file]
+    text: >-
+      grid-overlay-sync delivers the overlay as a local file (atomically replaced in a shared
+      emptyDir) that Praxis AI hot-reloads.
+    sources:
+      - "grid:README.md:19-21"
+      - "grid:README.md:37-37"
+      - "grid:docs/architecture/overview.md:495-499"
+
+  # --- inference requests (solid) ---------------------------------------------------------
+  - id: client-to-consumer
+    kind: connects
+    elements: [a_client_cgw]
+    text: The client sends inference requests to the consumer gateway.
+    sources:
+      - "grid:README.md:38-38"
+      - "grid:docs/architecture/overview.md:429-430"
+
+  - id: consumer-to-provider
+    kind: connects
+    elements: [a_cgw_pgw, lbl_mtls]
+    text: >-
+      intelligent_route selects a provider gateway from the loaded overlay; the hop is
+      gateway-to-gateway mTLS.
+    sources:
+      - "grid:README.md:39-39"
+      - "grid:docs/architecture/overview.md:431-434"
+
+  - id: provider-to-backend
+    kind: connects
+    elements: [a_pgw_pb]
+    text: The provider gateway forwards to the authorized private inference backend.
+    sources:
+      - "grid:README.md:40-40"
+      - "grid:docs/architecture/overview.md:435-438"
+
+  - id: consumer-to-external-api
+    kind: connects
+    elements: [a_cgw_ext]
+    text: The consumer gateway calls external APIs directly.
+    sources:
+      - "grid:README.md:41-41"
+      - "grid:README.md:45-46"
+
+  # --- legend ------------------------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_sw_user, lg_user, lg_sw_platform, lg_platform, lg_sw_admin, lg_admin,
+               lg_line_solid, lg_solid, lg_line_dashed, lg_dashed]
