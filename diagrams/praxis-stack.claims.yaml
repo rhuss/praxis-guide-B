@@ -1,0 +1,210 @@
+diagram: praxis-stack
+claims:
+  # --- frame ---------------------------------------------------------------------
+  - id: gateway-holds-filters-and-runtime
+    kind: contains
+    elements: [gw_frame, gw_label, f_ai, f_policy, rt_core]
+    text: >-
+      The Praxis AI gateway is one server: Praxis supplies the proxy runtime, listeners, TLS,
+      load balancing, and filter framework, and Praxis AI packages the AI filters and the server
+      on top of it. The AI filters form the layer above the core runtime. The policy filter is a
+      Praxis core filter that embeds the Praxis Policy Engine and runs in process; the praxis-ai
+      server compiles it in by default (feature policy-engine in standard, and full, the image's
+      default feature set, includes standard).
+    sources:
+      - "ai:README.md:94-98"
+      - "ai:assets/praxis-ai-architecture.svg:100-134"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:4-6"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:34-34"
+      - "praxis-ai-core:docs/security/policy-enforcement.md:10-20"
+      - "ai:server/Cargo.toml:25-36"
+      - "ai:server/Cargo.toml:59-59"
+      - "ai:Containerfile:9-11"
+
+  # --- labels --------------------------------------------------------------------
+  - id: gateway-label
+    kind: label
+    elements: [gw_label]
+    text: Praxis AI is an AI gateway built on Praxis.
+    sources:
+      - "ai:README.md:9-13"
+      - "ai:assets/praxis-ai-architecture.svg:100-100"
+
+  - id: clients-apps
+    kind: label
+    elements: [c_apps]
+    text: >-
+      Applications and SDKs reach the gateway through the OpenAI APIs (Responses, Chat
+      Completions; Codex and other clients; OpenAI Python SDK 2.x and 3.x) and Anthropic
+      Messages (Claude Code and others).
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:67-81"
+      - "ai:README.md:41-42"
+      - "ai:README.md:60-61"
+      - "ai:README.md:66-68"
+
+  - id: clients-agents
+    kind: label
+    elements: [c_agents]
+    text: Agent traffic reaches the gateway as MCP and A2A (JSON-RPC 2.0).
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:86-86"
+      - "ai:docs/architecture/agentic-protocols.md:3-5"
+      - "ai:README.md:70-71"
+
+  - id: ai-filters
+    kind: label
+    elements: [f_ai]
+    text: >-
+      The AI filter layer classifies and routes requests, translates provider protocols, and
+      handles tools and response state.
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:111-123"
+      - "ai:docs/architecture/ai-inference.md:3-4"
+      - "ai:README.md:41-49"
+      - "ai:README.md:66-71"
+
+  - id: policy-filter
+    kind: label
+    elements: [f_policy]
+    text: >-
+      The policy filter embeds the Praxis Policy Engine (PPE); the engine runs in process as
+      linked Rust crates, not as a sidecar.
+    sources:
+      - "praxis-ai-core:docs/filters/http/security/policy.md:4-6"
+      - "praxis-ai-core:docs/filters/http/security/policy.md:34-34"
+      - "ai:server/Cargo.toml:28-31"
+
+  - id: praxis-runtime
+    kind: label
+    elements: [rt_core]
+    text: >-
+      The Praxis runtime under the AI filters supplies listeners, TLS, routing (the router
+      filter picks an upstream cluster), load balancing, and hot config reload (the praxis-ai
+      server wires its own reload and file watcher).
+    sources:
+      - "ai:README.md:96-97"
+      - "ai:assets/praxis-ai-architecture.svg:133-134"
+      - "praxis-ai-core:docs/architecture/overview.md:94-98"
+      - "ai:server/src/reload.rs:4-4"
+      - "ai:server/src/watcher.rs:4-7"
+
+  - id: model-providers
+    kind: label
+    elements: [p_models]
+    text: >-
+      Routed upstreams include model (inference) providers, among them managed cloud models on
+      Azure OpenAI, AWS Bedrock, and Google Vertex AI.
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:68-68"
+      - "ai:assets/praxis-ai-architecture.svg:142-142"
+      - "ai:README.md:9-13"
+      - "ai:README.md:53-59"
+
+  - id: agent-backends
+    kind: label
+    elements: [p_backends]
+    text: >-
+      Routed upstreams include MCP servers (each broker server entry names an upstream cluster)
+      and A2A agents (task follow-ups route to the agent that owns the task).
+    sources:
+      - "ai:assets/praxis-ai-architecture.svg:147-147"
+      - "ai:docs/architecture/agentic-protocols.md:102-104"
+      - "ai:docs/architecture/agentic-protocols.md:278-279"
+
+  - id: response-store
+    kind: label
+    elements: [p_store]
+    text: >-
+      The response store persists OpenAI Responses (and Conversations) state in SQLite or
+      PostgreSQL. Responses, Conversations, and their stores are experimental: the standard
+      image builds full without them; only the -experimental image tags add openai-all and
+      store-all.
+    sources:
+      - "ai:docs/architecture/response-store.md:3-4"
+      - "ai:docs/architecture/response-store.md:50-59"
+      - "ai:docs/architecture/response-store.md:66-68"
+      - "ai:README.md:171-174"
+      - "ai:Containerfile:9-11"
+      - "ai:assets/praxis-ai-architecture.svg:158-177"
+
+  - id: agn-control-plane
+    kind: label
+    elements: [agn]
+    text: >-
+      AGN is the control plane that prepares routing state for Praxis AI gateways and stays
+      outside the request path. It is a technical preview and optional: without it, gateways
+      carry static backend knowledge, and the gateway chart works standalone without the
+      operator or Grid CRDs.
+    sources:
+      - "grid:docs/architecture/overview.md:3-6"
+      - "grid:docs/architecture/overview.md:15-17"
+      - "grid:docs/architecture/overview.md:21-23"
+      - "grid:README.md:8-10"
+      - "grid:README.md:44-45"
+      - "grid:docs/technical-preview-scope.md:60-60"
+
+  # --- arrows --------------------------------------------------------------------
+  - id: apps-to-gateway
+    kind: connects
+    elements: [a_apps_gw]
+    text: Applications send their requests to the gateway in their own provider API shape.
+    sources:
+      - "ai:README.md:12-13"
+      - "ai:README.md:89-92"
+
+  - id: agents-to-gateway
+    kind: connects
+    elements: [a_agents_gw]
+    text: MCP and A2A traffic flows through the gateway.
+    sources:
+      - "ai:README.md:92-92"
+      - "ai:README.md:70-71"
+
+  - id: gateway-to-providers
+    kind: connects
+    elements: [a_gw_models]
+    text: The gateway selects a provider backend and forwards the request to it.
+    sources:
+      - "ai:README.md:12-13"
+      - "ai:README.md:47-49"
+      - "ai:README.md:92-92"
+      - "ai:assets/praxis-ai-architecture.svg:149-150"
+
+  - id: gateway-to-agent-backends
+    kind: connects
+    elements: [a_gw_backends]
+    text: The gateway routes MCP tool calls and A2A task follow-ups to their backends.
+    sources:
+      - "ai:README.md:70-71"
+      - "ai:docs/architecture/agentic-protocols.md:102-104"
+      - "ai:docs/architecture/agentic-protocols.md:278-279"
+
+  - id: gateway-to-store
+    kind: connects
+    elements: [a_gw_store, lbl_store]
+    text: >-
+      Dashed, labeled experimental state: the Responses and Conversations filters persist
+      response state in the store; this is experimental and absent from the default build.
+    sources:
+      - "ai:docs/architecture/response-store.md:3-4"
+      - "ai:docs/architecture/response-store.md:26-30"
+      - "ai:docs/architecture/response-store.md:50-51"
+
+  - id: agn-to-gateway
+    kind: connects
+    elements: [a_agn_gw, lbl_overlay]
+    text: >-
+      Dashed, labeled routing overlay: the AGN operator publishes a routing overlay (ConfigMap,
+      delivered as a file by overlay-sync) that the gateway reloads; dashed connections carry
+      control-plane state, not requests, and the operator stays outside the request path.
+    sources:
+      - "grid:README.md:17-21"
+      - "grid:README.md:44-45"
+      - "grid:docs/architecture/overview.md:3-6"
+      - "grid:docs/architecture/overview.md:15-17"
+
+  # --- legend --------------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_sw_user, lg_user, lg_sw_platform, lg_platform, lg_sw_gov, lg_gov, lg_sw_admin, lg_admin, lg_line_solid, lg_solid, lg_line_dashed, lg_dashed, lg_sw_dashed, lg_dashed_border]
