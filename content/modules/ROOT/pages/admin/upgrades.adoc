@@ -1,0 +1,480 @@
+= Upgrades and version compatibility
+
+// Sources:
+// praxis:docs/release.md:77-80,147-160,170-183
+// praxis:CHANGELOG.md:32,175-182,442
+// praxis:Cargo.toml:77
+// praxis:Cargo.lock:3271-3273
+// praxis:crates/server/src/main.rs:35-45
+// praxis:docs/operating/configuration.md:26-30,37-42,65-74
+// praxis:docs/operating/fips.md:20-31,196-208,224-234,276-285
+// praxis:Containerfile:87-88
+// praxis:Containerfile.fips:179-180
+// ai:docs/developing/release.md:11-14,47-51,69-80,124-146,150-152,154-169,189-195
+// ai:docs/operations/README.md:15-16,22-23,72-76,78-83
+// ai:docs/README.md:5-7
+// ai:docs/getting-started/choose-client-and-provider.md:102-104
+// ai:docs/features.md:124-125
+// ai:Cargo.toml:127-132
+// ai:Cargo.lock:3877-3879,4034-4037
+// ai:Containerfile:33,156-157
+// ai:Containerfile.fips:212-213
+// ai:server/src/main.rs:31-46,64-68
+// ai:server/src/watcher.rs:108-152
+// ai:docs/operations/store/schema-migration.md:3-5,12
+// ai:docs/architecture/response-store.md:301-313
+// ai:docs/operations/fips.md:18-28,38-39,206-209,220-225,234-238
+// policy:README.md:63-64
+// policy:docs/content/upgrade-apl.md:3-7
+// grid:README.md:134-139,141-144
+// grid:docs/release.md:9-11,13-18,30-32
+// grid:charts/praxis-gateway/values.yaml:10-12
+// url:https://docs.podman.io/en/latest/markdown/podman-container-inspect.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-image-inspect.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-pull.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-rm.1.html
+// url:https://github.com/containers/image/blob/main/docs/containers-transports.5.md
+// url:https://pubs.opengroup.org/onlinepubs/9799919799/utilities/cp.html
+// url:https://pubs.opengroup.org/onlinepubs/9799919799/utilities/mv.html
+
+An upgrade moves a deployment from its pinned image to the image of a later release.
+Praxis, Praxis AI, the Praxis Policy Engine, and the AI Grid Network (AGN) each release on their own line.
+xref:overview/versions-and-support.adoc[Versions and support] explains those release lines, the release skew between the standalone image and the AI image, and the support status of each product.
+
+This page covers what changes when you move a container deployment to a new release.
+It shows how to read the versions that an image carries, what each project records about a release, and a repeatable upgrade sequence with validation and a rollback point.
+The steps continue from xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+
+== Read the versions that an image carries
+
+Each image names its release in its tag.
+The Praxis code and the policy engine inside the two images differ:
+
+[cols="1,2,2"]
+|===
+| | Standalone proxy | AI gateway
+
+| Image
+| `ghcr.io/praxis-proxy/praxis:{praxis-version}`
+| `ghcr.io/praxis-proxy/ai:{ai-version}`
+
+| Version report
+| `praxis --version` prints the version, the network backend, and the policy features of the build.
+| `praxis-ai` has no version option.
+The image tag and the image digest identify the build.
+
+| Praxis code
+| The Praxis {praxis-version} release.
+| The Praxis snapshot `{praxis-ai-core-commit-short}` from the Praxis `main` branch.
+
+| Praxis Policy Engine
+| {praxis-ppe-version}
+| {ai-ppe-version}
+|===
+
+Praxis AI takes its Praxis dependencies from the Praxis `main` branch.
+The `Cargo.lock` file at a release tag pins them to one commit, and the image build copies that file.
+For Praxis AI {ai-version}, the {ai-blob}/Cargo.lock#L4034-L4037[lock file entry] of `praxis-proxy-core` names commit `{praxis-ai-core-commit-short}` with the crate version {praxis-ai-core-version}.
+That crate version equals the version of the standalone release, so the version number does not tell the two Praxis snapshots apart.
+xref:overview/versions-and-support.adoc#release-skew-between-the-proxy-and-the-gateway[Release skew between the proxy and the gateway] explains why the guide treats the two images as two runtimes.
+
+Two records name the Praxis snapshot of a Praxis AI release:
+
+* The `source` line of the package `praxis-proxy-core` in `Cargo.lock` at the release tag ends with the commit, after a `#`.
+* The `support-report.md` file attached to the GitHub release lists the release commit, the gateway binary, and the Praxis core in its provenance.
+
+The policy engine moves with the image that embeds it, so an image upgrade can also change the engine version.
+The engine's README states that its public API moves between minor versions while its shape settles, and that a breaking change gets a minor version bump and a changelog entry.
+For policy documents, its {policy-blob}/docs/content/upgrade-apl.md[APL upgrade guide] lists the removed keys and forms together with their replacements.
+Its loader does not drop unknown keys: a removed key fails the load and names its replacement.
+
+== What each project records about a release
+
+The release records tell you what changed before you move.
+The two projects keep them in different places.
+
+=== Praxis
+
+Praxis keeps a hand-edited `CHANGELOG.md` at the repository root.
+Each pull request with a user-visible change adds an entry, and a release rolls those entries into a section for its version.
+A version section covers what merged since the previous tag, so read every section between your running release and the target.
+The changelog marks breaking changes with a bold `Breaking:` label.
+
+For example, Praxis {praxis-version} makes the `storage` field mandatory on every `sticky_sessions` cluster.
+Startup fails with `missing field 'storage'` when a cluster omits it.
+The only value is `local`, which keeps session bindings in the proxy process as before, so adding `storage: local` to each cluster keeps the earlier behavior.
+
+The release workflow first pushes the immutable `<version>` and `sha-<hash>` tags, and it advances the moving tags only after a stable release is published.
+A deployment that names a version tag therefore keeps its image until you change the tag.
+
+=== Praxis AI
+
+Praxis AI keeps no `CHANGELOG.md`.
+Its changelogs are the GitHub Releases, with generated notes that pull request labels sort into categories.
+Every release before `1.0.0` is marked as a pre-release on GitHub.
+Each release also carries a CI evidence table and five reports, among them `release-qualification.md` and `support-report.md`.
+The CI evidence is a snapshot taken at publication, not a claim of complete API coverage.
+
+The Praxis AI documentation describes the development state of `main`, and build features and compatibility can differ in a release.
+Its documentation asks you to use the snapshot that matches your binary or image, which for an upgrade is the documentation at the target release tag.
+
+The Praxis AI operations checklist names three things to do before an upgrade:
+
+* Read the release notes.
+* Compare your features and configuration with the documentation of the target version.
+* For a deployment with persisted state, read the store migration requirements and the legacy item repair, and keep a tested backup and rollback procedure.
+
+The same checklist states that the release process is a maintainer workflow and makes no upgrade compatibility promise.
+
+== Why the pinned versions are not a tested matrix
+
+The baseline of this guide pins one release of each product, and the guide checked every statement at those commits.
+That set is a record of what the guide checked, not a combination that the projects tested together.
+The Praxis AI documentation states that Praxis, Praxis AI, and the policy engine are versioned independently, and that appearing together in its documentation does not make them a tested compatibility set.
+
+AGN is a technical preview, and during the preview it makes no general migration or mixed-version gossip compatibility guarantee.
+Its README says that matching version numbers alone do not establish compatibility, and it asks you to select images with the filters that the deployment requires.
+The AGN `praxis-gateway` chart deploys the separately released Praxis AI image at the chart's own {grid-blob}/charts/praxis-gateway/values.yaml#L12[default tag], an older release than {ai-version}.
+The chart's `appVersion` names that image and may advance independently of AGN.
+The project's own `grid-gateway` operand is versioned with AGN and built from the same tagged AGN source.
+
+[#persisted-state-across-upgrades]
+== Persisted state across upgrades
+
+Of the published images, only the experimental image, such as `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`, contains the Responses and Conversations stores.
+For a gateway that uses them, an upgrade also concerns the store.
+
+[WARNING]
+====
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
+Store schema upgrades are recreate-only: current releases refuse to start against an older store schema, and Praxis does not migrate a store in place.
+====
+
+The response store design rules out a mixed-version rolling upgrade against the same conversation tables.
+An older writer can permanently erase the preserved legacy history prefix, and an older reader cannot replay the new representation.
+Before the upgrade, stop conversation traffic, drain in-flight requests and all old writers, and back up the tables.
+Replace every instance that shares the tables before traffic resumes.
+If old and new binaries must run at the same time, give them separate tables.
+A rollback to a binary that reads only the conversation cache needs each affected cache rebuilt from its legacy prefix and ordered item rows first.
+The response store design names a backup and your own migration procedure for that rebuild, and it asks you to replace every instance before traffic resumes.
+
+xref:admin/persistence.adoc#recreate-the-store-for-a-schema-upgrade[Recreate the store for a schema upgrade] gives the five upstream steps, and xref:admin/persistence.adoc#back-up-the-store[Back up the store] covers the backup.
+
+== FIPS images across upgrades
+
+Every Praxis and Praxis AI release run that pushes a standard image also pushes a FIPS image under the same tag, with the suffix `-fips`.
+A FIPS deployment moves to the target tag with that suffix, such as `ghcr.io/praxis-proxy/praxis:{praxis-version}-fips` or `ghcr.io/praxis-proxy/ai:{ai-version}-fips`.
+
+Neither published FIPS image contains a policy engine, and both reject a configuration that uses the `policy` filter at startup.
+For the standalone proxy, policy on the FIPS backend exists only in opt-in build profiles.
+Their images are local builds tagged `<version>-fips-policy-<profile>`, kept apart from the published policy-free image.
+A deployment on such a profile therefore builds the image of the target version itself.
+
+At the pinned releases, both FIPS guides state that the images carry a FIPS module build that is still in validation, not the build on the certificate.
+The standalone guide names a module rebuild for a CVE fix in the pinned UBI 9 images.
+The Praxis AI guide says that the rebuilt module in its pinned UBI 9 images is still in validation with NIST.
+xref:admin/deploy-proxy.adoc#deploy-the-fips-variant[Deploy the FIPS variant] and xref:admin/deploy-gateway.adoc#the-fips-image[The FIPS image] describe the module in each image.
+Read the module status in the FIPS guide at the target release tag before you move a FIPS deployment.
+
+A Praxis AI release requires a recorded successful `fips-host` run for its exact commit.
+During a FIPS runner outage, a maintainer can bypass that gate, and the release CI report of such a release is not evidence of FIPS host validation.
+Before you move a FIPS gateway, check that the CI evidence table of the target release shows the FIPS workflow as `success`.
+
+The upgrade steps below validate and start a FIPS image with `PRAXIS_REQUIRE_FIPS=1`, as the deploy pages do.
+Validation does not build the listener TLS configurations.
+Both FIPS guides therefore ask you to start the workload with the variable as well and to keep its crypto provider line as evidence.
+
+== Upgrade the standalone proxy
+
+The sequence leaves the running proxy untouched until the target image has validated your configuration.
+It records the running image and configuration first, as the Praxis AI operations checklist asks for every configuration, and that record is the rollback point.
+The commands continue from the deploy page: the container `praxis` reads the directory `praxis-config`.
+
+. Set the tag of the target release in place of `<target-tag>`.
+For the FIPS image, include the `-fips` suffix.
++
+[source,bash]
+----
+export PRAXIS_TARGET='<target-tag>'
+----
+
+. Print the image of the running container.
+`podman container inspect` prints the image name and the image digest that the container runs.
++
+Check: the command prints the image name and a `sha256:` digest.
++
+[source,bash]
+----
+podman container inspect --format '{{.ImageName}} {{.ImageDigest}}' praxis
+----
+// expect: matches /sha256:[0-9a-f]{64}/
+
+. Set the printed digest in place of `<running-digest>`, and keep it with the configuration directory.
+The digest and the directory `praxis-config` together are the rollback point.
++
+[source,bash]
+----
+export PRAXIS_ROLLBACK_DIGEST='<running-digest>'
+----
+
+. Copy the configuration directory.
+The running proxy watches its configuration file and reloads it after a change, so an edit in `praxis-config` would reach the running release.
+`cp -Rp` copies the directory with the modes of its files.
++
+[source,bash]
+----
+cp -Rp praxis-config praxis-config-next
+----
+
+. Apply the changes from the release notes of every version up to the target to `praxis-config-next/config.yaml`.
+The changelog section of each version lists its breaking changes, such as the `storage` field of `sticky_sessions` clusters.
+
+. Pull the target image.
++
+[source,bash]
+----
+podman pull ghcr.io/praxis-proxy/praxis:$PRAXIS_TARGET
+----
++
+Check: the target binary reports its version, its network backend, and its policy features.
++
+[source,bash]
+----
+podman run --rm ghcr.io/praxis-proxy/praxis:$PRAXIS_TARGET --version
+----
+// expect: contains "network backend:" and contains "policy features:"
+
+. Validate the new configuration with the target image.
+`--validate` loads the configuration through the parsing and validation path of startup, including filter pipeline construction, and binds no listener port.
+On failure, it prints the error and exits with a non-zero code.
+For the FIPS image, add `-e PRAXIS_REQUIRE_FIPS=1` after `--rm`.
++
+Check: the command exits with code 0.
++
+[source,bash]
+----
+podman run --rm \
+  -v "$PWD/praxis-config-next:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/praxis:$PRAXIS_TARGET --validate
+----
+// expect: exit 0
+
+. Replace the running container with one from the target image.
+`podman rm -f` stops and removes the running container, so the proxy serves no traffic until the new container is up.
+The directory `praxis-config-rollback` keeps the configuration of the rollback point, and the new configuration takes the name that the start command uses.
+If a `praxis-config-rollback` directory from an earlier upgrade exists, rename it first, because `mv` would move the directory into it.
+For the FIPS image, add `-e PRAXIS_REQUIRE_FIPS=1` to the start command.
++
+[source,bash]
+----
+podman rm -f praxis
+mv praxis-config praxis-config-rollback
+mv praxis-config-next praxis-config
+podman run -d --name praxis \
+  --cap-drop all \
+  -p 8080:8080 \
+  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/praxis:$PRAXIS_TARGET
+----
+
+. Check that the proxy accepts connections.
+Repeat the check if it runs before startup finishes.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis wget -qO- http://127.0.0.1:9902/healthy
+----
+// expect: contains "ok"
++
+The FIPS image carries `curl` for its health check instead, so run `podman exec praxis curl -fsS http://127.0.0.1:9902/healthy` there.
+
+. Send requests that exercise the paths your changes affect, starting with a request through the published port.
++
+Check: the response starts with an HTTP status line.
++
+[source,bash]
+----
+curl -i http://127.0.0.1:8080/
+----
+// expect: matches /HTTP\/[0-9.]+ [1-5][0-9][0-9]/
+
+If a check fails, return to the rollback point as <<return-to-the-rollback-point>> describes.
+
+== Upgrade the AI gateway
+
+The gateway follows the same sequence.
+`praxis-ai` has no option that prints its version, so the image digest is the record of what runs.
+The commands continue from the deploy page: the container `praxis-ai` reads `praxis-ai.yaml` from the directory `praxis-ai-config`.
+If the gateway keeps state in a store, read <<persisted-state-across-upgrades>> before you start.
+
+. Set the tag of the target release in place of `<target-tag>`.
+For the experimental or the FIPS image, include the `-experimental` or `-fips` suffix.
++
+[source,bash]
+----
+export PRAXIS_AI_TARGET='<target-tag>'
+----
+
+. Print the image of the running container.
++
+Check: the command prints the image name and a `sha256:` digest.
++
+[source,bash]
+----
+podman container inspect --format '{{.ImageName}} {{.ImageDigest}}' praxis-ai
+----
+// expect: matches /sha256:[0-9a-f]{64}/
+
+. Set the printed digest in place of `<running-digest>`, and keep it with the configuration directory `praxis-ai-config`.
++
+[source,bash]
+----
+export PRAXIS_AI_ROLLBACK_DIGEST='<running-digest>'
+----
+
+. Copy the configuration directory.
+The gateway watches the directory of its configuration file and reloads the file after a change.
++
+[source,bash]
+----
+cp -Rp praxis-ai-config praxis-ai-config-next
+----
+
+. Apply the changes from the release notes up to the target to `praxis-ai-config-next/praxis-ai.yaml`.
+Compare the filters that your configuration names with the features of the target image in the documentation at its release tag.
+
+. Pull the target image and print its digest.
+Keep the digest with the new configuration.
++
+[source,bash]
+----
+podman pull --platform linux/amd64 ghcr.io/praxis-proxy/ai:$PRAXIS_AI_TARGET
+----
++
+Check: the command prints a `sha256:` digest.
++
+[source,bash]
+----
+podman image inspect --format '{{.Digest}}' ghcr.io/praxis-proxy/ai:$PRAXIS_AI_TARGET
+----
+// expect: matches /sha256:[0-9a-f]{64}/
+
+. Validate the new configuration with the target image.
+A configuration that names a filter the binary was built without fails with an unknown filter type error.
+On failure, `praxis-ai` prints `invalid configuration:` with the error and exits with code 1.
+Validation does not test provider connectivity or permissions.
+For the FIPS image, add `-e PRAXIS_REQUIRE_FIPS=1` after `--rm`.
++
+Check: the command exits with code 0.
++
+[source,bash]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config-next:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:$PRAXIS_AI_TARGET \
+  --validate -c /etc/praxis/praxis-ai.yaml
+----
+// expect: exit 0
+
+. Replace the running container with one from the target image.
+Add the further options of your current start command, such as the state volume from xref:admin/persistence.adoc[Persistence and recovery], and `-e PRAXIS_REQUIRE_FIPS=1` for the FIPS image.
++
+[source,bash]
+----
+podman rm -f praxis-ai
+mv praxis-ai-config praxis-ai-config-rollback
+mv praxis-ai-config-next praxis-ai-config
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:$PRAXIS_AI_TARGET \
+  -c /etc/praxis/praxis-ai.yaml
+----
+
+. Check that the gateway accepts connections.
+Repeat the check if it runs before startup finishes.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
++
+The FIPS image carries `curl` for its health check instead, so run `podman exec praxis-ai curl -fsS http://127.0.0.1:9901/healthy` there.
+
+. Send requests that exercise the paths your changes affect, such as the first request of xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+Validation did not test the path to the provider, so these requests are its first test with the target release.
+
+[#return-to-the-rollback-point]
+== Return to the rollback point
+
+When a check fails after the switch, return to the image and configuration that you recorded.
+These steps start the recorded image by its digest, with the kept configuration directory.
+A reference of the form `<name>@<digest>` selects an image by its digest, and `podman pull` accepts the same form.
+
+. Remove the container of the target release, and put the kept configuration back under the name that the start command uses.
++
+[source,bash]
+----
+podman rm -f praxis
+mv praxis-config praxis-config-failed
+mv praxis-config-rollback praxis-config
+----
+
+. Start the recorded image with the options of the earlier start command.
++
+[source,bash]
+----
+podman run -d --name praxis \
+  --cap-drop all \
+  -p 8080:8080 \
+  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  "ghcr.io/praxis-proxy/praxis@$PRAXIS_ROLLBACK_DIGEST"
+----
+
+. Check that the proxy accepts connections.
+Repeat the check if it runs before startup finishes.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis wget -qO- http://127.0.0.1:9902/healthy
+----
+// expect: contains "ok"
+
+For the gateway, run the same steps with its container, directory, and digest:
+
+[source,bash]
+----
+podman rm -f praxis-ai
+mv praxis-ai-config praxis-ai-config-failed
+mv praxis-ai-config-rollback praxis-ai-config
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  "ghcr.io/praxis-proxy/ai@$PRAXIS_AI_ROLLBACK_DIGEST" \
+  -c /etc/praxis/praxis-ai.yaml
+----
+
+A gateway with a store has more to restore than the image and the configuration.
+Follow the rollback rules in <<persisted-state-across-upgrades>> before the old release serves conversation traffic again.
+
+== Where next
+
+xref:overview/versions-and-support.adoc[Versions and support] explains the release lines and the support status of each product.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers configuration changes that keep the image.
+xref:admin/persistence.adoc[Persistence and recovery] covers the store, its backup, and its recreation.
+
+Further pages continue from here:
+
+* Build features and image profiles, in the Reference, lists the Cargo features of each published image.
+* Multi-region with AGN (technical preview) covers the AGN deployment and its gateway images.
+* Diagnose a failing gateway works from a symptom to the failing layer.

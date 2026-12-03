@@ -18,3 +18,4 @@
 ** xref:admin/capacity.adoc[Capacity planning]
 ** xref:admin/persistence.adoc[Persistence and recovery]
 ** xref:admin/config-lifecycle.adoc[Configuration lifecycle]
+** xref:admin/upgrades.adoc[Upgrades and version compatibility]

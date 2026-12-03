@@ -175,3 +175,14 @@ rules:
     forbid:
       - 'pg_dump|pg_restore'
       - 'sqlite://[^/]'
+
+  # Task 21: admin/upgrades
+  - glob: content/modules/ROOT/pages/admin/upgrades.adoc
+    require:
+      - '\{ai-ppe-version\}'
+      - '\{praxis-ppe-version\}'
+      - '\{praxis-ai-core-commit-short\}'
+      - '(?i)fips'
+      - '--validate'
+    forbid:
+      - ':latest(-fips|-experimental)?\b'
