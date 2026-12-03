@@ -2,3 +2,4 @@
 ** xref:index.adoc[Start here]
 * How Praxis works
 ** xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters]
+** xref:architecture/routing-and-backends.adoc[Routing and backends]

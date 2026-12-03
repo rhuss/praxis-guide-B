@@ -1,0 +1,256 @@
+= Routing and backends
+
+// Sources:
+// praxis:docs/filters/http/traffic_management/router.md:6,10-16,25-29
+// praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:264-268,633-635
+// praxis:docs/filters/http/traffic_management/load_balancer.md:6,10,16-17,26-28,33,38-39,44
+// praxis:docs/filters/http/traffic_management/load_balancer.md:61,70,75,79
+// praxis:crates/core/src/config/cluster/load_balancer_strategy.rs:112-118,138-152
+// praxis:docs/operating/load-balancing.md:248-270
+// praxis:docs/operating/load-balancing.md:312-333
+// praxis:docs/operating/load-balancing.md:447-479
+// praxis:docs/operating/load-balancing.md:481-485
+// praxis:docs/operating/configuration.md:906-932
+// praxis:docs/operating/health-checking.md:15-18
+// praxis:docs/operating/build-features.md:165-166,174
+// praxis:docs/architecture/pipeline-concepts.md:77-78
+// praxis:crates/core/src/config/validate/inline_clusters.rs:428-433
+// praxis-ai-core:docs/filters/http/traffic_management/router.md:10-16
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635
+// praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:10,45,62,71,76,80
+// praxis-ai-core:docs/operating/load-balancing.md:3-6,140-152,188-199
+// praxis-ai-core:docs/operating/configuration.md:685-704
+// praxis-ai-core:crates/filter/Cargo.toml:84
+// ai:server/src/server.rs:111,227,585-607
+// ai:server/src/pipelines.rs:723-724
+// ai:server/Cargo.toml:98
+// ai:apis/Cargo.toml:109-114
+// ai:README.md:41-46
+// ai:docs/guides/routing.md:3-5,15-20,48-51,64-72,80-83
+// ai:docs/filters/routing/model_to_provider.md:6,10-18,28-33
+// ai:docs/filters/routing/intelligent_route.md:7-15,38-40,137-138
+// ai:docs/filters/agents/mcp.md:6
+// ai:examples/configs/openai/operation-classifier.yaml:1-5,10-21,46-49,75-78,134-166,259-263
+// ai:examples/configs/mcp-classifier-routing.yaml:3-6,37-48
+// ai:examples/configs/model-to-provider.yaml:21-40
+// ai:examples/configs/inference/fallback-with-provider-translation.yaml:1-8,29-31,37,47-74
+// grid:README.md:3-10
+// grid:docs/architecture/overview.md:425-432,451-454
+
+Praxis sends a request to a backend in two decisions.
+First a filter picks a cluster, a named group of backend endpoints.
+Then the `load_balancer` filter picks one endpoint of that cluster, using the cluster's strategy and the health state of its endpoints.
+The `router` filter makes the first decision from the path, the host, and the headers of the request.
+Praxis AI adds filters that make it from what the request contains: its API format, its model, or the MCP tool it calls.
+
+[NOTE]
+====
+This page describes the core filters `router` and `load_balancer` as the standalone proxy, Praxis {praxis-version}, documents them.
+The Praxis AI image runs them from a different Praxis snapshot (commit `{praxis-ai-core-commit-short}`).
+The code and documentation of that snapshot describe the same behavior for these points: route matching and the 404 for an unmatched route, the strategy list, the role of top-level clusters, health-aware selection and panic mode, and the retry default.
+The Praxis AI server builds its own endpoint health registry from the top-level clusters, starts the health probes itself, and hands the registry to its pipelines.
+====
+
+== Choosing a cluster with `router`
+
+The `router` filter compares a request with its list of `routes` and writes the cluster of the matching route into the request context (`ctx.cluster`).
+It neither picks an endpoint nor forwards the request.
+A `load_balancer` filter later in the pipeline reads `ctx.cluster` and chooses the endpoint.
+Praxis checks this order when it builds a pipeline, as xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains.
+
+A route matches the path in one of two ways: `path` for an exact path or `path_prefix` for a prefix, and each route sets exactly one of them.
+When several prefixes match, the longest one wins.
+A route can add a `host`, and a route without one matches any host.
+It can also list `headers`, which must all be present with the given values, compared case-sensitively.
+
+The router sees the request as earlier filters in the pipeline left it.
+After `path_rewrite` or `url_rewrite`, it matches the rewritten path.
+A header that an earlier filter set or added matches by its new value, and a header that an earlier filter removed no longer matches.
+The `host` is always read from the request as the client sent it.
+
+When no route matches, the router rejects the request with status 404.
+Praxis refuses a router with an empty `routes` list, because every request would fail with 404.
+
+This configuration from the Praxis load-balancing documentation routes two path prefixes to two clusters and gives each cluster its own strategy:
+
+[source,yaml]
+----
+filter_chains:
+  - name: main
+    filters:
+      - filter: router
+        routes:
+          - path_prefix: "/api"
+            cluster: api
+          - path_prefix: "/cache"
+            cluster: cache
+
+      - filter: load_balancer
+        clusters:
+          - name: api
+            load_balancer_strategy: p2c
+            endpoints:
+              - address: "10.0.0.1:8080"
+                weight: 3
+              - address: "10.0.0.2:8080"
+                weight: 3
+              - address: "10.0.0.3:8080"
+                weight: 1
+            connection_timeout_ms: 3000
+            max_connections: 200
+
+          - name: cache
+            load_balancer_strategy:
+              consistent_hash:
+                header: "X-Cache-Key"
+            endpoints:
+              - "10.0.1.1:8080"
+              - "10.0.1.2:8080"
+              - "10.0.1.3:8080"
+----
+
+The router sends requests that match the `/api` prefix to the `api` cluster and requests that match `/cache` to the `cache` cluster.
+A request that matches neither prefix gets the 404.
+
+== Choosing an endpoint with `load_balancer`
+
+The `load_balancer` filter holds the clusters that proxied traffic uses.
+Each entry under `clusters` has a `name` and a list of `endpoints`, written as `host:port` strings or as objects with an `address` and a relative `weight`.
+The filter takes the cluster from `ctx.cluster` and selects one of its endpoints.
+
+Each cluster names its algorithm in `load_balancer_strategy`, which defaults to `round_robin`.
+`least_connections` picks the endpoint with the fewest in-flight requests, and `p2c` samples two random endpoints and picks the less loaded one.
+`random` picks a random endpoint, weighted by endpoint weight.
+`consistent_hash` and `maglev` hash a configured request header, or the URI path when the header is absent, so that the same key keeps reaching the same endpoint.
+The field also accepts `ring_hash`, `subset`, `zone_aware`, and `priority`.
+
+The `cluster_source` field says where the cluster name comes from.
+The default, `router`, uses the cluster that a preceding `router` selected.
+With `bound_upstream`, the filter reads the request's logical binding instead, so a direct dispatch branch or an `iterative_request_router` step can pick an endpoint without a router of its own.
+`bound_upstream` needs the `upstream-binding` build feature, which is off by default in the standalone proxy and which the `iterative-request-router` feature pulls in.
+
+A configuration can also declare clusters at the top level.
+The top-level `clusters:` section feeds health checks, never proxied traffic.
+Data-path settings such as `retry_policy`, connection timeouts, `load_balancer_strategy`, and `trusted_private_endpoints` take effect only on the inline cluster of a `load_balancer`.
+An inline cluster with the same name as a top-level cluster can leave out its endpoints, and validation fills them in from the top-level declaration, so the routed and the health-checked addresses stay together.
+
+== Endpoint health
+
+Active health checks run for top-level clusters that have a `health_check` block, with probes of type `http`, `tcp`, `grpc`, or, in builds with the `tls-health-check` feature, `tls`.
+A cluster without such a block counts as healthy.
+The same block can turn on passive checks: `passive_unhealthy_threshold` marks an endpoint unhealthy after that many consecutive response failures, either a 5xx or a connect error.
+A `health_check` on an inline `load_balancer` cluster is rejected, because it would never run there.
+
+Every strategy skips unhealthy endpoints.
+Round robin recomputes the total weight of the healthy endpoints, `least_connections` and `p2c` skip unhealthy endpoints in their scans, and consistent hashing walks to adjacent ring slots until it finds a healthy endpoint.
+Without health checks, every endpoint counts as available.
+
+When every endpoint of a cluster is unhealthy, the load balancer enters panic mode.
+It ignores the health state, routes to all endpoints with the configured strategy, and logs a warning.
+The Praxis documentation gives the reason: some of those backends may have recovered between probes, and sending requests to them is preferable to answering every client with 503.
+Panic mode ends when health checks recover at least one endpoint.
+
+Health state works inside one cluster.
+The load balancer chooses among the endpoints of the cluster it was given, and in panic mode it falls back to all endpoints of that same cluster.
+
+== Routing AI traffic
+
+Praxis AI routes by what a request contains.
+Its filters select backends by API format, by model, or by MCP tool name.
+Some of these filters only classify the request and publish what they find.
+A `router` or a selecting filter such as `model_to_provider` or `intelligent_route` sets the cluster, and the `load_balancer` that follows chooses the endpoint.
+
+API format::
+The `ai_operation` filter classifies the operation from the request head: the method, the normalized path, and the protocol headers.
+It publishes the application protocol it found, such as `openai_chat_completions` or `anthropic_messages`, as a filter result.
+The Praxis AI operation classifier example attaches branch chains to the classifier that match on the application protocol, each with its own `router`, and sends every request that takes no branch, classified or not, to a default route.
+What happens to unclassified requests is a routing decision that the classifier leaves to the configuration.
+
+Model::
+The `model_to_provider` filter maps a client-facing model ID on exact paths to an existing load-balancer cluster.
+For a changing provider catalog, the `intelligent_route` filter selects a cluster for a model from a validated routing snapshot.
+The producer of that snapshot owns candidate ordering, admission, and scoring, and the filter does not scrape metrics or query a controller while it handles a request.
+
+MCP tool name::
+The `mcp` filter parses JSON-RPC request bodies and promotes the method and the tool name to internal `x-praxis-mcp-*` headers.
+In the Praxis AI MCP routing example, `router` routes then match the tool name with `headers`.
+`intelligent_route` can also look up MCP tools, and only `tools/call` messages route there.
+
+The Praxis AI routing guide asks for one filter to own routing.
+`model_to_provider` in particular must not share its load balancer with a competing router.
+
+Routing does not translate protocols.
+It selects an endpoint and may rewrite the model string.
+Backends on a shared route must speak compatible protocols, or the route needs a supported adapter.
+A request that routes successfully says nothing about tool support, credential validity, or whether two providers behave the same.
+
+== Model rewriting
+
+`model_to_provider` changes the request body as well as the cluster.
+For an exact model and path match, it writes the mapping's `target_model` into the JSON body and records the client-facing ID for metering and for provider response adapters.
+Requests for other models or paths keep their bodies unchanged.
+
+This pipeline from the Praxis AI examples maps one model:
+
+[source,yaml]
+----
+filter_chains:
+  - name: mapped-model
+    filters:
+      - filter: model_to_provider
+        fallback_upstream: fallback
+        models:
+          - model: claude-sonnet-4-5
+            upstream: vertex
+            target_model: claude-sonnet-4-5@20250929
+            paths:
+              - /v1/messages
+              - /v1/messages/count_tokens
+      - filter: load_balancer
+        clusters:
+          - name: vertex
+            endpoints:
+              - "127.0.0.1:9001"
+          - name: fallback
+            endpoints:
+              - "127.0.0.1:9002"
+----
+
+A request for `claude-sonnet-4-5` on one of the two Messages paths goes to the `vertex` cluster, with `claude-sonnet-4-5@20250929` as the model in its body.
+Every other model and path goes to the `fallback` cluster unchanged.
+`vertex` is only a cluster name here, and the example configures no Vertex authentication or endpoint translation.
+
+The filter does not restore the client-facing ID in responses.
+A provider that echoes the model it served returns `target_model` to the client, unless a provider response adapter reads the client-facing ID back.
+A body on a configured path whose top-level `model` field occurs more than once is refused with status 400, so an ambiguous model selects neither a mapping nor the fallback.
+
+== Fallback and failover
+
+Naming several providers in a configuration does not make one take over when another fails.
+Each mechanism covers a narrower case.
+
+`fallback_upstream`::
+The cluster for requests that match no model and path mapping.
+It does not retry a failed mapped inference on another provider.
+
+Several endpoints in one cluster::
+Without a `retry_policy`, a cluster keeps the legacy behavior: it retries connect failures, with three attempts, for idempotent methods, and on the same endpoint.
+Creating a chat completion is a `POST` request, and a `POST` is retried only when the cluster's retry policy sets `allow_non_idempotent`.
+
+`intelligent_route` session affinity::
+When a bound candidate becomes ineligible, the filter can select another eligible candidate, and with none left the request gets 404.
+This failover happens at selection time only.
+It does not replay a started generation or recover a partly emitted stream.
+
+Explicit fallback to a second provider uses the `iterative_request_router` filter.
+It runs a bounded series of steps with their own filters, and each step starts from the original client request.
+In the Praxis AI fallback example, `on_result` moves the request to an Anthropic fallback step when the primary OpenAI-compatible step returns 429, 502, 503, or 504, and that step translates the request to Anthropic Messages.
+The `iterative-request-router` feature is off by default in the standalone proxy.
+The Praxis AI build turns it on for its Praxis filter crate, and with it `upstream-binding`.
+
+== Routing with AGN
+
+The AI Grid Network (AGN), a technical preview, publishes routing state for Praxis AI gateways, and each gateway selects a provider per request from that local state.
+On a consumer or edge gateway, `intelligent_route` selects a provider gateway from the loaded overlay.
+The selected value is a Praxis load-balancer cluster name.
+The overlay can switch a request from one cluster to another only when both clusters are already in the gateway's `load_balancer` configuration, and it creates no endpoint definitions.

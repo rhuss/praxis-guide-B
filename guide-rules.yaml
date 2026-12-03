@@ -25,3 +25,12 @@ rules:
       - '(?i)branch'
     forbid:
       - '(?i)kv stores? (are|is) durable'
+
+  # Task 6: architecture/routing-and-backends
+  - glob: content/modules/ROOT/pages/architecture/routing-and-backends.adoc
+    require:
+      - 'fallback_upstream'
+      - '\b404\b'
+      - 'load_balancer'
+    forbid:
+      - '(?i)guarantee[sd]? (fallback|failover)'
