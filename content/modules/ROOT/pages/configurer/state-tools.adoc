@@ -19,6 +19,7 @@
 // ai:docs/filters/agents/a2a.md:6,10,28-34
 // praxis-ai-core:docs/filters/http/traffic_management/router.md:14
 // praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:357-373
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/matching.rs:130-154
 // ai:docs/filters/README.md:24-25
 // ai:docs/architecture/agentic-protocols.md:30-31,83-84,102-104,186-187,212-214,247-249,278,293-295
 // ai:docs/conformance/openai-responses-state-conformance.md:86-90,92,114-116,121,131-137
@@ -705,7 +706,7 @@ filter_chains:
 +
 Replace the endpoints with the addresses of your two agents.
 On a route hit, the `a2a` filter sets `x-praxis-a2a-route-cluster` to the owning cluster, and the first two routes match it.
-Without a route hit, which includes unknown task and context IDs, the request falls through to the static routes in their declared order.
+Without a route hit, which includes unknown task and context IDs, the request falls through to the static routes, where the router keeps the most specific match.
 A `SendMessage` and every streaming method go to `agent-a`, and every other request, including traffic that is not A2A, goes to `agent-b`.
 A task route expires after `ttl_seconds` while its task is not terminal, and after `terminal_ttl_seconds` once the task is `completed`, `failed`, `canceled`, or `rejected`.
 A context route always expires after `ttl_seconds`, and a completed task does not evict it.
