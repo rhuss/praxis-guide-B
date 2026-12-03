@@ -155,3 +155,12 @@ rules:
       - 'config reload failed'
     forbid:
       - 'SIGHUP'
+
+  # Task 19: admin/capacity
+  - glob: content/modules/ROOT/pages/admin/capacity.adoc
+    require:
+      - 'subrequest_max_connections'
+      - 'downstream_keepalive_timeout_ms'
+      - '(?i)file descriptor'
+    forbid:
+      - '/api/stats'

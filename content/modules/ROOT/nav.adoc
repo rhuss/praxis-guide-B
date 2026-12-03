@@ -15,4 +15,5 @@
 ** xref:admin/deploy-gateway.adoc[Deploy the AI gateway]
 ** xref:admin/tls.adoc[TLS and mTLS]
 ** xref:admin/health-observability.adoc[Health and observability]
+** xref:admin/capacity.adoc[Capacity planning]
 ** xref:admin/config-lifecycle.adoc[Configuration lifecycle]

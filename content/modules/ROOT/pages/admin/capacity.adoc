@@ -1,0 +1,501 @@
+= Capacity planning
+
+// Sources:
+// praxis:docs/operating/capacity-planning.md:3-10,12-16,22-32,34-36,37-44,45-48,52-61,63-67,69-71,75-84,86-89,91-92,98-102,111-113,120-121,124-126,130-137,138-142,145-146
+// praxis:docs/operating/configuration.md:92-112,366-375,381,385-391,393-398,408-411,503-510,520-539,541-567,571-574,624-626,635-648,649-656,660-673,813-841
+// praxis:docs/operating/diagnostics.md:137-151
+// praxis:docs/operating/observability.md:200-212,260-274,276-290,360-366
+// praxis:docs/architecture/body-buffering.md:8-10,12-23,27-30
+// praxis:docs/architecture/payload-processing.md:31-33
+// praxis:docs/filters/README.md:227-230
+// praxis:crates/server/src/fd_limit.rs:74,81-91,135-160
+// praxis:crates/server/src/server.rs:167-168,860-879
+// praxis:crates/filter/src/pipeline/mod.rs:241-252
+// praxis-ai-core:docs/operating/capacity-planning.md:21-45,47-68,70-86,92-98,124-142
+// praxis-ai-core:docs/operating/configuration.md:76-91,283-303,305-314,362-402,424-427,431-432,481-498,608-631
+// praxis-ai-core:docs/operating/diagnostics.md:115-126
+// praxis-ai-core:docs/operating/observability.md:96-104,134-146,212-216
+// praxis-ai-core:docs/architecture/body-buffering.md:11-25
+// praxis-ai-core:docs/filters/README.md:162-164
+// praxis-ai-core:crates/core/src/server/pingora.rs:34-35,50-51,69-73
+// praxis-ai-core:crates/server/src/server.rs:1235-1250,1273-1290
+// praxis-ai-core:crates/filter/src/pipeline/mod.rs:315-328
+// praxis-ai-core:crates/protocol/src/http/pingora/health/pingora_glue.rs:231-247
+// ai:docs/operations/capacity-planning.md:3-9,20-30,37-39,43-52,56-58,62-66,70-74,77-80
+// ai:docs/operations/README.md:36-41
+// ai:docs/architecture/responses-retained-payload.md:3-9,39-47,51-56,83-85,96,176-179,233-245
+// ai:docs/architecture/response-store.md:346-349
+// ai:docs/filters/agents/openai_responses_store.md:28
+// ai:docs/guides/managed-responses.md:39-42
+// ai:docs/operations/store/schema-migration.md:3-5,12
+// ai:examples/configs/file-descriptor-limits.yaml:37-38
+// ai:server/src/fd_limit.rs:13-15,24-25,70-71,92-104,148-173
+// ai:server/src/server.rs:62,104-108,119,342-350,381-394,544-566
+// ai:server/src/subrequest.rs:30-54
+// ai:server/src/pipelines.rs:221-224,444-454,717-722
+// ai:server/src/reload.rs:365-429
+// ai:server/Cargo.toml:42,52,57,59
+// ai:Containerfile:11
+// ai:Containerfile.fips:38
+// ai:.github/workflows/release.yaml:174
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-stop.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-rm.1.html
+
+This page covers the limits that decide how much traffic one Praxis instance can carry.
+They are file descriptors, concurrent requests, body sizes, the shutdown grace period, outbound callouts, and the retained payload of the agentic loop.
+For each limit, it explains what the limit counts, where the standalone proxy and the AI gateway differ, and which signals show how close an instance runs to it.
+Then you read the descriptor limit and usage of both deployments, set the descriptor limit of a container, and close idle keep-alive clients.
+
+The Praxis AI operations checklist says that model token throughput alone does not tell you gateway memory or replica counts.
+It asks you to measure your filters, payloads, concurrent streams, backend stalls, and tool rounds under sustained load and during recovery.
+This page therefore gives no CPU, memory, or replica figures.
+
+The commands continue from xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+They use the container `praxis` with the directory `praxis-config` and its health listener on `127.0.0.1:9902`, and the container `praxis-ai` with the directory `praxis-ai-config` and its health listener on `127.0.0.1:9901`.
+
+== File descriptors
+
+Every connection that Praxis holds is a file descriptor: each client connection, each upstream connection, active or idle in the keep-alive pool, each sub-request or callout, and each DNS lookup while it runs.
+The process can hold at most its soft `RLIMIT_NOFILE` limit at once.
+When the descriptor table is full, accepting clients, connecting upstream, and resolving names all fail together.
+Clients see a burst of `502` responses, and the log shows errors such as these:
+
+[source,text]
+----
+Accept() failed ... Too many open files (os error 24)
+upstream address resolution failed ... No file descriptors available
+failed to create socket ... (os error 24)
+----
+
+Both servers protect themselves in the same way:
+
+* At startup, the server raises its soft limit to the hard limit, which needs no privileges, and logs the result in the line `open file limit set`.
+* Startup warns when the limit is below 4096, or below what the configured connection limits need.
+* Before the table fills, the server sheds load.
+It keeps a reserve of 5% of the limit, or 64 on small limits.
+Once open descriptors reach the limit less that reserve, new HTTP requests get `503 Service Unavailable` with `Retry-After: 1`, and new TCP connections are closed.
+The reserve keeps health probes, DNS, logging, and the admin endpoint working.
+`runtime.shed_on_fd_pressure: false` turns this shedding off.
+* When a DNS lookup fails only because the process ran out of descriptors or memory, the server keeps serving cached answers up to five minutes old.
+
+The gateway's server, `praxis-ai`, does not use the server code of Praxis for this.
+It runs its own copy of the descriptor module, which mirrors the module of the Praxis server and logs the same lines, and it starts the same shedding monitor.
+
+Shedding has limits.
+It works per request, after the server has accepted the client connection, so accepting can still fail when client connections alone approach the limit.
+On Linux kernels older than 6.2, the server samples the descriptor count every 50 ms, or every 250 ms above 4096 open descriptors.
+A fast burst on a small limit can therefore overshoot the reserve before the next sample.
+
+=== Descriptor budget
+
+The upstream capacity guide budgets these descriptors at peak:
+
+[cols="1,2"]
+|===
+| Holder | Descriptors
+
+| Each in-flight proxied request
+| 2, the client and the upstream connection.
+
+| Each sub-request or callout in flight
+| 1 more.
+
+| Each idle keep-alive client
+| 1, until the client or the server closes the connection.
+
+| Idle upstream keep-alive pool
+| Up to `runtime.upstream_keepalive_pool_size` per worker thread.
+
+| Idle sub-request pool
+| Up to `runtime.subrequest_pool_size`.
+
+| Listeners, runtimes, logs, and admin
+| About 30 to 60.
+Plus 3 per worker thread.
+|===
+
+`runtime.threads` sets the number of worker threads, and its default `0` detects the count from the available CPUs.
+The two rows that count per thread therefore grow with the available CPUs.
+
+The guide works an example: 128 concurrent streaming requests that each make one metering callout need about `128 x 3 + 64 x threads + 128 + 64` descriptors.
+With four threads, that is about 830 before idle clients, and bursts and retries push it past a limit of 1024.
+
+When `runtime.max_connections` or the `max_connections` of every listener is set, the startup warning compares the limit with `2 x connections + pools + 128`, and never with less than 4096.
+Without such caps, the warning checks only the 4096 floor.
+
+The gateway adds to this budget:
+
+* The `external_metering` filter makes two callouts for every metered request.
+The balance check runs before the request is proxied, and the usage report runs after the response, where it can overlap the same client's next request.
+The Praxis AI capacity guide budgets three descriptors per concurrent metered request, and four when clients send requests back to back.
+In its tests, 128 metered streaming keep-alive clients peaked at about 420 descriptors over an idle baseline of about 40.
+* Every other outbound callout, such as a guardrail check, web search, file resolution, token fetch, or MCP (Model Context Protocol) call, holds a descriptor while it runs.
+* Each response or conversation store keeps a connection pool, and every pooled connection holds at least one descriptor.
+Budget the store's `pool.max_connections`, which defaults to 10.
+Of the published images, only the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` contains store backends.
+
+The gateway's startup warning counts neither callouts nor store pools.
+The capacity guide says to add `subrequest_max_connections` to its estimate, or one to two descriptors per concurrent metered request when that cap is unset, plus the store pools.
+
+=== Settings that bound descriptors and concurrency
+
+[cols="2,3"]
+|===
+| Setting | Effect
+
+| `runtime.max_open_files`
+| Pins the soft limit instead of raising it to the hard limit.
+A value above the hard limit is clamped to it.
+
+| `runtime.shed_on_fd_pressure`
+| Sheds new requests with `503` near the limit.
+The default is `true`.
+
+| `runtime.max_connections`
+| Caps concurrent requests process-wide, across all listeners.
+It is off by default.
+
+| `runtime.max_memory_bytes`
+| Sheds new requests with `503 Service Unavailable` while resident memory is above the threshold.
+It is off by default.
+
+| listener `max_connections`
+| Caps concurrent requests on one listener.
+An HTTP listener answers excess requests with `503` and `Retry-After: 1`.
+
+| listener `downstream_keepalive_timeout_ms`
+| Closes an HTTP/1.x keep-alive client that has waited this long for its next request.
+It takes 1 to 3600000 ms and applies the value in whole seconds, rounded up.
+
+| `runtime.upstream_keepalive_pool_size`
+| Limits the idle upstream connections kept per worker thread.
+The default is 64, and `null` selects the Pingora default of 128.
+
+| cluster `idle_timeout_ms`
+| Closes pooled upstream connections left idle.
+
+| `runtime.subrequest_max_connections`
+| Caps concurrent sub-requests and callouts.
+The Praxis AI capacity guide states that it is unbounded by default.
+
+| `runtime.subrequest_pool_size`
+| Keeps idle callout connections for reuse.
+|===
+
+The upstream guide names idle keep-alive clients as the budget item most often missed.
+Without `downstream_keepalive_timeout_ms`, an idle client, including one that vanished behind a NAT without closing, holds its descriptor indefinitely.
+`max_connections` caps concurrent requests, not idle connections, so it does not release them.
+The keep-alive timeout does not close HTTP/2 connections.
+A connection that never finishes its request headers is held until the Pingora header timeout of 60 seconds.
+
+Both configuration references list the `runtime` settings of this table and the listener settings `max_connections` and `downstream_keepalive_timeout_ms` as restart-only.
+A reload does not apply them, and xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists which of the two servers logs a warning for each.
+
+The upstream example {praxis-blob}/examples/configs/operations/file-descriptor-limits.yaml[`file-descriptor-limits.yaml`] uses all of these settings on the standalone proxy.
+The {ai-blob}/examples/configs/file-descriptor-limits.yaml[Praxis AI example of the same name] sizes a metered gateway.
+
+== Buffered and streamed bodies
+
+By default, a body streams: its chunks pass through the filters and on to the upstream as they arrive.
+A filter that needs the body before the request goes upstream, for example for body-based routing, declares the `StreamBuffer` mode instead.
+In that mode, the server hands each chunk to the filters but holds the chunks back from the upstream instead of forwarding them as they arrive.
+
+Buffering is a listener-wide effect.
+A `StreamBuffer` filter buffers and size-limits every request or response body on its listener, even when it sits in a chain whose conditions skip it for a request.
+
+`body_limits` sets ceilings for the whole process:
+
+`max_request_bytes`:: Cumulative request bytes.
+The default is 10 MiB (10,485,760 bytes).
+`max_response_bytes`:: Cumulative response bytes.
+The default is 10 MiB.
+`max_buffer_bytes`:: Bytes of one accumulated body.
+The default is 64 MiB.
+It caps static and runtime-selected buffering, nested pipelines, buffered sub-request responses, and iterative-router state.
+
+A request over its limit gets `413 Payload Too Large`.
+When a filter declares its own `max_bytes`, the smaller limit applies.
+Streamed bodies count against the cumulative limits as well, so the 10 MiB default of `max_response_bytes` also caps a long streamed response, and the server aborts a response that crosses it.
+Setting `max_request_bytes` or `max_response_bytes` to `null` removes that ceiling, but only together with `insecure_options.allow_unbounded_body: true`, and the flag does not remove the buffering cap.
+The limits bound accumulated bytes, not parsed-object memory or the combined memory of concurrent requests.
+
+After the server rejects an HTTP/1 upload, it discards the rest of the body for up to 30 seconds, and the upload keeps its listener and runtime connection slots until then.
+Account for this when you size `max_connections`.
+A configured `downstream_read_timeout_ms` can end a stalled read sooner.
+
+The gateway differs in two places:
+
+* Its Praxis snapshot rejects a configuration in which a pipeline buffers request bodies and a finite `max_request_bytes` exceeds `max_buffer_bytes`.
+Startup, validation, and reload all reject that combination.
+The standalone proxy has no such check.
+* On a listener that can reach the `openai_agentic_loop` filter of the experimental image, `praxis-ai` lowers two limits.
+It clamps the raw request-body limit to 1/32 of the loop's `max_retained_bytes`, and the buffered iterative-router response limit to 1/8.
+At the default budget, these are 2 MiB and 8 MiB.
+The request cap applies to every route on that listener, so the upstream design note recommends a dedicated listener for the loop.
+
+The response store filter of the experimental image buffers responses with a ceiling of 64 MiB, and a lower one on a listener with an agentic budget.
+
+== Long-lived streams and shutdown
+
+A streaming response is an in-flight request until the stream ends.
+For that whole time, it holds its client and upstream descriptors and, when a cap is set, its `max_connections` slot.
+
+On SIGTERM, the listeners stop accepting new connections, and in-flight requests get a grace period of `min(shutdown_timeout_secs, 5)` seconds with the default Pingora backend.
+`shutdown_timeout_secs` defaults to 30.
+A larger value does not extend the grace period, because the rest of the budget only bounds the wait for blocking work after the runtime cancels its remaining tasks.
+The full grace period is spent even when nothing is in flight.
+
+When the grace period ends, the long-running requests are cut: streaming responses, including server-sent events (SSE), slow uploads and downloads, and WebSocket or other upgraded connections.
+Their clients see the connection or stream close before the request completes.
+The upstream diagnostics guide says to drain an instance before SIGTERM when requests need longer.
+Stop routing new traffic to it, and wait for active work to finish, using `praxis_http_active_requests` for HTTP requests together with the access logs.
+
+The gateway runs the shutdown code of its Praxis snapshot, which adds the optional `shutdown_drain_delay_secs`.
+During that delay, the listeners keep accepting connections, and eligible HTTP/1 responses on connections accepted then carry `Connection: close`.
+The delay counts against `shutdown_timeout_secs`, and in-flight requests then get `min(shutdown_timeout_secs - shutdown_drain_delay_secs, 5)` seconds.
+The snapshot's documentation says that the listeners become unready at SIGTERM, but the gateway's `/ready` does not report draining, as xref:admin/health-observability.adoc[Health and observability] explains.
+
+By default, `podman stop` sends SIGTERM and, if the container is still running after 10 seconds, SIGKILL.
+`--time` sets another wait.
+On the gateway, a `shutdown_drain_delay_secs` runs inside that wait, before the grace period starts.
+
+== Callouts and tool execution
+
+An outbound callout is a request that a filter makes itself.
+Examples are a metering balance check, a guardrail check, a web search, a file resolution, a token fetch, and an MCP tool call.
+Each callout holds a descriptor while it runs, in addition to the descriptors of the request that triggered it.
+
+Metering and most other callout filters share one sub-request client, and `runtime.subrequest_max_connections` caps its concurrent callouts.
+`praxis-ai` passes the setting to that client when it starts.
+Past the cap, a callout waits for a slot within its own timeout and then fails.
+A metering balance check then follows the filter's `fail_open` setting, and a usage report is dropped and counted in `praxis_ai_metering_report_failures_total`.
+The Praxis AI capacity guide says to size the cap for peak callout concurrency, and not to use it as a throttle.
+
+The agentic loop of the experimental image runs model and tool rounds inside one request.
+Such a request can hold the raw body, restored history, tool results, streaming events, and the response prepared for storage at the same time.
+`openai_agentic_loop.max_retained_bytes` bounds the payload that one request may hold across all of its rounds, and a model reply does not reset it.
+It defaults to 64 MiB and accepts 4 KiB through 256 MiB.
+It cannot be disabled, and when several loops are reachable on one listener, the smallest value applies.
+`max_infer_iters` limits the rounds separately: its default is 10, its range 1 to 100, and a higher value does not enlarge the budget.
+Before the MCP dispatcher sends `N` calls in one round, it reserves a slot of `remaining ÷ 2 ÷ N` of the budget for each call.
+
+The budget is an accounting model, not a memory measurement.
+It does not measure the resident memory (RSS) of the process or sum memory across concurrent requests.
+It can also run out below the transport caps, when a request has many JSON elements, restored history, or tool results.
+An exhausted budget fails only its own request:
+
+* Before inference, the client gets a Responses-formatted `413`.
+* During buffered output, the client gets a Responses-formatted `502`.
+* After streaming response headers are sent, the client gets one terminal SSE `error` event while HTTP stays `200`.
+
+[WARNING]
+====
+Of the published images, only the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` contains the agentic loop and the stores.
+The upstream recipe that composes managed Responses describes itself as a single-owner loopback lab without ingress authentication.
+It warns against exposing that setup as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: upgrades are recreate-only, and Praxis does not migrate a store in place.
+====
+
+== Measure before you scale
+
+The Praxis AI operations checklist names what to bound: connections, concurrency, request bodies, upstream timeouts, buffered responses, SSE events, and tool callout fan-out.
+These series show how close an instance runs to its descriptor and connection limits.
+Both servers expose `/metrics` only on `admin.metrics_address`.
+
+[cols="1,2"]
+|===
+| Series | What it shows
+
+| `praxis_process_open_fds` and `praxis_process_max_fds`
+| The open descriptors and the soft limit, sampled in the background on Linux.
+The upstream capacity guide says to alert when the ratio stays above about 70%.
+
+| `praxis_overload_rejects_total`
+| Requests and connections shed before any filter runs, by `reason`: `memory`, `file_descriptors`, `global_connections`, or `listener_connections`.
+A steady rate with `reason="file_descriptors"` means that the limit is too small for the traffic.
+
+| `praxis_http_active_requests`
+| HTTP requests in flight, by listener.
+Shed requests never appear in it.
+
+| `praxis_ai_metering_report_failures_total`
+| Gateway only.
+Usage reports that the metering filter could not deliver.
+|===
+
+On the standalone proxy, `runtime.overload_gauges: true` adds `praxis_overload_pressure`, a smoothed pressure from 0 to 1 for cgroup memory, anonymous resident memory, CPU stall time, connections, and file descriptors.
+The gauge does not refuse work.
+The Praxis server publishes it from its own housekeeping tasks, which `praxis-ai` does not run, so on the gateway the setting publishes nothing.
+
+== Read the descriptor limit and usage
+
+The startup line shows the limit that the process got, and the gauges show how much of it the traffic uses.
+Read both before you change a limit.
+
+. Read the limit that the standalone proxy set at startup.
+In the line, `current` is the soft limit in effect, and `hard` is the hard limit that the process got.
+A line `open file limit is low for this configuration` follows when the limit is below the server's estimate.
++
+Check: the log contains the limit line.
++
+[source,bash]
+----
+podman logs praxis 2>&1 | grep 'open file limit'
+----
+// expect: contains "open file limit set"
+
+. Read the limit that the gateway set at startup.
++
+Check: the log contains the limit line.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep 'open file limit'
+----
+// expect: contains "open file limit set"
+
+. Read the descriptor gauges of the standalone proxy.
++
+Check: the metrics contain both descriptor gauges.
++
+[source,bash]
+----
+podman exec praxis wget -qO- http://127.0.0.1:9902/metrics | grep praxis_process_
+----
+// expect: contains "praxis_process_open_fds" and contains "praxis_process_max_fds"
+
+. Read the descriptor gauges of the gateway.
++
+Check: the metrics contain both descriptor gauges.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/metrics | grep praxis_process_
+----
+// expect: contains "praxis_process_open_fds" and contains "praxis_process_max_fds"
+
+Compare `praxis_process_open_fds` with `praxis_process_max_fds` under your peak load, and compare the `hard` value with the budget above.
+Without `--ulimit nofile`, Podman gives a container a limit of 1048576, unless `containers.conf` sets another default.
+When that value exceeds the hard limit of a rootless user, Podman applies the user's hard limit instead.
+
+== Set the descriptor limit of a container
+
+Praxis raises its soft limit only as far as the hard limit, so a hard limit below your budget has to be raised where the container starts.
+The upstream capacity guide raises it per container with `--ulimit nofile=65536:65536`.
+With Podman, `--ulimit` is an option of `podman run`, so these steps remove the gateway container and create it again with the option.
+
+. Set the limit that your budget needs, in place of `<descriptor-limit>`:
++
+[source,bash]
+----
+export NOFILE_LIMIT='<descriptor-limit>'
+----
+
+. Stop and remove the gateway container.
+`podman stop` sends SIGTERM, so in-flight requests get the grace period described above.
+`podman rm` does not remove a running container, which is why the stop comes first.
++
+[source,bash]
+----
+podman stop praxis-ai
+podman rm praxis-ai
+----
+
+. Start the gateway with the run command of the deploy page and the `--ulimit` option.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  --ulimit "nofile=$NOFILE_LIMIT:$NOFILE_LIMIT" \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/praxis-ai.yaml
+----
+
+. Read the startup line again.
+Its `current` and `hard` values show the limit that the gateway got.
++
+Check: the log contains the limit line.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep 'open file limit'
+----
+// expect: contains "open file limit set"
+
+For the standalone proxy, run the same steps with the container `praxis` and its run command from xref:admin/deploy-proxy.adoc[Deploy the standalone proxy].
+
+== Close idle keep-alive clients
+
+Without `downstream_keepalive_timeout_ms`, idle keep-alive clients hold their descriptors until they close the connection themselves.
+The setting is a listener setting that applies only at a start, so you stop the server, change the file, validate it, and start the server again.
+The steps show the gateway.
+
+. Stop the gateway.
++
+[source,bash]
+----
+podman stop praxis-ai
+----
+
+. In `praxis-ai-config/praxis-ai.yaml`, add `downstream_keepalive_timeout_ms` to the listener `ai`:
++
+[source,yaml]
+----
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    downstream_keepalive_timeout_ms: 60000
+    filter_chains: [openai]
+----
++
+60000 ms, one minute, is the value of the upstream examples.
+The timeout replaces any `Keep-Alive: timeout` hint that a client sends, and it never turns keep-alive on for a client that asks to close.
+
+. Validate the configuration with the image that you deploy.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/praxis-ai.yaml
+----
+// expect: exit 0
+
+. Start the gateway.
++
+[source,bash]
+----
+podman start praxis-ai
+----
+
+. Check that the gateway accepts connections.
+Repeat the check if it runs before startup finishes.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+For the standalone proxy, stop the container `praxis`, and add the same line to the listener `default` in `praxis-config/config.yaml`.
+Then validate the file with the command of xref:admin/deploy-proxy.adoc[Deploy the standalone proxy], and start the container again.
+
+== Where next
+
+xref:admin/health-observability.adoc[Health and observability] covers the health and metrics listener that serves the series on this page.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes need a restart.
+xref:architecture/life-of-a-request.adoc[Life of a request] follows a request through the filters, including body buffering.
+
+Further pages continue from here:
+
+* Persistence and recovery covers the stores of the experimental image.
+* Diagnose a failing gateway works from a symptom to the failing layer.
