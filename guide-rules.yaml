@@ -219,3 +219,11 @@ rules:
       - '\{ai-experimental-image\}'
     forbid:
       - 'kubectl\s+apply'
+
+  # Task 25: configurer/configuration-model
+  - glob: content/modules/ROOT/pages/configurer/configuration-model.adoc
+    require:
+      - '^Check:'
+      - '--validate'
+      - '-c /etc/praxis/'
+      - 'filter_chains'

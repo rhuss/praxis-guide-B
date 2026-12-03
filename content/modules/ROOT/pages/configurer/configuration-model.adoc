@@ -1,0 +1,484 @@
+= The configuration model
+
+// Sources:
+// praxis:docs/operating/configuration.md:10-22,24-42,44-61,63-74,82-114,116-131,146-149,167-171,272-279,301-306,437-441,469-473,503-510,541-558,569-590,614-628,639-659,714-719,735-743,912-932,942-946,996-1001,1003-1009,1017-1026,1036-1039
+// praxis:docs/operating/build-features.md:3-6,163-175,256-258
+// praxis:docs/filters/README.md:158-167,547-563,581-607,699-708
+// praxis:docs/filters/http/transformation/headers.md:6,12,23
+// praxis:docs/filters/http/observability/request_id.md:6
+// praxis:docs/filters/http/observability/access_log.md:6
+// praxis:docs/filters/http/traffic_management/router.md:6,12,26
+// praxis:docs/filters/http/traffic_management/load_balancer.md:6
+// praxis:docs/developing/getting-started.md:212,220,222
+// praxis:examples/configs/traffic-management/health-checks.yaml:23-38,51-66
+// praxis:crates/core/src/config.rs:108-109
+// praxis:crates/core/src/config/filters.rs:17-25,31-43,72-78,167-178,244-254,284-291
+// praxis:crates/filter/src/path_match.rs:4-7,14-23
+// praxis:crates/filter/src/pipeline/checks.rs:194-209
+// praxis:crates/server/Cargo.toml:53
+// praxis:crates/server/src/main.rs:46-58,73-92
+// praxis:crates/server/src/commands.rs:26-32,108-123
+// praxis:crates/server/src/dump.rs:40-88,96-100
+// praxis:crates/server/src/reload.rs:76-96,124-127,164-167,371-377
+// praxis:crates/server/src/watcher.rs:329-339,357-366,391-392
+// praxis:Containerfile:41,81,87-88,90
+// praxis:Containerfile.fips:18-24
+// praxis-ai-core:docs/operating/configuration.md:8-21,25-39,43-52,54-60,216-223,615-623
+// praxis-ai-core:docs/operating/reload.md:42-43
+// praxis-ai-core:docs/filters/README.md:466-482,490-493,507-520,684-691
+// praxis-ai-core:crates/core/src/config.rs:112-113,295-315
+// praxis-ai-core:crates/core/src/config/filters.rs:18-25,248,290
+// praxis-ai-core:crates/core/src/health.rs:48,56-60,232-237
+// praxis-ai-core:crates/filter/src/pipeline/checks.rs:200-207
+// ai:Cargo.lock:4035-4037
+// ai:Containerfile:9-11,107-110,152,156-157,159
+// ai:server/Cargo.toml:24-27,58-79
+// ai:filters/src/register.rs:960-962,968-970
+// ai:server/src/main.rs:31-46,61-78
+// ai:server/src/lib.rs:56,62-76
+// ai:server/src/commands.rs:14-38,58-66,79-95
+// ai:server/src/dump.rs:15-27,68-71,94-111
+// ai:server/src/reload.rs:48-69,133-148,164-188,237-247,289-303,464-478
+// ai:server/src/watcher.rs:172-214,221-245
+// ai:docs/features.md:120-125
+// ai:docs/developing/release.md:135-142
+// ai:.github/workflows/release.yaml:174
+// ai:docs/operations/README.md:15-20,22-23
+// ai:docs/operations/fips.md:19,28
+// ai:docs/getting-started/quickstart.md:55-57,61-63
+
+A Praxis configuration is one YAML file.
+Listeners accept connections, filter chains list the filters that a listener runs, and the filters process each request in that order.
+This page goes through the blocks of the file from the configurer's side.
+It then shows how to check a file with the image that you deploy, which changes a running server picks up, and which capabilities come from the build instead of the file.
+xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains the same model as concepts.
+
+The standalone proxy and the AI gateway read the same model, but they do not run the same code.
+The standalone image runs Praxis {praxis-version}.
+The gateway image runs its own server, `praxis-ai`, on the Praxis snapshot at commit `{praxis-ai-core-commit-short}`.
+This page names each place where the two differ.
+The commands continue from xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc[Deploy the AI gateway]: the standalone proxy reads `praxis-config/config.yaml`, and the gateway reads `praxis-ai-config/praxis-ai.yaml`.
+
+== The top-level keys
+
+`listeners` is the only required key.
+The server rejects a top-level key that it does not know, so a misspelled key fails validation.
+
+[cols="1,3"]
+|===
+| Key | What it sets
+
+| `listeners`
+| The addresses that the server binds, and the filter chains that each listener runs.
+
+| `filter_chains`
+| Named, reusable lists of filters.
+
+| `clusters`
+| Cluster definitions for active health checks.
+Proxied traffic does not use them, as <<clusters>> explains.
+
+| `admin`
+| The admin API listener and the health and metrics listener.
+
+| `body_limits`
+| Global ceilings on the size of request and response bodies.
+
+| `metrics`
+| Toggles for Prometheus metric collection.
+
+| `runtime`
+| Worker threads, process limits, upstream TLS trust, and logging.
+
+| `shutdown_timeout_secs`
+| The shutdown budget.
+The default is 30 seconds.
+
+| `shutdown_drain_delay_secs`
+| A delay at shutdown during which the listeners report not ready but still accept connections.
+The default is 0.
+Only the gateway's Praxis snapshot has this key, so the standalone proxy rejects it.
+
+| `insecure_options`
+| Development and test overrides.
+|===
+
+== Listeners, chains, and filters in one file
+
+This configuration sends every request on port 8080 through three chains.
+It combines the chain examples of the Praxis configuration reference:
+
+[source,yaml]
+----
+listeners:
+  - name: public
+    address: "0.0.0.0:8080"
+    filter_chains:
+      - security
+      - observability
+      - routing
+
+filter_chains:
+  - name: security
+    filters:
+      - filter: headers
+        response_set:
+          - name: "X-Content-Type-Options"
+            value: "nosniff"
+
+  - name: observability
+    filters:
+      - filter: request_id
+      - filter: access_log
+
+  - name: routing
+    filters:
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: backend
+      - filter: load_balancer
+        clusters:
+          - name: backend
+            endpoints: ["10.0.0.1:8080"]
+----
+
+The listener `public` runs its chains in the listed order:
+
+. `security`: the `headers` filter sets `X-Content-Type-Options: nosniff` on every response.
+. `observability`: `request_id` gives each request a correlation ID, and `access_log` logs a structured record for each request and response.
+. `routing`: `router` sends every path to the cluster `backend`, and `load_balancer` picks an endpoint of that cluster, here `10.0.0.1:8080`.
+
+A deployed file also keeps the `admin` block that its image needs, as the deploy pages describe.
+
+=== Listeners
+
+A listener has a required, unique `name`, an `address`, an optional `tls` block, an optional `protocol` that defaults to `http`, and `filter_chains`.
+An HTTP listener needs at least one filter chain.
+Only a `protocol: tcp` listener that forwards to an `upstream` address or a `cluster` may leave `filter_chains` out.
+
+The address decides who can connect.
+`0.0.0.0` or `[::]` exposes the listener on all network interfaces, while the built-in default configuration binds `127.0.0.1:8080`.
+In a container, bind the listener to `0.0.0.0`, so that the published container port reaches it.
+
+The per-listener limits `max_connections`, `downstream_read_timeout_ms`, and `downstream_keepalive_timeout_ms` belong to the listener as well.
+Like the address, they take effect only when the server starts.
+xref:admin/tls.adoc[TLS and mTLS] covers the `tls` block.
+
+=== Filter chains
+
+Filter chains sit at the top level of the file.
+Each chain has a `name` and an ordered list of `filters`, and a listener names its chains in `filter_chains`.
+The server concatenates the filters of a listener's chains, in the listed order, into one pipeline for that listener.
+A chain that several listeners name is defined only once.
+A listener that names a chain that the file does not define fails validation.
+
+A chain can also carry its own `conditions`.
+The server puts them in front of the request conditions of every filter in the chain, so a filter runs only when both match.
+
+=== Filters
+
+Each entry in `filters` names a filter type in `filter` and adds the settings of that filter.
+Five more keys belong to the entry itself and work the same for every filter type:
+
+`name`:: An entry name, which branch chains use as a jump target.
+`conditions`:: Request conditions that decide whether the filter runs.
+`response_conditions`:: Response conditions that decide whether the filter runs on the response.
+`failure_mode`:: What happens when the filter returns an error.
+`branch_chains`:: Conditional sub-pipelines that run after the filter, based on its result.
+
+Every other key of the entry goes to the filter as its configuration.
+A misspelled entry key, such as `failuremode`, therefore ends up in the filter's configuration, and the key that you meant keeps its default.
+Validation warns about keys that resemble an entry key, with the message `filter config key resembles a known field; possible typo`.
+Read the warnings of a validation run, not only its exit code.
+
+==== Conditions
+
+`conditions` takes a list of `when` and `unless` blocks.
+All fields within a block must match, and all blocks must pass:
+
+[cols="1,3"]
+|===
+| Field | Matches when
+
+| `path`
+| The path equals the value.
+
+| `path_prefix`
+| The path starts with the value at a segment boundary.
+`/api` matches `/api` and `/api/v1`, but not `/apikeys`.
+
+| `methods`
+| The method is in the list.
+
+| `headers`
+| All listed headers match their listed values.
+
+| `headers_present`
+| All listed headers are present, with any value.
+
+| `grpc`
+| The request is (`true`) or is not (`false`) a gRPC request.
+
+| `selected_upstream`
+| The metadata of the upstream that the load balancer selected matches.
+|===
+
+In this example from the Praxis filter documentation, the `headers` filter adds `X-Api-Version: v2` to requests under `/api`, unless the request carries `x-internal: true`:
+
+[source,yaml]
+----
+filter_chains:
+  - name: main
+    filters:
+      - filter: headers
+        conditions:
+          - when:
+              path_prefix: "/api"
+          - unless:
+              headers:
+                x-internal: "true"
+        request_add:
+          - name: "X-Api-Version"
+            value: "v2"
+----
+
+Request headers come from the client, so any client can skip a filter gated on a header by sending that header.
+The Praxis filter documentation says to gate on headers only where that is acceptable, or where a trusted hop sets or strips the header.
+TCP filters take no conditions, and a configuration that sets them on a TCP filter is rejected.
+
+Pipeline validation also rejects a security filter with request conditions, because requests that do not match would bypass it.
+`insecure_options.skip_pipeline_checks.conditional_security` turns that check off.
+
+==== Failure mode
+
+`failure_mode` decides what an error in the filter does to the request.
+With `closed`, the default, the server aborts the request, and the client receives a 500 response.
+With `open`, the server logs the error and continues with the next filter.
+
+Security filters, such as `ip_acl` and `forwarded_headers`, reject `failure_mode: open`, because an error would then bypass security enforcement.
+`insecure_options.allow_open_security_filters: true` turns that error into a warning.
+
+xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains the order in which filters run, response conditions, and branch chains.
+
+[#clusters]
+=== Clusters
+
+Proxied traffic goes to the clusters that the `load_balancer` filter defines inline, or the `tcp_load_balancer` filter for TCP.
+The top-level `clusters` section never carries proxied traffic.
+It feeds active health checks, the `/api/stats` view of the admin API, and startup key-permission checks.
+Data-path settings, such as `retry_policy`, connection timeouts, and `load_balancer_strategy`, therefore belong on the inline cluster.
+
+To health-check the endpoints that a route uses, declare the cluster at the top level with its endpoints and `health_check`.
+Then give the inline cluster the same name and no endpoints:
+
+[source,yaml]
+----
+clusters:
+  - name: backend
+    endpoints:
+      - "10.0.0.1:8080"
+      - "10.0.0.2:8080"
+    health_check:
+      type: http
+      path: "/healthz"
+      expected_status: 200
+      interval_ms: 5000
+      timeout_ms: 2000
+      healthy_threshold: 2
+      unhealthy_threshold: 3
+
+filter_chains:
+  - name: routing
+    filters:
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: backend
+      - filter: load_balancer
+        clusters:
+          - name: backend
+----
+
+Validation fills in the endpoints of the inline cluster from the declaration, so the routed and the probed addresses stay the same.
+If the inline cluster keeps its own endpoint list, that list decides routing, and validation warns when it differs from the declaration.
+An inline `health_check` is rejected.
+
+=== Shared settings
+
+`admin`:: `admin.metrics_address` binds the health and metrics listener for `/healthy`, `/ready`, and `/metrics`, and `admin.address` binds the admin API.
+The deploy pages set the address that each image's health check probes: `127.0.0.1:9902` for the standalone image and `127.0.0.1:9901` for the gateway image.
+`body_limits`:: `max_request_bytes` and `max_response_bytes` cap the cumulative bytes of a request and a response, and both default to 10 MiB.
+`max_buffer_bytes` caps each buffered body and defaults to 64 MiB.
+When a filter declares its own `max_bytes`, the smaller limit applies, and a request over the limit receives a 413 response.
+A limit of `null` removes the ceiling, but only together with `insecure_options.allow_unbounded_body: true`.
+`metrics`:: `filter_duration: true` records the duration of every HTTP filter hook.
+It defaults to `false`, and `/metrics` exposes the histogram only when `admin.metrics_address` is set.
+`runtime`:: Holds the worker thread settings, process-wide limits, the CA file for upstream TLS, and per-module log levels in `log_overrides`.
+`insecure_options`:: Holds the overrides that this page mentions, and others.
+Each one needs an explicit opt-in, and the server logs a warning at startup for the active ones.
+
+[#validate]
+== Validate a configuration
+
+A server that starts with an invalid file exits before it binds a listener.
+A running server that reloads an invalid file logs the error and keeps its previous configuration, so your change does not take effect.
+Validation catches both cases before the file reaches a server.
+
+`--validate`, or `-t`, runs the parsing and validation path of startup, including filter pipeline construction and ordering checks.
+It binds no listener ports and does not start the server.
+It exits with code 0 on success.
+On failure, it prints `invalid configuration:` and the error to stderr and exits with a non-zero code, which is 1 for `praxis-ai`.
+Warnings, such as active `insecure_options` and likely filter config typos, go to stderr in both cases.
+On the gateway, validation does not test provider connectivity or permissions.
+
+The two images need different commands:
+
+* The standalone image starts `praxis -c /etc/praxis/config.yaml`, so `--validate` alone checks the mounted `config.yaml`.
+* The gateway image starts `praxis-ai` without a configuration path, so the command passes the file with `-c`.
+
+[WARNING]
+====
+Without `-c` and without the `PRAXIS_CONFIG` variable, `praxis-ai --validate` checks `praxis.yaml` in its working directory, `/etc/praxis`.
+When that file does not exist, it checks its built-in default configuration.
+Either way, it can exit with code 0 without reading your file.
+====
+
+. Validate the file with the image that you deploy.
+The images compile different filters, as <<build-features>> explains, so a file that passes on one image can fail on another.
+The mount options work as on the deploy pages: `ro` mounts the directory read-only, and `Z` gives it a private SELinux label.
++
+For the standalone proxy, mount the configuration directory and add `--validate`.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm \
+  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
+----
+// expect: exit 0
++
+For the gateway, mount its directory and pass the file with `-c`.
+For the experimental image, use the tag `{ai-experimental-image}`.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/praxis-ai.yaml
+----
+// expect: exit 0
++
+When the command fails, the line that starts with `invalid configuration:` names the error.
+An unknown filter type usually means that the image was built without the feature of that filter.
+Fix the file and run the command again.
+
+. Print the effective configuration, and check the pipeline that each listener runs.
+`--dump`, or `-T`, runs the same validation and then writes the configuration to stdout as YAML, with defaults applied.
+In the output, `config_source` names the file that the server read.
+`resolved_listeners` lists the chains of each listener and the filters of its pipeline in execution order.
+Both servers redact known secret values in the output.
+The standalone server calls its redaction best-effort, so review the output before you share it.
++
+Check: the output lists the pipeline of each listener.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm \
+  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/praxis:{praxis-version} --dump
+----
+// expect: contains "resolved_listeners"
++
+For the gateway, pass the file with `-c` here as well.
++
+Check: `config_source` names your file, not `<built-in default>`.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --dump -c /etc/praxis/praxis-ai.yaml
+----
+// expect: contains "/etc/praxis/praxis-ai.yaml" and contains "resolved_listeners"
+
+== What reloads and what needs a restart
+
+Both servers watch the directory that contains their configuration file.
+When the file changes, the server validates it, builds new pipelines, and swaps them in.
+In-flight requests finish on the old pipeline, and new requests use the new one.
+If the file does not parse, or the new pipelines fail to build, the server logs `config reload failed` and keeps serving its previous configuration.
+
+A reload applies changes to filter chains and their filters, routes, load balancer endpoints and weights, rate limit and circuit breaker settings, health checks, and `metrics.filter_duration`.
+A restart is needed to add, remove, or rebind a listener, and to change the per-listener limits, the `tls` settings of a listener, the `admin` section, or the startup-only `runtime` settings.
+A reload resets the state of rate limiters and circuit breakers.
+
+Three differences between the servers matter when you plan a change:
+
+* The standalone proxy rejects a protocol change on an existing listener, and a change to the `upstream`, `cluster`, or timeouts of a bound TCP listener.
+Its reload fails, and nothing changes.
+The gateway logs a `requires restart` warning for a protocol change, swaps the new pipelines in, and applies the protocol change only after a restart.
+* The standalone proxy keeps the unhealthy flags of endpoints whose cluster `health_check` did not change.
+The gateway builds a new health registry, in which every endpoint starts healthy until the probes find otherwise.
+* The gateway reloads on any file that is created, changed, or removed in the configuration directory.
+Keep candidate files for the gateway outside that directory.
+
+Mount the configuration directory into the container, not the single file.
+A tool that replaces a file swaps its inode, and a container that bind-mounts the single file keeps seeing the old one.
+
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists every reload and restart case of both servers, and it applies a validated change to a running container.
+
+[#build-features]
+== Build features and runtime configuration
+
+A Praxis binary is composed at build time from Cargo features.
+The features decide which filters and keys the binary knows, and the configuration decides which of them run:
+
+* A configuration that names a filter the binary was built without fails at startup with an unknown filter type error.
+Validation builds the same filter registry and pipelines as startup, so `--validate` reports the error first.
+* Some keys exist only with their feature.
+The `slow_start` key of a cluster needs the experimental `slow-start` feature, and a binary built without it rejects the key as an unknown field.
+* A compiled feature waits for its configuration.
+A binary built with `admin-api` binds the admin endpoints only when `admin.address` or `admin.metrics_address` is set.
+
+The published images compile these features:
+
+[cols="2,3"]
+|===
+| Image | Cargo features
+
+| `ghcr.io/praxis-proxy/praxis:{praxis-version}`
+| The defaults: `pingora`, `config-reload`, `admin-api`, and `policy-builtins`.
+Experimental features, such as `slow-start`, `spiffe`, and `iterative-request-router`, are off.
+
+| `ghcr.io/praxis-proxy/ai:{ai-version}`
+| `full`, which currently contains `aws-sigv4-filter` and `policy-engine`.
+
+| `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`
+| `full,openai-all,store-all`.
+It adds the experimental OpenAI groups (Responses, agentic loop, response store, Conversations, compaction, file resolve, and MCP tools) and the SQLite and PostgreSQL stores.
+|===
+
+Neither gateway image contains the other experimental filters, such as `token_ceiling`, `token_rate_limit`, `inflight_tracker`, `http_callout`, `azure_ad`, and `gcp_adc`.
+A configuration that uses one of them needs a source build with the Cargo feature of that filter, such as `token-ceiling-filter`.
+The `-fips` tags of both images have no `policy` filter, as the deploy pages describe.
+Record the image and its features with each configuration, and validate with that image.
+
+== Where next
+
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] applies a validated change to a running server.
+* xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains pipeline order, conditions, and branch chains.
+* xref:overview/deployment-shapes.adoc[Deployment shapes] compares the images and build profiles.
+
+Further pages of the Gateway configuration guide continue from here:
+
+* Route HTTP traffic configures `router`, `load_balancer`, `static_response`, and `headers` for real traffic on the standalone proxy.
+* Route model traffic routes model requests to providers through the gateway.
+* Tune traffic covers timeouts, circuit breaking, rate limits, and endpoint health.
+* Filter catalog states which image includes each filter.
