@@ -1,0 +1,18 @@
+# Per-page content rules, checked by `make check` (tools/guide/check.py).
+# Each rule applies to the files matching `glob` (relative to the guide project root):
+#   require:        every regex must match somewhere in each file
+#   forbid:         no regex may match anywhere in each file
+#   require_order:  the first matches of these regexes must appear in this order
+# Page tasks add rules for their page before writing it, so the check fails first.
+rules:
+  # Guide-wide rules (plan Global Constraints); page tasks append their own rules below.
+  - glob: "content/modules/ROOT/pages/**/*.adoc"
+    forbid:
+      - pattern: '(?i)production[- ]ready|generally available'
+        message: "styleguide: never production-ready or generally available, not even in a negation"
+      - pattern: 'existing-site'
+        message: "existing-site is a registered input and is never cited on a page"
+      - pattern: '(?i)\bdocker\b'
+        message: "containers: podman, never docker"
+      - pattern: 'praxis-proxy/(praxis|ai):latest'
+        message: "pin image tags through baseline attributes, never :latest"
