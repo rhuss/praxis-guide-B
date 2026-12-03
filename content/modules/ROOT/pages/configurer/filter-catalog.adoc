@@ -12,6 +12,7 @@
 // praxis:Cargo.toml:77
 // praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:47-77
 // praxis-ai-core:docs/filters/reference.md:8-79
+// praxis-ai-core:docs/operating/configuration.md:685-688
 // praxis-ai-core:crates/filter/src/registry.rs:562-632
 // praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:57-63,69-77
 // praxis-ai-core:crates/core/Cargo.toml:27
@@ -35,8 +36,8 @@
 // ai:Containerfile:9-11,107-110
 // ai:Containerfile.fips:19-23,38
 
-This catalog lists the filters that this guide configures, grouped by the task they serve.
-Each entry says what the filter does, which image includes it, and which page of the guide configures it in context.
+This catalog lists the filters that this guide uses, grouped by the task they serve.
+Each entry says what the filter does, which image includes it, and which page of the guide covers it in context.
 The exact configuration fields stay in the generated references of the two projects, which list every filter name and field:
 
 * The {praxis-blob}/docs/filters/reference.md[Praxis filter reference] for the standalone proxy.
@@ -63,7 +64,7 @@ The column "Included in" names one or more of these builds:
 It builds the default Cargo features `pingora`, `config-reload`, `admin-api`, and `policy-builtins`.
 
 | AI `{ai-version}`
-| The Praxis AI image `ghcr.io/praxis-proxy/ai:{ai-version}`.
+| The standard Praxis AI image `ghcr.io/praxis-proxy/ai:{ai-version}`.
 It builds the feature set `full`, which contains `aws-sigv4-filter` and `policy-engine`.
 
 | AI `{ai-experimental-image}`
@@ -96,7 +97,7 @@ These Praxis core filters pick a cluster and an endpoint, answer without a backe
 
 [cols="2,4,3,3"]
 |===
-| Filter | What it does | Included in | Where this guide configures it
+| Filter | What it does | Included in | Where this guide covers it
 
 | `router`
 | Routes a request to a cluster by path prefix and host header.
@@ -155,13 +156,13 @@ These filters authenticate and authorize requests, screen requests against fixed
 
 [cols="2,4,3,3"]
 |===
-| Filter | What it does | Included in | Where this guide configures it
+| Filter | What it does | Included in | Where this guide covers it
 
 | `policy`
 | Embeds the Praxis Policy Engine in the process for authentication, authorization, identity delegation, and data protection.
 | Standalone `{praxis-version}` embeds the policy engine `{praxis-ppe-version}` with every builtin and the experimental Limitador rate limiter.
 AI `{ai-version}` and AI `{ai-experimental-image}` embed the policy engine `{ai-ppe-version}` with the stable builtins and without the Limitador rate limiter.
-| xref:configurer/policy-model.adoc[Policy model and a first policy] and the policy pages after it, which target the AI gateway
+| xref:configurer/policy-model.adoc[Policy model and a first policy], xref:configurer/policy-authorization.adoc[Authorize models and tools], xref:configurer/policy-identity.adoc[Identity and delegation], and xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing], which target the AI gateway
 
 | `peer_identity_trust`
 | Lets a request continue only when the downstream mTLS peer identity matches a configured trusted peer.
@@ -172,7 +173,7 @@ Standalone `{praxis-version}` builds without its experimental feature `spiffe`.
 | `guardrails`
 | Rejects requests that match string, regex, or PII rules in headers or body content.
 | Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
-| xref:configurer/controls.adoc#pick-the-build[Request controls] and xref:architecture/listeners-chains-filters.adoc#branch-chains[Branch chains]
+| xref:architecture/listeners-chains-filters.adoc#branch-chains[Branch chains] and xref:configurer/controls.adoc#pick-the-build[Request controls]
 
 | `credential_injection`
 | Injects a per-cluster API credential into upstream requests.
@@ -211,7 +212,7 @@ These filters write access records, carry correlation IDs and trace headers, and
 
 [cols="2,4,3,3"]
 |===
-| Filter | What it does | Included in | Where this guide configures it
+| Filter | What it does | Included in | Where this guide covers it
 
 | `access_log`
 | Logs a structured access record for each request and response.
@@ -247,7 +248,7 @@ These Praxis AI filters classify a model request, select a cluster or a provider
 
 [cols="2,4,3,3"]
 |===
-| Filter | What it does | Included in | Where this guide configures it
+| Filter | What it does | Included in | Where this guide covers it
 
 | `ai_operation`
 | Classifies supported AI operations from the request head.
@@ -303,7 +304,7 @@ These Praxis AI filters classify a model request, select a cluster or a provider
 | `openai_responses_to_chat_completions`
 | Translates Responses create requests for a Chat Completions backend.
 | AI `{ai-experimental-image}` only.
-| xref:configurer/route-ai.adoc#routes-for-the-responses-api[Route model traffic]
+| xref:configurer/route-ai.adoc#pick-the-image[Route model traffic]
 
 | `anthropic_messages_to_vertexai_anthropic`
 | Translates Anthropic Messages requests to Vertex AI `rawPredict` and Vertex responses back.
@@ -319,7 +320,7 @@ The token controls are in no published image, so xref:configurer/controls.adoc#t
 
 [cols="2,4,3,3"]
 |===
-| Filter | What it does | Included in | Where this guide configures it
+| Filter | What it does | Included in | Where this guide covers it
 
 | `ai_guardrails`
 | Calls an external AI guardrail provider to evaluate request and response bodies.
@@ -379,7 +380,7 @@ The Praxis AI schema upgrade guide calls response and conversation state disposa
 
 [cols="2,4,3,3"]
 |===
-| Filter | What it does | Included in | Where this guide configures it
+| Filter | What it does | Included in | Where this guide covers it
 
 | `mcp`
 | Extracts MCP protocol metadata, such as the method and the tool name, from JSON-RPC request bodies for routing.
@@ -442,7 +443,7 @@ It is always compiled, with no feature flag.
 | `openai_mcp_connector`
 | Discovers and executes MCP tools for the Responses agentic loop.
 | AI `{ai-experimental-image}` only.
-| xref:configurer/state-tools.adoc#call-an-mcp-tool-with-approval[State and tool exchanges]
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges] and xref:configurer/state-tools.adoc#call-an-mcp-tool-with-approval[Call an MCP tool with approval]
 
 | `anthropic_mcp_connector`
 | Executes the MCP connector of Anthropic Messages for non-Anthropic backends.
