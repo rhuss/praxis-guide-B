@@ -1,0 +1,181 @@
+= Deployment topologies
+
+// Sources:
+// praxis:docs/architecture/overview.md:25-33,95-117
+// praxis:Containerfile:75-77,83-90
+// praxis:examples/configs/operations/container-default.yaml:3-7,13-18
+// ai:README.md:9-13,70-71,87-92,96-98
+// ai:assets/praxis-ai-architecture.svg:67-86,142-147
+// ai:Containerfile:154-159
+// ai:docs/developing/release.md:243-245
+// ai:server/src/server.rs:343-351
+// ai:server/src/default.yaml:11-14
+// ai:Cargo.lock:4034-4037
+// ai:docs/filters/routing/intelligent_route.md:7-15
+// grid:README.md:3-10,17-21,44-49,103-105,134-146
+// grid:docs/architecture/overview.md:3-17,28-37,41-60,65-69,78-82,109-116,124-127,159-177,188-194,216-224,235-242,324-326,341-343,354-355,384-385,393-396,415-418,425-438,442-444,451-454,458-463,476-481,488-499,516-518,522-526,530-532,538-545,615-617
+// grid:docs/technical-preview-scope.md:11-14,25-35,39-49,75-77
+// grid:charts/praxis-gateway/README.md:259-262
+// grid:charts/praxis-gateway/values.yaml:8-12
+
+A Praxis deployment can take three shapes: a standalone proxy, a single AI gateway in front of model providers, or a fleet of AI gateways across Kubernetes clusters.
+The first two shapes run one process each.
+In the third, the AI Grid Network (AGN), a technical preview, adds a control plane that prepares routing state, while requests still travel only through gateways.
+
+The diagram shows one panel per shape.
+Solid arrows carry requests, and dashed arrows carry state.
+
+image::deployment-topologies.svg["Three deployment shapes. One: a client reaches one praxis process, which forwards to upstream backends. Two: clients and agents reach one praxis-ai process, which routes to model providers and to MCP and A2A backends. Three: in each of two Kubernetes sites an AGN operator watches Grid custom resources, the operators exchange state over SWIM gossip, the consumer site's operator writes an overlay ConfigMap that a grid-overlay-sync sidecar delivers as a local file to the Praxis AI consumer gateway, and the consumer gateway calls a provider gateway over mTLS, which forwards to a private inference backend, or calls an external API directly",role=expand]
+
+== Standalone proxy
+
+The standalone Praxis image runs a single `praxis` process with the entrypoint `praxis -c /etc/praxis/config.yaml`, and it ships its container default configuration at that path.
+A client connects to a named listener over TCP.
+At startup, Praxis resolves the filter chains that a listener references and concatenates them into one pipeline per listener.
+The pipeline forwards each request through an upstream pool to a backend, and the `router` filter selects the upstream cluster at request time.
+
+In the shipped configuration, the proxy listener binds `0.0.0.0:8080`.
+Health checks and metrics stay on loopback at `127.0.0.1:9902`, where the image's health check probes `/healthy`.
+
+The Praxis architecture overview names ingress, egress, east/west traffic through a sidecar or colocated proxy, and security gateways as its primary use cases.
+For AI inference and agents, it points to the AI gateway on `praxis-ai`, not to the core `praxis` binary.
+xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains how a listener's pipeline is assembled.
+
+== Single AI gateway
+
+Praxis AI is an AI gateway built on Praxis.
+Clients keep their provider-native protocols, while one gateway classifies, transforms, and routes their traffic.
+OpenAI API clients such as Codex, Anthropic Messages clients such as Claude Code, and MCP and A2A agent traffic all pass through that gateway.
+It routes inference requests to model providers, and stateless MCP calls and A2A task follow-ups to MCP and A2A backends.
+The upstream architecture drawing adds side services for tools, storage, guardrails, and metering.
+
+Praxis supplies the proxy runtime, listeners, TLS, load balancing, and the filter framework.
+Praxis AI adds the AI-specific filters and its own server.
+The AI image embeds its own Praxis snapshot (commit `{praxis-ai-core-commit-short}`), not the standalone Praxis {praxis-version} release.
+
+The AI image runs `praxis-ai` as its entrypoint and exposes port 8080 for the proxy and port 9901 for admin.
+Its health check probes `http://127.0.0.1:9901/healthy`.
+That endpoint answers only when the configuration sets `admin.metrics_address`.
+The built-in default configuration sets it to `127.0.0.1:9901`.
+A configuration that leaves the key out has no health endpoint, and the image's health check fails.
+xref:architecture/life-of-a-request.adoc[Life of a request] follows one request through such a gateway.
+
+== Multi-region gateways with AGN
+
+AGN connects inference providers across Kubernetes clusters, cloud services, and external APIs.
+Its operator discovers participating sites, tracks provider availability, and publishes routing state for Praxis AI gateways.
+Each gateway selects a provider for each request from that local state.
+AGN is a technical preview, and the deployment owner supplies the clusters, inference backends, credentials, gateway deployments, and the connectivity between sites.
+
+The AGN architecture overview puts the boundary in two lines: AGN decides what should be routable, and Praxis AI performs the actual request routing.
+AGN does not proxy HTTP traffic.
+It also does not parse OpenAI requests, inject provider credentials, terminate data-plane TLS, or call model backends.
+Those jobs stay with Praxis AI and the Praxis runtime beneath it.
+The routing scope of AGN is Layer 7 AI requests, and it neither routes Layer 3 or Layer 4 traffic nor provides a cluster network.
+
+=== Control plane and data plane
+
+Each site runs its own AGN operator, which watches the site's Grid custom resources.
+The default control plane uses five cluster-scoped custom resource definitions: `GridNetwork`, `GridSite`, `InferenceProvider`, `AgentToolProvider`, and `SiteInvite`.
+Each operator is a single SWIM node for its site.
+It exchanges membership and provider state with the operators of other sites, and the gateways, providers, and Pods inside a site are not SWIM members.
+
+From its local resources, local health, and the state that peers advertise, the operator scores routing candidates.
+For each gateway reference of a `GridNetwork`, it writes a versioned routing overlay into a ConfigMap.
+A `grid-overlay-sync` init container in the gateway Pod waits for the first valid overlay and writes it before Praxis starts.
+The `grid-overlay-sync` sidecar then watches that ConfigMap through the Kubernetes API, validates each new revision, and atomically replaces the file in a shared `emptyDir` volume.
+The Praxis AI gateway observes the file change and hot-reloads the accepted snapshot without a Pod restart.
+The Praxis container mounts the overlay directory read-only and receives no Kubernetes API credential.
+
+The request hot path stays local.
+A request does not call Kubernetes, SWIM, CRDT state, or the AGN operator to decide where to go, and `intelligent_route` does not query a controller while it handles a request.
+Praxis AI validates the schema, digest, scope, provenance, and candidate bounds of an overlay before it accepts it.
+An invalid overlay at cold start keeps the gateway from becoming ready.
+An invalid replacement does not displace the last-known-good snapshot in memory.
+Gateways serve requests from accepted local snapshots, including when the operator is temporarily unavailable.
+
+An overlay revision passes through four stages.
+A revision is rendered when AGN produces a valid envelope, distributed when Kubernetes accepts the ConfigMap, accepted when Praxis AI installs the snapshot, and serving when a request selects a route from that snapshot.
+An applied ConfigMap alone does not prove that the gateway accepted its newest revision, and AGN does not restart gateway Pods.
+
+=== What each gateway decides
+
+A request to a remote provider passes through two gateway pipelines.
+On the consumer or edge gateway, a request-format filter extracts the model metadata, and `intelligent_route` selects a provider gateway from the loaded overlay.
+`intelligent_route` does not recompute the score that AGN assigned, and it matches the requested model against the candidate set that the overlay already holds.
+The selected value is a Praxis load-balancer cluster name.
+The overlay can switch a request between two clusters only when both are already in the gateway's `load_balancer` configuration, and it creates no endpoint definitions.
+xref:architecture/routing-and-backends.adoc[Routing and backends] explains how a gateway chooses clusters and endpoints.
+
+The consumer gateway calls the provider gateway over gateway-to-gateway mTLS.
+The provider gateway is a security boundary rather than a transparent proxy, and it runs these stages:
+
+* `peer_identity_trust` authenticates the calling AGN peer.
+* `provider_route` validates the selected candidate and the local route.
+* `credential_inject` adds the provider credential for the final backend hop.
+* `load_balancer` selects the authorized local backend.
+
+The provider gateway also removes untrusted internal headers and forwards only to an authorized private backend.
+
+Consumer and edge gateways route to provider gateways and never directly to private inference endpoints, even within the same site.
+A consumer gateway can call external APIs and non-private local backends directly.
+When it owns that final backend connection, it can run the final-hop credential and load-balancing stages itself.
+Neither SWIM membership nor network reachability authorizes a route.
+
+Credentials follow the final-hop rule: the gateway that makes the final backend call owns and injects the backend credential.
+AGN validates a provider's Secret reference and projects only the reference into the overlay.
+`credential_inject` in the gateway that is allowed to call the backend reads the mounted Secret file.
+Token bytes never enter overlays, and AGN does not copy Secret values across clusters.
+
+=== Global ingress
+
+For external clients, a managed DNS, Anycast, or global traffic manager first selects an edge gateway.
+That service owns the stable public name, edge health, public traffic steering, and edge withdrawal, and AGN does not replace it.
+AGN begins after a request reaches a Praxis edge gateway.
+The edge and provider fleets are replicated independently, so an east edge may select a west provider.
+
+=== Dedicated and combined sites
+
+AGN does not require consumer and provider gateways to run in separate clusters.
+The request and authorization contracts stay the same in both layouts.
+
+[cols="1,2,2"]
+|===
+| | Dedicated clusters | Combined site
+
+| Layout
+| A consumer or edge cluster and a separate provider cluster.
+| Consumer and provider gateways as separate Deployments and Services in one cluster, with distinct configuration, TLS identities, ServiceAccounts, authorization policies, and Secret mounts, never as one process.
+
+| Credentials
+| Provider credentials, private backend addresses, and provider-side authorization stay in a cluster that hosts no workload-facing gateways.
+| Provider credentials are mounted only in the provider gateway.
+
+| Failure domain
+| Separate Kubernetes control planes, nodes, and cluster networks for each role.
+| One shared control plane and cluster network, so a cluster-wide outage or disruptive maintenance can affect both paths at once.
+
+| Cost and fit
+| Adds clusters, certificates, network paths, capacity planning, and operational coordination.
+| Fewer control planes. Suits development, compact environments, branch locations, and platforms where one team owns both roles.
+|===
+
+The AGN scope document recommends dedicated clusters when provider credentials, private backends, compliance ownership, or failure and scaling budgets need an independent infrastructure boundary.
+It calls this a topology recommendation, not a requirement.
+Neither layout supplies complete tenant isolation by itself.
+On a single or combined site, the operator has zero SWIM peers, and that is expected.
+
+=== What AGN leaves to others
+
+Inference is the primary routed path in AGN.
+The `AgentToolProvider` resource discovers MCP tools, but the consumer configuration that the operator generates covers models only.
+A deployment that executes MCP calls provides its own MCP-capable pipeline.
+The A2A resource is experimental and disabled in the default operator build.
+
+AGN does not install models, create an inter-cluster network, or provide the ingress service in front of the edge.
+It is not a tenant portal, model catalog, customer identity provider, or billing pipeline.
+For a gateway in a different cluster from the operator, the deployment owner delivers the generated consumer configuration, because the operator does not write to a remote Kubernetes API server.
+During the technical preview, AGN makes no general migration or mixed-version gossip compatibility guarantee.
+
+The AGN `praxis-gateway` chart deploys the separately released Praxis AI image, and matching version numbers alone do not establish compatibility.
+The chart's {grid-blob}/charts/praxis-gateway/values.yaml#L12[default image tag] names an older Praxis AI release than {ai-version}, the release this guide covers.

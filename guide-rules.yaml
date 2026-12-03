@@ -59,3 +59,12 @@ rules:
       - '\{ai-experimental-image\}'
       - '^\[WARNING\]'
       - '(?i)loopback'
+
+  # Task 10: architecture/deployment-topologies
+  - glob: content/modules/ROOT/pages/architecture/deployment-topologies.adoc
+    require:
+      - 'image::deployment-topologies\.svg\["'
+      - '(?i)technical preview'
+      - '(?i)does not proxy'
+    forbid:
+      - 'ExtProc'
