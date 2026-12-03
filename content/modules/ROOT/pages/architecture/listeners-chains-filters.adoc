@@ -1,7 +1,7 @@
 = Listeners, filter chains, and filters
 
 // Sources:
-// praxis:docs/operating/configuration.md:63-70,92-95,146-161
+// praxis:docs/operating/configuration.md:63-70,92-95,116-136,146-161
 // praxis:docs/operating/configuration.md:272-297
 // praxis:docs/operating/configuration.md:437-467
 // praxis:docs/operating/configuration.md:469-501
@@ -13,7 +13,7 @@
 // praxis:docs/architecture/pipeline-concepts.md:80-91
 // praxis:docs/architecture/pipeline-concepts.md:101-121
 // praxis:docs/architecture/pipeline-concepts.md:138-170
-// praxis:docs/architecture/life-of-a-request.md:215-220
+// praxis:docs/architecture/life-of-a-request.md:143-154,215-220
 // praxis:docs/filters/README.md:38-66
 // praxis:docs/filters/README.md:85-92
 // praxis:docs/filters/README.md:158-167
@@ -28,7 +28,7 @@
 // praxis:docs/filters/http/traffic_management/sticky_sessions.md:28-31
 // praxis:examples/configs/pipeline/failure-mode.yaml:5-13
 // praxis:crates/core/src/config/filters.rs:33-42
-// praxis:crates/server/src/reload.rs:164-167
+// praxis:crates/server/src/reload.rs:164-167,231-258
 // praxis-ai-core:docs/operating/configuration.md:216-222
 // praxis-ai-core:docs/architecture/pipeline-concepts.md:52-55
 // praxis-ai-core:docs/filters/README.md:172-174
@@ -37,6 +37,9 @@
 // praxis-ai-core:crates/core/src/health.rs:232-237
 // ai:docs/operations/README.md:70-76
 // ai:server/src/reload.rs:48-191,466-478
+// ai:server/src/pipelines.rs:189-200,687-700
+// ai:server/Cargo.toml:45,49-52
+// ai:.github/workflows/release.yaml:174
 
 A Praxis configuration describes traffic handling with three building blocks.
 A listener accepts connections on an address.
@@ -47,7 +50,10 @@ Each listener names the chains it runs, and at startup Praxis joins them into on
 ====
 This page describes the standalone proxy, Praxis {praxis-version}.
 The Praxis AI image embeds a different Praxis snapshot (commit `{praxis-ai-core-commit-short}`), and its documentation describes the same listener and chain model.
-Where the AI image behaves differently, the page says so.
+Where the AI image behaves differently on a point this page covers, the page says so.
+One difference applies to the pipeline as a whole.
+In builds with the `store` feature, such as the `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` image, the Praxis AI server adds a filter that the configuration does not list.
+It inserts a store readiness gate into the pipeline of a listener whose store registry is provisioned asynchronously, as the first filter or right after a leading `peer_identity_trust` filter.
 ====
 
 == Listeners
@@ -62,7 +68,9 @@ HTTP filters such as `router` and `load_balancer` work only on HTTP listeners.
 TCP filters such as `tcp_access_log` work on both, because the protocol stack of an HTTP listener includes TCP.
 
 Adding, removing, or rebinding a listener needs a restart.
-A configuration reload does not apply such a change and logs it as a warning.
+A configuration reload logs such a change as a warning and does not apply it, with two exceptions.
+Removing a bound TCP listener makes the whole reload fail, and nothing changes.
+The same applies to removing a bound HTTP listener that has a `forward_proxy` block, which exists only in `forward-proxy` builds.
 
 == Filter chains
 
