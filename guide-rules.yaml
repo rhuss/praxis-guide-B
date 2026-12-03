@@ -245,3 +245,13 @@ rules:
       - 'fallback_upstream'
       - 'model_to_provider'
       - '\{ai-experimental-image\}'
+
+  # Task 28: configurer/credentials
+  - glob: content/modules/ROOT/pages/configurer/credentials.adoc
+    require:
+      - 'credential_inject'
+      - 'env_var'
+      - 'identity_header_guard'
+      - '(?i)restart'
+    forbid:
+      - '(?i)\bvalue:\s*"?sk-'
