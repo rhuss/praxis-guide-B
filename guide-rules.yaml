@@ -126,3 +126,12 @@ rules:
       - 'praxis-ai --version'
       - 'praxis-proxy/ai:latest'
       - '^\s*address: "127\.0\.0\.1:9901"'
+
+  # Task 16: admin/tls
+  - glob: content/modules/ROOT/pages/admin/tls.adoc
+    require:
+      - '^Check:'
+      - 'client_cert_mode'
+      - 'verify'
+    forbid:
+      - 'SIGHUP'
