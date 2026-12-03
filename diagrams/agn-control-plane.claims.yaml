@@ -30,8 +30,8 @@ claims:
       the accepted snapshot and makes the final request-time provider choice from the loaded
       overlay, and the provider gateway validates the selected candidate and local route and
       selects the authorized local backend. A request does not call Kubernetes, SWIM, CRDT, or the
-      AGN Operator to decide where to go. The title names no runtime for the whole band: only the
-      consumer gateway is a Praxis AI gateway (see claim provider-gateway).
+      AGN Operator to decide where to go. The title names no runtime for the whole band (see claim
+      provider-gateway).
     sources:
       - "grid:docs/architecture/overview.md:32-37"
       - "grid:docs/routing.md:17-17"
@@ -161,19 +161,14 @@ claims:
     text: >-
       The consumer gateway forwards to a provider gateway, which may be local or in a remote site;
       private inference requests go through a provider gateway even within the same site. The
-      provider gateway runs AGN's own grid-gateway operand image, not the Praxis AI image: the
-      praxis-gateway chart's provider role (praxisConfig.render.role: provider) and cross-site
-      gridServing both need image.flavor grid-gateway, and the grid-gateway operand is distinct
-      from the separately released Praxis AI image. Only the consumer gateway on the overlay path
-      is a Praxis AI gateway; AGN's own architecture diagram labels the provider just "Provider
-      gateway".
+      label names the role only, as AGN's own architecture diagram does ("Provider gateway"), and
+      makes no image claim: AGN's installer example runs a provider gateway on the Praxis AI image
+      with a bring-your-own config.
     sources:
-      - "grid:README.md:17-21,23-27,32-41,141-143"
+      - "grid:README.md:32-41"
       - "grid:README.md:46-47"
       - "grid:docs/architecture/overview.md:185-191"
-      - "grid:charts/praxis-gateway/templates/_helpers.tpl:247-248,547-548"
-      - "grid:charts/praxis-gateway/README.md:529-539"
-      - "grid:docs/release.md:30-32"
+      - "grid:examples/helm/existing-clusters/combined-site/values/east-a-provider-gateway.yaml:13-21"
 
   - id: private-backend
     kind: label
