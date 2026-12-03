@@ -1,5 +1,6 @@
 * Overview
 ** xref:index.adoc[Start here]
+** xref:overview/first-run.adoc[First run: proxy your first request]
 ** xref:overview/deployment-shapes.adoc[Deployment shapes]
 ** xref:overview/versions-and-support.adoc[Versions and support]
 * How Praxis works

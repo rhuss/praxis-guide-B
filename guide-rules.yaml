@@ -87,3 +87,15 @@ rules:
       - '(?i)source build'
       - '\{praxis-version\}'
       - '\{ai-version\}'
+
+  # Task 13: overview/first-run
+  - glob: content/modules/ROOT/pages/overview/first-run.adoc
+    require:
+      - '^Check:'
+      - 'ghcr\.io/praxis-proxy/praxis:\{praxis-version\}'
+      - '--validate'
+      - 'access_log'
+      - 'podman run'
+    require_order:
+      - '--validate'
+      - '^curl '
