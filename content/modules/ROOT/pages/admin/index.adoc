@@ -24,6 +24,7 @@
 // policy:README.md:12-17
 // grid:README.md:3-6,8,44-45,138-139
 // grid:docs/technical-preview-scope.md:52-60
+// grid:docs/architecture/overview.md:3-6,521
 
 Your applications call model providers, and each one may hold its own provider key and speak its own provider API.
 An AI gateway between the applications and the providers lets every client keep its API shape, while the gateway selects the backend and applies policy.
