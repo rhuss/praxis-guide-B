@@ -1,0 +1,64 @@
+# Guide project configuration (cc-guide schema 1).
+schema: 1
+
+title: "Praxis Guide"
+
+format: "antora"
+
+personas:
+  - id: developer
+    title: Application developer
+    start: developer/index
+  - id: configurer
+    title: Gateway configurer
+    start: configurer/index
+  - id: admin
+    title: Platform administrator
+    start: admin/index
+
+sections:
+  - id: overview
+    title: Overview
+    voice: concepts
+  - id: architecture
+    title: How Praxis works
+    voice: concepts
+  - id: developer
+    title: Application developer guide
+    voice: technical
+  - id: configurer
+    title: Gateway configuration guide
+    voice: technical
+  - id: admin
+    title: Platform administration guide
+    voice: technical
+  - id: reference
+    title: Reference
+    voice: reference
+
+rigor: standard
+
+pages:
+  enabled: true
+  url: https://ro14nd.de/praxis-guide-new/
+
+internal:
+  enabled: false
+  confidential_terms: []
+  confidential_patterns: []
+
+clusters: {}
+
+validate:
+  extra_queries: []
+
+drift:
+  schedule: "off"
+
+upstream:
+  target: github
+
+branding:
+  wordmark: Praxis Guide
+  theme: neutral
+  footer: none

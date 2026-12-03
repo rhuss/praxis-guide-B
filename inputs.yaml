@@ -1,0 +1,12 @@
+# Input register: transcripts, tickets, links, notes, and documents that inform the
+# guide. Only references live here; raw inputs are never copied into this project,
+# and a location inside the project is rejected. Claims from inputs reach a page only
+# after they are verified against a pinned source.
+inputs:
+  - id: existing-site
+    kind: link
+    location: https://github.com/praxis-proxy/praxis-proxy.github.io
+    role: existing published Praxis documentation site and its guide sections
+    sha256: ""
+    confidential: false
+    registered: "2026-12-01"
