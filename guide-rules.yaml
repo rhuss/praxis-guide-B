@@ -52,3 +52,10 @@ rules:
       - 'X-Policy-Violation'
     forbid:
       - 'ratelimit/limitador'
+
+  # Task 9: architecture/state-and-agents
+  - glob: content/modules/ROOT/pages/architecture/state-and-agents.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '^\[WARNING\]'
+      - '(?i)loopback'

@@ -1,0 +1,242 @@
+= State and agent traffic
+
+// Sources:
+// ai:docs/guides/managed-responses.md:3-7,39-42,47,52-54,70-72,76-77,90,110-116,125-127,170-172,201-203,218-220,235-237
+// ai:docs/getting-started/choose-client-and-provider.md:27,29,94-96
+// ai:docs/developing/release.md:138-142
+// ai:.github/workflows/release.yaml:157,162,166,174
+// ai:docs/features.md:85-87,97-98,107,111,115-118
+// ai:docs/architecture/ai-inference.md:55-58,95-109,116-117
+// ai:docs/conformance/openai-responses-state-conformance.md:24-25,64-68,86,88-89,92,114-124,131-137
+// ai:docs/architecture/response-store.md:3-4,26-36,50-51,66-68,77-91,157-161,218-225,231-247,301-302,336-342,357-358,363-365,392-396
+// ai:Containerfile:126-131
+// ai:docs/filters/core/state_owner.md:6,10
+// ai:docs/filters/agents/openai_conversations.md:6,10,14
+// ai:docs/filters/README.md:24
+// ai:docs/architecture/agentic-protocols.md:9-11,30-31,59-60,83-84,94-97,102-104,108-118,186-187,199-201,205-213,224-230,247-249,259-260,278-295,299-304
+// ai:docs/filters/agents/openai_agentic_loop.md:6,10,12,20-21
+// ai:docs/architecture/responses-retained-payload.md:7-9,21-23
+// ai:docs/filters/agents/openai_mcp_connector.md:6,12,14,25
+// ai:docs/operations/README.md:72-74
+// ai:docs/operations/store/schema-migration.md:3-5,12
+// praxis-ai-core:docs/filters/http/traffic_management/iterative_request_router.md:14
+
+Praxis AI can forward OpenAI Responses traffic and leave its state with the provider, or it can own that state itself.
+Agent traffic adds tool loops, MCP sessions, and A2A task follow-ups, and each of them keeps its state in a different place.
+This page explains who owns which state, where the gateway keeps it, and which state outlives a single request.
+
+== Provider-owned and gateway-owned state
+
+The first decision is who owns Responses state.
+Native forwarding needs no managed Responses features.
+It leaves state and hosted tools to the upstream provider, and the gateway supplies no local state, validation, or tool execution.
+A managed configuration can still contain such a route: on a provider-owned passthrough route that selects OpenAI, the request goes straight to the provider, and the provider owns the history.
+
+For the gateway to validate requests, keep history, persist state, and run tools, the configuration composes an experimental pipeline of several filters.
+Adding `openai_responses_proxy` on its own is not enough.
+
+Gateway-owned state is experimental, and the standard image builds without the Responses filters and the stores.
+The `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` image adds the experimental OpenAI groups (Responses, the agentic loop, the response store, Conversations, compaction, file resolve, and MCP tools) and both the SQLite and the PostgreSQL store backends.
+It adds no other experimental filters.
+Upstream ties the graduation from experimental to workload and autoscaling coverage, tracked in https://github.com/praxis-proxy/ai/issues/1717[ai#1717].
+
+[WARNING]
+====
+The upstream recipe that composes gateway-managed state describes itself as a single-owner loopback lab.
+The recipe listens on `127.0.0.1`, runs `state_owner` in `single_tenant` mode, and has no ingress authentication.
+It warns against exposing that setup as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: upgrades are recreate-only, and Praxis does not migrate a store in place.
+====
+
+=== When a Responses request is stateful
+
+The `openai_responses_request` filter parses a Responses body once and classifies it.
+It treats the request as stateful when any of these holds:
+
+* The request carries `previous_response_id`.
+* The request carries `tools`.
+* The request does not set `store` explicitly to `false`.
+* The request names a conversation.
+* The request carries a reusable prompt ID, the `prompt` object that OpenAI has deprecated.
+
+A request that omits `store` is stateful too, because only an explicit `false` turns that condition off.
+Stateful mode affects routing, for example to send the request to clusters that have access to the response store.
+xref:architecture/routing-and-backends.adoc[Routing and backends] explains how the gateway chooses a cluster.
+
+=== How the gateway replays history
+
+On a continuation, the history comes from the gateway's store, not from the backend's own `previous_response_id`.
+When a request carries `previous_response_id` or `conversation`, Praxis rebuilds the earlier turns from its store, replays them through the `input` array, and strips the selector from the upstream body.
+The backend therefore always runs statelessly.
+On the way out, Praxis restores `previous_response_id` in the response, but never `conversation`.
+
+A few rules follow from this design:
+
+* `previous_response_id` must name a stored response with the status `completed`, and any other status gets HTTP 400.
+* A request that carries both `previous_response_id` and `conversation` gets HTTP 400 with `mutually_exclusive_parameters`.
+* A request that needs the store, to persist or to rehydrate, gets HTTP 500 when no store is provisioned.
+* `store: false` turns off persistence in the Praxis store, but the backend still receives the field and may honor it on its own.
+
+The managed path rejects requests with `background: true` with HTTP 400, because Praxis does not implement the asynchronous Responses lifecycle.
+
+== The response store
+
+The response store keeps Responses records durable, so retrieval, deletion, and input-item pagination survive proxy restarts.
+The store filter serves `+GET /v1/responses/{id}+`, the input items of a response, and `+DELETE /v1/responses/{id}+` from the store, and these requests never reach the backend.
+A streamed response also keeps its SSE event log.
+A `GET` with `stream=true` replays that recording and never starts or continues model generation.
+xref:architecture/life-of-a-request.adoc[Life of a request] shows the stages at which the `openai_responses_store` filter reads and writes.
+
+The server provisions the database pools before the store readiness gate admits traffic, and request-path filters never construct SQL pools.
+Responses and Conversations share one pool when their effective backend configuration matches.
+A configuration reload builds the replacement store generation before the pipelines swap, and an identical configuration reuses the cached pool.
+
+=== SQLite and PostgreSQL
+
+SQLite runs file-backed or in memory.
+A file-backed database uses WAL and must sit on local storage that supports WAL shared memory, not on a network filesystem.
+An in-memory database is transient.
+Turning an active in-memory Responses store into a combined Responses and Conversations store needs a restart, because a replacement pool would be a new database and the active state would be lost.
+
+In the container image, a relative SQLite path resolves against the root-owned `/etc/praxis`.
+The image provides `/var/lib/praxis` as the writable state directory for the SQLite store, and a volume mounted there keeps the database across container restarts.
+The image does not declare that directory as a volume itself.
+
+PostgreSQL runs through a connection pool.
+It supports the TLS modes `disable`, `prefer`, `require`, `verify-ca`, and `verify-full`, custom root CA certificates, and client certificates for mutual TLS.
+By default, its SSRF checks reject database hosts given as DNS names, localhost, loopback, private, link-local, or unspecified addresses, and they run again on every connection attempt.
+The `allow_private_database_url` option relaxes those checks for development.
+
+=== Owners and retention
+
+Every read, write, and delete in the store is scoped by the complete trusted owner identity: `tenant_id`, `owner_issuer`, and `owner_subject`.
+A lookup under a mismatched owner returns nothing, so records do not leak between owners.
+
+The `state_owner` filter establishes that owner from trusted identity sources.
+It validates and strips the headers it consumes, but it does not authenticate their producer, so a trusted upstream boundary must govern those headers.
+Its `single_tenant` mode gives every request the same tenant, issuer, and `shared` subject.
+That mode suits only a deployment that forms one trust domain, and it cannot isolate state per user.
+Shared multi-user deployments use the `trusted_owner` or `trusted_headers` mode.
+
+Retention is opt-in.
+The store filters accept an optional `ttl`, and without it the reaper is disabled.
+The TTL counts from a record's creation, not from its last use, so a conversation older than the TTL is purged even when it was used recently.
+Deleting a response also removes its pending approvals and its event log, while deleting a conversation keeps its item rows.
+
+== Conversations
+
+The `openai_conversations` filter handles all `/v1/conversations` endpoints locally.
+It serves them from the owner-scoped store and never forwards them upstream, which makes this local CRUD distinct from a provider's own Conversations API.
+The filter needs the experimental `openai-conversations` feature and a store backend.
+
+When a managed `POST /v1/responses` names a conversation, the gateway appends the input and output items of the completed turn to it.
+Incomplete or failed streams append no turn.
+Conversation items can persist even when the response itself uses `store: false`.
+On a direct OpenAI passthrough route, the provider owns the history instead.
+
+== Agent traffic
+
+Agent traffic reaches the gateway in two shapes, and they need different builds.
+The `json_rpc`, `mcp`, and `a2a` filters parse the JSON-RPC envelope of a request body and promote protocol metadata to headers, metadata, and filter results.
+They are always compiled, with no feature flag, so the standard image has them too.
+Protocol discovery and routing do not execute model tools.
+
+Running tools on behalf of a model belongs to the managed Responses pipeline, through the agentic loop and the MCP connector.
+Both are experimental and part of the `{ai-experimental-image}` image.
+
+=== Tool loops
+
+The `openai_agentic_loop` filter controls the server-side agent loop of the Responses pipeline.
+It comes with the experimental `openai-agentic-loop` feature, and the default and `full` builds exclude it.
+The upstream feature reference describes what it enables as ephemeral multi-request agents.
+
+The loop runs inside a step of an `iterative_request_router`.
+That router runs an iteration loop while it processes one client request.
+In each iteration, it runs the step's request filters, calls the backend, runs the response filters, and evaluates the transition rules, which either continue the loop or return the final response.
+The loop filter evaluates loop control at the end of each response and writes the result that sends the router into another inference round.
+Each round is a separate backend call, but the client sees one exchange.
+The router returns one final response, and for a streamed request `openai_stream_events` composes the streams of all rounds into one logical Responses SSE stream.
+
+Two bounds keep the loop finite:
+
+* `max_infer_iters` caps the inference rounds, with a default of 10 and a maximum of 100.
+When the counter reaches the limit, the loop returns HTTP 508 Loop Detected.
+* `max_retained_bytes` caps the payload that the request retains across rounds, and a model reply does not reset that budget.
+An overflow returns HTTP 413 for the initial payload or HTTP 502 for a buffered provider response, and a stream that has already started gets one SSE error event.
+
+The rounds live inside that one client request.
+A later request continues from the loop's result through the response store, with `previous_response_id` or `conversation`.
+Client function tools still go back to the client to execute: a tool declaration that the gateway recognizes does not mean the gateway has an executor for it.
+
+=== MCP tools in managed Responses
+
+The `openai_mcp_connector` filter discovers and executes MCP tools for the agentic loop.
+It comes with the experimental `openai-mcp-tools` feature and needs a store backend at runtime.
+In the first inference round, the connector expands eager MCP tool declarations into functions the model can call and records an `mcp_list_tools` item for each server.
+The loop then assigns the calls, and the connector executes them when the step runs again.
+
+An MCP tool with `require_approval: "always"` turns the model's choice of that tool into an `mcp_approval_request` instead of a call.
+The client approves in a new request that names the earlier response in `previous_response_id`, repeats the tools declaration, and adds an `mcp_approval_response` item.
+An approval resume therefore needs `openai_responses_store` and `openai_responses_rehydrate`.
+The connector applies the current operator policy again and matches the approval against the target and the caller identity.
+
+The connector never sends the client's ambient request headers to a `server_url` that the client chose.
+MCP credentials go into the `authorization` field of the tool entry.
+
+=== MCP brokering
+
+The `mcp` filter extracts MCP metadata, and with a `servers` key in its configuration it acts as a broker with a static tool catalog.
+`tools/list` returns the tools of all configured servers as one catalog, and `tools/call` goes to the server that owns the catalog tool.
+
+With `backend_sessions` configured, the broker maps each pair of gateway `Mcp-Session-Id` and server to one backend session, which it opens with its own `initialize` handshake on the first call.
+Without `backend_sessions`, the broker answers `tools/call` in the current MCP profile with the JSON-RPC error `-32601`.
+The session map lives in memory, per filter instance, capped by `max_sessions` with least recently used eviction and expired after `idle_timeout_ms`.
+
+With `backend_sessions`, the broker also signs the gateway session IDs it issues, with a key drawn when the filter is built.
+A configuration reload or a restart draws a new key, so every outstanding ID gets HTTP 404 and the client initializes again.
+Backend sessions lost to a restart or a reload are left to the backend's own idle expiry.
+Several broker replicas behind one gateway address are not supported yet, and a client must reach the same replica for the lifetime of its session.
+
+=== A2A follow-ups
+
+The `a2a` filter extracts Agent-to-Agent protocol metadata and can route by task ownership.
+With task routing enabled, it records which cluster answered with a task ID and sends later requests for that task, such as `GetTask` or `CancelTask`, to the same agent.
+It captures task IDs from JSON responses and from SSE streams.
+The task-to-cluster map is in-process, and its entries expire after a TTL: by default 3600 seconds for a task in a non-terminal state and 300 seconds for a `completed`, `failed`, `canceled`, or `rejected` task.
+
+== Which state outlives a request
+
+[cols="2,2,3"]
+|===
+| State | Kept in | Lifetime
+
+| Stored responses, with their SSE event logs and pending approvals
+| The response store, in SQLite or PostgreSQL
+| Survives proxy restarts in PostgreSQL or a file-backed SQLite database, while an in-memory SQLite database is transient.
+Ends with `DELETE`, a TTL purge, or a store recreated at an upgrade.
+
+| Conversations and their items
+| The response store
+| As for stored responses.
+Deleting a conversation keeps its item rows.
+
+| Agentic loop rounds and their retained payload
+| The client request
+| Ends with the request.
+
+| MCP backend sessions of the broker
+| Memory of one `mcp` filter instance
+| Ends with eviction, idle expiry, a reload, or a restart.
+
+| MCP gateway session IDs, with `backend_sessions`
+| Signed with a key of one `mcp` filter instance
+| Invalid after a `DELETE`, a reload, or a restart.
+
+| A2A task routes
+| An in-process map of the `a2a` filter
+| Expires after its TTL.
+|===
+
+The Praxis AI operations guide adds that a reload can reset local routing affinity, and that no filter should be assumed to coordinate across replicas.
+Current releases refuse to start against an older store schema, and a mixed-version rolling upgrade against the same conversation tables is not supported.
+xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] covers the state that the filter pipeline itself keeps across requests.

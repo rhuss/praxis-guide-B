@@ -5,3 +5,4 @@
 ** xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters]
 ** xref:architecture/routing-and-backends.adoc[Routing and backends]
 ** xref:architecture/policy-evaluation.adoc[Policy evaluation]
+** xref:architecture/state-and-agents.adoc[State and agent traffic]
