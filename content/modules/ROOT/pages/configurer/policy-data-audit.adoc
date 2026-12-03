@@ -1,0 +1,654 @@
+= Data controls, audit, and testing
+
+// Sources:
+// policy:docs/content/apl/tainting.md:3-16,20-40,44-54,58-60,62-76,82-85,89-93
+// policy:docs/content/apl/index.md:185-206
+// policy:docs/content/apl/elicitation.md:3-8,21-54,56-74,80-102,117-149,151-166,189-198,285-289,295-318
+// policy:docs/content/apl/pdp.md:137-138
+// policy:docs/content/llm-routes.md:95-97,103-110
+// policy:docs/content/builtins.md:3-6,16,20,25-33,41-48
+// policy:docs/content/auditing.md:12-25,65-73,79-96,98-112,135-152,555-564,599-601
+// policy:docs/content/testing.md:6-19,21-35,40-59,211-222,252-256
+// policy:crates/ppe-apl-runtime/src/route_handler.rs:79-109,960-969,980-987,993-1009,1027-1049
+// policy:crates/builtins/src/plugins/elicitation_ciba/config.rs:47-69,98-113
+// policy:crates/builtins/src/plugins/identity_jwt/resolver.rs:36,849-851
+// policy:crates/ppe/src/lib.rs:686-705
+// policy:reference/plugins/audit-logger/Cargo.toml:10-19
+// policy:reference/plugins/ocsf-audit/Cargo.toml:11-20
+// policy:reference/plugins/ocsf-audit/README.md:3-14
+// praxis-ai-core:docs/filters/http/security/policy.md:26,70,76,82,86,88,100,106,109-110,121,129-140
+// praxis-ai-core:docs/security/policy-enforcement.md:67-73,75-82,114-117
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:125-126,197-206,252-258
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:607,1436-1441,1849-1862,2716-2718,2743-2745
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:24-30,107-125
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/host_plugins.rs:4-27,34-60
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/tests.rs:1313-1317,1345-1353,2002-2009,3440-3468,3470-3490
+// praxis-ai-core:tests/integration/tests/suite/examples/policy_llm.rs:136-159,233-252,254-278,280-303,330-348
+// praxis-ai-core:tests/integration/tests/suite/examples/policy_llm_request.rs:265-288
+// ai:filters/Cargo.toml:19-35
+// ai:server/src/main.rs:43-45,64-69
+// ai:server/src/commands.rs:14-38
+// ai:server/src/watcher.rs:205-212,221-245
+// ai:server/src/reload.rs:133-143,187
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-logs.1.html
+
+The earlier policy pages decide each request on its own: who calls, which model, and which tools.
+Some controls need more than one request, or they reach into the content.
+A session that read secret data must not send data out later, a tool result must lose a field for some callers, and a large change must wait for a person to approve it.
+This page covers these data controls, the audit records of the Praxis Policy Engine, and how to test a policy before it carries traffic.
+It ends with a test plan for the policy document `praxis-ai-config/llm-policy.yaml` of the earlier pages: validation with the image that you deploy, and a matrix of allowed and denied requests against a test gateway.
+
+[NOTE]
+====
+The policy pages describe the Praxis AI {ai-version} image, which embeds Praxis Policy Engine {ai-ppe-version}.
+====
+
+== Where the data controls apply
+
+Session taint, redaction, and approval act on MCP tool calls.
+The gateway of the earlier pages carries only inference requests, so this page shows these controls with upstream examples for `tool:` routes and does not add them to the OpenAI chain.
+A chain for MCP traffic runs the Praxis AI `mcp` filter before `policy`, as xref:configurer/policy-authorization.adoc#authorize-mcp-tools-prompts-and-resources[Authorize MCP tools, prompts, and resources] describes.
+
+[cols="1,2,2"]
+|===
+| Control | `tool:` routes | `llm:` routes
+
+| Session taint
+| The upstream examples and tests set and read labels on `tool:` routes.
+| The policy engine documentation lists security labels among the attributes that an `llm:` route reads.
+No upstream test of the gateway sets or reads a label there.
+
+| Redaction
+| Field pipelines rewrite tool arguments and tool results under `body_access: read_write`.
+| Field mutators never rewrite inference bodies, in either direction.
+
+| Approval
+| The `scope:` of an approval binds it to the arguments of the tool call.
+| `args` is the prompt string, so it has no fields such as `args.amount` to bind.
+|===
+
+For inference content, xref:configurer/policy-authorization.adoc[Authorize models and tools] denies requests with rules over `llm.request`.
+xref:configurer/controls.adoc[Request controls] covers the core `guardrails` filter, which matches strings, regular expressions, or PII patterns in request headers and bodies.
+
+== Session taint
+
+A session taint label carries a fact from one call to the next.
+The policy engine documentation motivates it with this case: a caller reads compensation data, then asks the agent to send an email.
+The email body is clean, but the send should still fail, because the session has handled secret data.
+The label keeps that fact in state that the model cannot see.
+
+This upstream example taints the session when the compensation tool runs, and refuses the email tool later in the same session:
+
+[source,yaml]
+----
+routes:
+  - tool: get_compensation
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "taint(secret, session)"
+    result:
+      ssn: "str | redact(!perm.view_ssn)"
+
+  - tool: send_email
+    authorization:
+      pre_invocation:
+        - "require(perm.email_send)"
+        - "security.labels contains \"secret\": deny('session touched secret data', 'session_tainted')"
+----
+
+The example works like this:
+
+* `taint(secret, session)` records the label `secret`.
+Labels are monotonic: once set, a label stays.
+* The second argument is the scope.
+`session` keeps the label for the whole session, across requests, and `message` applies it to the current message only.
+* `security.labels contains "secret"` reads the label like any other predicate, so `send_email` denies with the code `session_tainted`, whatever its body says.
+* The `result:` block redacts a field, as <<redaction>> explains.
+
+The policy engine writes and reads the labels itself, so the model cannot forge the history, and rewording the email does not get around the denial.
+
+=== How the gateway identifies a session
+
+The `policy` filter takes the session from the `X-Session-Id` request header and maps it to `agent.session_id`.
+An empty header sets no session.
+The policy engine binds the session to the resolved subject, so the same session ID under another subject is a different bucket, and taint never crosses principals.
+The filter's `context_headers` option cannot remap `agent.session_id`, which keeps its dedicated `X-Session-Id` handling.
+
+The client sets the header.
+In the upstream tests, a call under a second session ID carries none of the labels of the first session, while a call under the first ID is denied.
+
+=== Where labels live
+
+By default, the labels live in an in-process memory store.
+The `policy` filter creates that store each time the gateway builds the filter, so a reload discards every label, and a second replica never sees them.
+xref:configurer/policy-model.adoc#loaded-is-not-active[Loaded is not active] lists what else a reload resets.
+
+The bundled `valkey` session store keeps labels across processes and restarts, and the AI image compiles it in.
+`global.session_store` selects it, as in this example from the policy engine documentation:
+
+[source,yaml]
+----
+global:
+  session_store:
+    kind: valkey
+    endpoint: valkey.internal:6380
+    tls: true
+    username: ppe-taint
+    password: { env: PPE_TAINT_VALKEY_PASSWORD }
+----
+
+`password` accepts a string, `{ env: NAME }`, or `{ file: PATH }`, and an unset variable or an unreadable file fails the load.
+Set the variable in the gateway container, as xref:configurer/credentials.adoc[Provider credentials] does for the OpenAI key.
+The store connects on the first request, so a policy with it loads and validates without a running Valkey server.
+With the Valkey store, labels survive a gateway restart, so a long-running session keeps its history.
+
+[#redaction]
+== Redaction
+
+The field pipelines of a route check and rewrite the fields of a tool call.
+`args:` maps fields of the arguments, and `result:` maps fields of the tool result.
+Each field takes a pipeline of stages separated by `|`.
+The stages run from left to right, and a failed validator denies the phase:
+
+[source,yaml]
+----
+result:
+  ssn: "str | redact(!perm.view_ssn)"
+  email: "email"
+  employee_id: "str | mask(4)"
+----
+
+The stages fall into three groups:
+
+Type validators:: `str`, `int`, `bool`, `float`, `email`, `url`, and `uuid`.
+Constraint validators:: `enum(a, b, c)`, `regex("...")`, `len(1..100)`, and ranges such as `0..100`.
+Transforms:: `redact`, `omit`, and `hash`, plus `mask(N)`, which keeps the last N, and `redact(!predicate)`, which redacts unless the predicate holds.
+
+With this pipeline, a caller with the permission `view_ssn` receives `ssn`, and other callers receive it redacted.
+Field paths match object keys without regard to case.
+`ssn` covers a top-level `SSN`, `employee.ssn` covers that nested field, and `**.ssn` covers the name at any depth.
+The policy engine does not parse a JSON record that arrives as a string in the joined `text` field, so redact `text` as a whole for that shape.
+
+=== The body_access requirement
+
+The `policy` filter rewrites bodies only with `body_access: read_write` on its chain entry:
+
+[source,yaml]
+----
+- filter: policy
+  config_path: /etc/praxis/mcp-policy.yaml
+  body_access: read_write
+----
+
+Under the default `read_only`, the filter reads request bodies for its decisions but discards every mutation.
+It also skips the response-phase rules of `tool:`, `prompt:`, and `resource:` routes, and it logs a warning about them.
+`read_write` turns on the JSON-RPC round trip, so `redact()` and `assign()` rewrite the request body that the upstream receives and the response that the client receives.
+The filter reference advises paying for that round trip only when needed.
+In `read_write` mode, `max_buffer_bytes` caps the request and the response body, and a larger body gets HTTP 413.
+
+`result.<field>` works only on `tool:` routes.
+A `result:` pipeline on a `prompt:` or `resource:` route fails the load, also when the route inherits it, so its controls are never skipped silently.
+
+=== Inference bodies stay unchanged
+
+Field mutators never rewrite an inference request or an inference response, whatever `body_access` says.
+When a policy changes an inference request under `read_write`, the filter keeps the original body, and the upstream receives that body.
+The gateway logs a warning about it once per filter instance, saying that request-body rewriting is not supported on the inference path.
+The policy engine documentation describes redacting a whole message with a field pipeline on an `llm:` route, but the gateway does not apply that change.
+
+[CAUTION]
+====
+A field mutator on an `llm:` route does not stop the request, and the provider still receives the original text.
+To keep content away from a provider, deny the request with a rule over `llm.request`, or screen it with a guardrails filter.
+====
+
+== Out-of-band approval
+
+Some operations should wait for a person, such as a large payroll change that needs a manager's approval.
+Elicitation pauses the operation, asks a person through a separate channel, and resumes once the person answers.
+Elicitation binds the decision to the actual request, not to a model's paraphrase of it.
+The bundled `elicitation/ciba` plugin asks the approver through OpenID Connect Client-Initiated Backchannel Authentication (CIBA), at Keycloak or any identity provider that supports CIBA.
+The AI image compiles the plugin in.
+
+This excerpt combines the upstream approval example with the plugin settings of the policy engine documentation:
+
+[source,yaml]
+----
+plugins:
+  - name: manager-approver
+    kind: elicitation/ciba
+    hooks: [elicit]
+    capabilities: [perform_http]
+    config:
+      backchannel_endpoint: "https://idp.example.com/realms/corp/protocol/openid-connect/ext/ciba/auth"
+      token_endpoint: "https://idp.example.com/realms/corp/protocol/openid-connect/token"
+      client_id: "ppe-gateway"
+      client_secret_source: { kind: env_var, name: CIBA_CLIENT_SECRET }
+      store: { kind: memory }
+
+routes:
+  - tool: approve_raise
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+        - when: "args.amount > 10000"
+          do:
+            - "require_approval(manager-approver, from: claim.manager,
+                                 channel: \"ciba\",
+                                 scope: \"args.amount <= 25000\",
+                                 purpose: \"Approve raise\")"
+----
+
+The excerpt works like this:
+
+* The plugin calls the identity provider, so it declares `perform_http`.
+It reads its client secret from the environment variable `CIBA_CLIENT_SECRET`, as the shared-store example of the policy engine documentation does.
+* `require_approval` runs only for an amount over 10000.
+`from: claim.manager` names the approver, the requester's manager.
+A `from` that does not resolve fails closed instead of asking a wrong identity.
+* `scope:` is an expression over the live arguments, which the policy engine checks when the answer comes back.
+If the amount rose above 25000 after the approval, the call fails closed.
+* `purpose` seeds the CIBA binding message.
+The policy engine records it verbatim as the description of what was approved, and it never derives it from model output.
+* `store:` is required.
+`kind: memory` holds pending approvals in this process, so a restart loses them, and a retry on another replica cannot find them.
+`kind: valkey` shares them across replicas and survives restarts.
+`global.session_store` configures session taint only, and it does not hold approvals unless a `store:` block references its connection.
+
+The verbs `confirm`, `require_step_up`, `require_attestation`, `request_info`, and `require_review` parse to the same effect, and each selects how the policy engine validates the answer.
+
+[CAUTION]
+====
+The CIBA plugin trusts the approver's token because it comes from the identity provider over a client-authenticated TLS poll, and it does not verify the token's signature itself.
+Point the plugin at `https://` endpoints with real client credentials.
+The plugin refuses `http://` endpoints unless `insecure_http: true` is set, which its documentation reserves for local development against `localhost`.
+====
+
+=== The approval on the wire
+
+An approval has three short touch points, and the hours that a person may need pass in the channel, not in a blocked request:
+
+. On the first call, the plugin opens the CIBA request at the identity provider.
+The gateway answers with HTTP 200 and a JSON-RPC error with the code `-32120`, and the header `X-Policy-Violation: elicitation.pending`.
+`error.data` carries `elicitation_id`, `plugin`, `approver`, `channel`, and `expires_at`.
+. The agent retries the same call with the header `X-Policy-Elicitation-Id` set to that `elicitation_id`.
+While the approval is pending, the answer is `-32120` again.
+. Once the approver answers, the policy engine checks that the answer is genuine and that the live arguments satisfy `scope:`.
+Only an approved call that satisfies `scope:` reaches the tool.
+A denial, an expiry, a channel error, or a failed check fails closed.
+
+The policy engine binds the elicitation ID to the route, the exact tool, and the authenticated requester that opened it, so another route, tool, or requester cannot poll or redeem it.
+A successful call consumes the approval, so a second application fails.
+
+[cols="1,2,2,2"]
+|===
+| Code | `X-Policy-Violation` | Meaning | Next step for the agent
+
+| `-32120`
+| `elicitation.pending`
+| The approval is pending.
+| Retry the call with `X-Policy-Elicitation-Id`.
+
+| `-32121`
+| `elicitation.approved`
+| A retry with `X-Policy-Elicitation-Peek` found the approval granted.
+The call did not run.
+| Send the call again without `X-Policy-Elicitation-Peek`.
+
+| `-32122`
+| `elicitation.store_unavailable`
+| The approval state could not be read or written.
+| Retry after the store recovers.
+When the code repeats for one ID, start a new approval.
+|===
+
+== Audit records
+
+The policy engine knows two kinds of audit record.
+A decision record says how the pipeline ruled on one request, and an effect record says what a plugin did outside the gateway, such as minting a token.
+Both are off until configured, and an audit sink decides their format and destination.
+A sink is a plugin that the policy engine hands each record to.
+xref:architecture/policy-evaluation.adoc#audit-records[Audit records] explains when the policy engine emits them.
+
+[IMPORTANT]
+====
+The stock Praxis AI image registers no audit sink.
+The policy engine's sinks for the kinds `audit/logger` and `audit/ocsf` are reference plugins: they are not published, the bundled plugins leave them out, and a host must register them.
+A policy that names either kind fails to load in the stock image with an error that names the kind.
+`praxis-ai --validate` fails the same way, because it builds the filters as startup does.
+====
+
+Without a sink, the `X-Policy-Violation` header of a denial and the filter's log messages are the gateway's evidence of a decision, as xref:architecture/policy-evaluation.adoc#audit-records[Audit records] describes.
+
+=== A source build with a sink
+
+A sink needs a gateway built from source that registers it.
+The `policy` filter builds its own policy engine, so a plugin kind that the policy engine does not bundle has to come from the process that embeds the filter.
+That process calls `register_policy_plugin_factory` with the kind and a factory before the server starts, and the policy document then names the kind like any other plugin.
+The filter builds the factory again for every new filter instance, so the registration also serves every reload.
+
+Any plugin becomes a sink when it implements the policy engine's audit handler.
+You can write your own sink or start from the two reference sinks in the policy engine repository, under `reference/plugins/`:
+
+`audit/logger`:: Writes each decision as a free-form JSON line, to `stderr` or to `tracing`.
+`audit/ocsf`:: Writes each decision as an OCSF API Activity event, optionally hash-chained and DSSE-signed, through exporters for `stderr`, `stdout`, an append-only file, and `tracing`.
+
+The manifests of both plugins call them reference implementations, because a real deployment routes audit records to a SIEM, a queue, or an append-only store.
+For `audit/ocsf`, they add that key custody for signing belongs to whoever operates the signing authority.
+
+A sink that you build follows these rules of the policy engine:
+
+* A sink sees only the request data that its `capabilities:` grant.
+A sink without capabilities still emits a record per invocation, with the gated fields absent, so a reader cannot tell a missing delegation from a hidden one.
+Grant each slot that the sink reads.
+* The policy engine awaits every sink before it returns, so sink latency is request latency.
+The audit timeout bounds each call, 100 milliseconds by default, set with `engine_settings.audit_timeout_milliseconds`.
+A sink that fails is logged and skipped, and the request does not fail.
+* A sink lists no `hooks:`.
+With hooks, it runs as a post-hook observer and never runs on the deny path.
+
+== What the policy engine's test harness covers
+
+For each route, the policy engine documentation names the outcomes to test:
+
+* An allowed call that forwards.
+* A denied call, with its expected code.
+* A field that is present for an entitled caller and redacted for another.
+* A session that acquired a taint label and is blocked on a later operation that gates on it.
+* A delegation that mints the requested scope, and a post-check that denies when the granted scope is short.
+
+The policy engine ships no command that runs policy tests.
+Its test support is a Rust API for tests in your own crate:
+
+* `compile_test_policy`, from the `test-util` feature of the crate `praxis-policy-apl-core`, compiles a policy block, so that a test can assert on the compiled route without an engine.
+* An engine test creates a `PolicyEngine`, installs the bundled plugins with `install_builtins`, loads the document with `load_config_yaml`, initializes the engine, and drives operations through it.
+The documentation suggests one table row per case for the allow and deny matrix.
+Structural rules need no identity provider, and rules that depend on identity need a token from a real identity provider or a scripted transport.
+
+These tests run the policy engine without the gateway.
+The policy engine's reference host mirrors the request sequence of the `policy` filter, but it returns engine outcomes, not the wire format.
+It leaves out behavior that the gateway owns, such as JSON-RPC parsing, classifier metadata, body size ceilings, and header validity.
+The gateway also registers its own set of plugin kinds: the AI image leaves out the Limitador rate limiter, and the `policy` filter registers only the `env` secret provider.
+A policy that passes engine tests therefore still needs validation with the image that you deploy, and requests against a running gateway.
+
+[#test-a-policy-change-before-rollout]
+== Test a policy change before rollout
+
+The gateway reloads when a file in its configuration directory changes, so a change that you save there goes live without a further step.
+The test plan keeps the candidate policy outside that directory until it passes two gates: validation with the image that you deploy, and a matrix of allowed and denied requests against a test gateway that serves the candidate.
+Each row of the matrix checks the HTTP status and the `X-Policy-Violation` code, because the code names the rule that decided.
+
+The steps continue from xref:configurer/policy-identity.adoc#add-the-calling-agents-identity[Add the calling agent's identity].
+The container `praxis-ai` runs `policy-gateway.yaml`, and the variables `SUPPORT_TOKEN`, `RESEARCH_TOKEN`, `CLIENT_TOKEN`, and `PLAIN_CLIENT_TOKEN` hold the tokens of the earlier pages.
+When a row gets HTTP 401 with `auth.token_expired`, create new tokens as described there.
+
+. Copy the configuration directory to a candidate directory next to it.
++
+[source,bash]
+----
+cp -Rp praxis-ai-config praxis-ai-candidate
+----
+
+. Make your change in `praxis-ai-candidate/llm-policy.yaml`.
+To test the policy as it stands, leave the file unchanged.
+
+. Validate the candidate with the image that you deploy.
+Validation builds the filters as startup does, so the policy engine loads the document and initializes its plugins.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  --secret openai-api-key,type=env,target=OPENAI_API_KEY \
+  -v "$PWD/praxis-ai-candidate:/etc/praxis:ro,z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/policy-gateway.yaml
+----
+// expect: exit 0
++
+A document error fails the command with a line that starts with `invalid configuration:`.
+The mount option `z` gives the candidate a shared SELinux label, which grants access to all containers, so that the running gateway can read the policy document after you move it.
+A passing validation shows that the document loads.
+It does not show that the policy decides requests as intended.
+It does not show either that the gateway reaches an identity provider, as xref:configurer/policy-model.adoc#verify-tokens-from-your-identity-provider[Verify tokens from your identity provider] explains, or a Valkey server.
+
+. Start a test gateway that serves the candidate on port 8081 of the host.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis-ai-test --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8081:8080 \
+  --secret openai-api-key,type=env,target=OPENAI_API_KEY \
+  -v "$PWD/praxis-ai-candidate:/etc/praxis:ro,z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/policy-gateway.yaml
+----
++
+Check: the health endpoint answers with ok.
+Repeat the check if it runs before startup finishes.
++
+[source,bash]
+----
+podman exec praxis-ai-test wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Write the request matrix `policy-matrix.sh` in your working directory, next to `praxis-ai-config`, with this content:
++
+--
+[source,bash]
+----
+#!/usr/bin/env bash
+# Request matrix for praxis-ai-config/llm-policy.yaml.
+# Usage: bash policy-matrix.sh <gateway-url>
+set -u
+
+base=$1
+user="Authorization: Bearer $SUPPORT_TOKEN"
+research="Authorization: Bearer $RESEARCH_TOKEN"
+agent="X-Client-Token: Bearer $CLIENT_TOKEN"
+plain_agent="X-Client-Token: Bearer $PLAIN_CLIENT_TOKEN"
+json="Content-Type: application/json"
+failures=0
+
+# check <case> <status> <code> <curl arguments...>
+# <code> is the expected X-Policy-Violation value, "-" for none, "any" for any.
+check() {
+  local name=$1 want_status=$2 want_code=$3
+  shift 3
+  local headers status code
+  headers=$(curl -s -o /dev/null -D - "$@" | tr -d '\r')
+  status=$(printf '%s\n' "$headers" | awk 'NR == 1 { print $2 }')
+  code=$(printf '%s\n' "$headers" | awk -F': ' 'tolower($1) == "x-policy-violation" { print $2 }')
+  [ -n "$status" ] || status=none
+  [ -n "$code" ] || code=-
+  if [ "$status" = "$want_status" ] && { [ "$want_code" = any ] || [ "$code" = "$want_code" ]; }; then
+    echo "PASS $name"
+  else
+    echo "FAIL $name: expected $want_status $want_code, got $status $code"
+    failures=$((failures + 1))
+  fi
+}
+
+# Identity
+check "no token" 401 auth.missing_credential \
+  -H "$json" -d '{"model": "gpt-4o-mini", "input": "Hello"}' "$base/v1/responses"
+check "user token without agent token" 401 auth.missing_credential \
+  -H "$json" -H "$research" -d '{"model": "gpt-4o", "input": "Hello"}' "$base/v1/responses"
+
+# Models, roles, and scopes
+check "open model" 200 - \
+  -H "$json" -H "$user" -H "$agent" -d '{"model": "gpt-4o-mini", "input": "Hello"}' "$base/v1/responses"
+check "reserved model without the role" 403 any \
+  -H "$json" -H "$user" -H "$agent" -d '{"model": "gpt-4o", "input": "Hello"}' "$base/v1/responses"
+check "reserved model without the scope" 403 any \
+  -H "$json" -H "$research" -H "$plain_agent" -d '{"model": "gpt-4o", "input": "Hello"}' "$base/v1/responses"
+check "reserved model with role and scope" 200 - \
+  -H "$json" -H "$research" -H "$agent" -d '{"model": "gpt-4o", "input": "Hello"}' "$base/v1/responses"
+check "model discovery" 200 - \
+  -H "$user" -H "$agent" "$base/v1/models"
+
+# Fail-closed defaults and the rule for every model
+check "unlisted model" 403 llm.no_route \
+  -H "$json" -H "$user" -H "$agent" -d '{"model": "some-unlisted-model", "input": "Hello"}' "$base/v1/responses"
+check "no model" 403 llm.model_missing \
+  -H "$json" -H "$user" -H "$agent" -d '{"input": "Hello"}' "$base/v1/responses"
+check "repeated key" 400 llm.duplicate_key \
+  -H "$json" -H "$user" -H "$agent" -d '{"model": "gpt-4o-mini", "model": "gpt-4o", "input": "Hello"}' "$base/v1/responses"
+check "streaming" 403 stream_not_allowed \
+  -H "$json" -H "$user" -H "$agent" -d '{"model": "gpt-4o-mini", "input": "Hello", "stream": true}' "$base/v1/responses"
+
+# Tool rules from "Authorize models and tools". Delete these rows if you skipped that page.
+check "tool type" 403 tool_type_not_allowed \
+  -H "$json" -H "$user" -H "$agent" -d '{"model": "gpt-4o-mini", "input": "Hello", "tools": [{"type": "web_search"}]}' "$base/v1/responses"
+check "forbidden function tool" 403 tool_not_allowed \
+  -H "$json" -H "$user" -H "$agent" -d '{"model": "gpt-4o-mini", "input": "Pay the invoice", "tools": [{"type": "function", "name": "transfer_funds"}]}' "$base/v1/responses"
+
+echo "$failures failed"
+[ "$failures" -eq 0 ]
+----
+
+Each row names a case, the HTTP status that it expects, and the `X-Policy-Violation` code that it expects, followed by the `curl` arguments of the request.
+`-` expects no `X-Policy-Violation` header, and `any` accepts any code.
+The two rows that `require(...)` rules deny accept any code, because those rules name no code of their own.
+The script stays outside `praxis-ai-config`, because any file change in that directory starts a reload.
+
+The rows check the policy of the earlier pages:
+
+[cols="2,3"]
+|===
+| Rows | What they show
+
+| `no token`, `user token without agent token`
+| Every request needs the user token and the agent token.
+
+| `open model`, the three `reserved model` rows, `model discovery`
+| The `llm:` routes admit and deny by model, role, and scope.
+The `http:` route admits a bodyless `GET /v1/models`.
+
+| `unlisted model`, `no model`, `repeated key`
+| The filter's fail-closed defaults deny a model without a route, a body without a model, and a body that repeats a key.
+
+| `streaming`
+| The rule under `global.defaults.llm` applies to every model.
+
+| `tool type`, `forbidden function tool`
+| The OPA and CEL tool rules deny their tools.
+|===
+
+The `unlisted model` row expects `llm.no_route`, because xref:configurer/policy-model.adoc#loaded-is-not-active[Loaded is not active] removes the catch-all route.
+If your document still has the catch-all route, change the row to `403 model_not_allowed`.
+--
+
+. Run the matrix against the test gateway.
++
+Check: every row passes, and the script exits with code 0.
++
+[source,bash]
+----
+bash policy-matrix.sh http://127.0.0.1:8081
+----
+// expect: exit 0 and not-contains "FAIL"
++
+A `FAIL` line names the case, the expected status and code, and the answer of the gateway.
+The three rows that expect HTTP 200 reach OpenAI.
+
+. Remove the test gateway.
++
+[source,bash]
+----
+podman rm -f praxis-ai-test
+----
+
+. Move the candidate policy over the watched file.
++
+[source,bash]
+----
+mv praxis-ai-candidate/llm-policy.yaml praxis-ai-config/llm-policy.yaml
+----
+
+. Check that the running gateway reloaded the policy.
+The command shows only the log lines of the last two minutes, so run it soon after the move.
++
+Check: the log shows that the reload completed.
+Repeat the check if it runs before the reload finishes.
++
+[source,bash]
+----
+podman logs --since 2m praxis-ai 2>&1 | grep 'config reload'
+----
+// expect: contains "config reload complete"
++
+A line with `config reload failed` names the error, and the gateway keeps the previous policy.
+
+. Run the matrix against the running gateway.
++
+Check: every row passes, and the script exits with code 0.
++
+[source,bash]
+----
+bash policy-matrix.sh http://127.0.0.1:8080
+----
+// expect: exit 0 and not-contains "FAIL"
+
+. Remove the candidate directory.
++
+[source,bash]
+----
+rm -r praxis-ai-candidate
+----
+
+Extend the matrix with every rule that you add: one request that the rule denies, with the rule's own code, and one request that it admits.
+xref:configurer/policy-authorization.adoc#keep-rules-small-enough-to-test[Keep rules small enough to test] explains why each rule gets its own deny code.
+
+== When a check fails
+
+[cols="1,2"]
+|===
+| What you see | Cause
+
+| Every row fails with `none`
+| No gateway answers at the URL.
+Check the health endpoint of the container.
+
+| `unbound variable` and no rows
+| The gateway URL argument or one of the four token variables is missing.
+
+| Rows fail with 401 and `auth.token_expired`
+| The tokens have expired.
+Create new ones.
+
+| `user token without agent token` gets 200
+| The document has no `jwt-client` resolver under `global.authentication`.
+
+| The tool rows get 200
+| The document has no tool rules from xref:configurer/policy-authorization.adoc[Authorize models and tools].
+Delete the rows if you skipped that page.
+
+| `--validate` fails and names `audit/logger` or `audit/ocsf`
+| The policy names an audit sink that the stock image does not register.
+
+| A response rule of an MCP route never runs, and the log warns about it
+| The filter runs with the default `body_access: read_only`.
+
+| A provider receives text that a field pipeline should redact
+| Field mutators do not rewrite inference bodies.
+The log shows a warning that request-body rewriting is not supported on the inference path.
+
+| An approval gets `-32122`
+| The Valkey store of the CIBA plugin is unreachable, or it refuses the credentials.
+The pool connects on first use, so the failure shows first on an approval.
+
+| A session taint label is gone after a policy change
+| The reload created a new in-memory session store.
+|===
+
+== Where next
+
+* xref:architecture/policy-evaluation.adoc[Policy evaluation] shows where the data controls run in the evaluation order and what an audit record covers.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] describes both reload paths and how to roll out a validated change.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a failing request to the layer that answered.

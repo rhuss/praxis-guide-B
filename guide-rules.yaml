@@ -301,3 +301,12 @@ rules:
       - '(?i)impersonation'
     forbid:
       - 'X-Agent-Token'
+  # Task 34: configurer/policy-data-audit
+  - glob: content/modules/ROOT/pages/configurer/policy-data-audit.adoc
+    require:
+      - '^Check:'
+      - 'body_access: read_write'
+      - 'X-Session-Id'
+      - '--validate'
+    forbid:
+      - 'kind: audit/(logger|ocsf)'
