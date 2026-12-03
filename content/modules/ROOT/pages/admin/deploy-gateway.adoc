@@ -1,0 +1,358 @@
+= Deploy the AI gateway
+
+// Sources:
+// ai:README.md:157-160
+// ai:docs/getting-started/quickstart.md:3-4,10-17,19-22,28-57,61-63,69-87,93-108,112-119
+// ai:docs/getting-started/build-from-source.md:179-189
+// ai:docs/developing/release.md:105-108,122-146,237-249
+// ai:Containerfile:9-11,33,116-159
+// ai:Containerfile.fips:38,175,188,204,212-213
+// ai:.github/workflows/release.yaml:169-179
+// ai:server/Cargo.toml:24-27,32-38,45-59
+// ai:Cargo.toml:122-132
+// ai:Cargo.lock:3878-3879,4035-4037
+// ai:server/src/main.rs:31-46,61-70
+// ai:server/src/server.rs:37-43,83-86,96-109,119-121,317-351,400-435,494-528,640-671,683-701,721-723
+// ai:server/src/commands.rs:14-19,140-158
+// ai:server/src/default.yaml:11-18
+// ai:docs/features.md:120-125
+// ai:docs/operations/README.md:15-19,22-23,28-29,54
+// ai:docs/operations/fips.md:9-11,16-20,25-31,34,38-39,66-77,100-118,220-225,234-238
+// ai:examples/configs/provider-route.yaml:86-87
+// praxis-ai-core:docs/operating/configuration.md:135-146
+// praxis-ai-core:docs/operating/diagnostics.md:17-18,95-100
+// praxis-ai-core:docs/operating/observability.md:557-558
+// praxis-ai-core:docs/operating/reload.md:42-43
+// praxis-ai-core:docs/operating/security-hardening.md:190-195
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-pull.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-image-inspect.1.html
+
+The Praxis AI gateway runs as a container from the image that the Praxis AI release publishes.
+This page deploys that image with a configuration directory that you own.
+You pick the image, pin its tag, and add the health listener that the image's health check probes.
+Then you validate the configuration with the image, start the gateway, check its health, and send a first request through it.
+Praxis AI is alpha software: its APIs, configuration, and operational behavior may change before `v1.0.0`.
+
+The steps follow the pattern of xref:admin/deploy-proxy.adoc[Deploy the standalone proxy].
+The gateway image runs its own server, `praxis-ai`, with its own configuration path, health port, and health check, so this page names every command in full.
+
+== Choose the image
+
+The release workflow pushes the image to GitHub Container Registry (GHCR) as `ghcr.io/praxis-proxy/ai`.
+Every run that pushes the standard image also pushes an experimental and a FIPS variant under the same tag, with the suffix `-experimental` or `-fips`.
+The standard and experimental images come from the same Containerfile and differ only in the Cargo features that they compile in:
+
+[cols="1,2,2"]
+|===
+| | Standard image | Experimental image
+
+| Reference
+| `ghcr.io/praxis-proxy/ai:{ai-version}`
+| `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`
+
+| Cargo features
+| `full`, which currently contains `aws-sigv4-filter` and `policy-engine`
+| `full,openai-all,store-all`
+
+| Experimental OpenAI groups
+| None
+| Responses, agentic loop, response store, Conversations, compaction, file resolve, and MCP tools
+
+| Store backends
+| None
+| SQLite and PostgreSQL
+
+| Used in this guide for
+| The first request and routing
+| Managed state, the agentic loop, and managed MCP tool execution
+|===
+
+Both images contain the `policy` filter with Praxis Policy Engine `{ai-ppe-version}`.
+They run the Praxis snapshot at commit `{praxis-ai-core-commit-short}`, not the Praxis {praxis-version} release that the standalone image runs.
+The lock file at the Praxis AI {ai-version} tag pins that commit, and the image build copies the lock file.
+xref:overview/versions-and-support.adoc[Versions and support] explains this release skew.
+The other experimental filters, such as the token limits, are in neither image and need a source build, as xref:overview/deployment-shapes.adoc[Deployment shapes] describes.
+
+Both images run on Alpine as the non-root user `praxis` and start `praxis-ai` in the working directory `/etc/praxis`.
+Neither ships a configuration file, so you mount one and pass its path with `-c`.
+Both expose port 8080 for the proxy listener and port 9901, where their health check probes `http://127.0.0.1:9901/healthy` with `wget`.
+The upstream quickstart states that the image is built for `linux/amd64`, and the experimental build in the release workflow sets no other platform.
+On other hosts, configure AMD64 emulation in your container runtime and keep `--platform linux/amd64` in every command.
+
+The image keeps `/etc/praxis` root-owned, because that directory holds the mounted configuration and the gateway has no reason to write there.
+For backends that keep local files, such as the SQLite response store of the experimental image, the image provides the writable state directory `/var/lib/praxis`, owned by `praxis`.
+The image declares no volume there on purpose, so that runs leave no anonymous volume behind.
+
+A release pushes the tags `<version>` and `<major>.<minor>`, which it derives from its version tag, and `latest`.
+Every run also pushes `sha-<hash>`.
+`latest` names the most recent tagged release, so this page pins the version tag `{ai-version}` instead.
+`praxis-ai` has no option that prints its version, and the Praxis AI operations checklist says to record the image digest and the enabled features with each configuration.
+
+== What your configuration must contain
+
+The gateway needs two settings from your configuration to work in the container:
+
+`admin.metrics_address: "127.0.0.1:9901"`:: Binds the health and metrics listener, which serves `/healthy`, `/ready`, and `/metrics`.
+The image's health check probes `/healthy` on this address.
+Without the setting, the gateway runs no health listener, and the health check cannot pass.
+The gateway's built-in default configuration sets this address, but the upstream quickstart configuration has no `admin` section.
+A listener on `0.0.0.0:8080`:: Binds the proxy listener to all interfaces of the container, so that the container port can be published.
+Port 8080 is the proxy port that the image exposes.
+
+`admin.address` does not replace `admin.metrics_address`.
+It binds the admin API, and the gateway registers the health endpoints only on `admin.metrics_address`.
+Several upstream example configurations, such as {ai-blob}/examples/configs/provider-route.yaml[`provider-route.yaml`], set `admin.address` to `127.0.0.1:9901`.
+When you start from one of them, set `admin.metrics_address` to `127.0.0.1:9901`.
+Validation rejects the configuration while `admin.address` overlaps that address.
+
+Neither listener has authentication.
+The operations checklist says to keep admin and metrics endpoints private, and the start below publishes neither of them.
+
+== Deploy the gateway
+
+A validation run checks your configuration with the binary that you deploy, before the gateway binds a port.
+A start that publishes only the proxy port, and only on the host's loopback address, keeps the health listener inside the container.
+
+. Pull the image.
++
+[source,bash,subs="attributes+"]
+----
+podman pull --platform linux/amd64 ghcr.io/praxis-proxy/ai:{ai-version}
+----
+
+. Record the digest of the image together with your configuration.
++
+Check: the command prints a `sha256:` digest.
++
+[source,bash,subs="attributes+"]
+----
+podman image inspect --format '{{.Digest}}' ghcr.io/praxis-proxy/ai:{ai-version}
+----
+// expect: matches /sha256:[0-9a-f]{64}/
+
+. Create the configuration directory, and run the remaining commands from the directory that contains it.
++
+[source,bash]
+----
+mkdir praxis-ai-config
+----
++
+The page mounts the directory, while the upstream quickstart mounts the single file.
+Replacing a file swaps its inode, and a container that bind-mounts the single file keeps seeing the old one.
+
+. Create the file `praxis-ai-config/praxis-ai.yaml`:
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [openai]
+
+filter_chains:
+  - name: openai
+    filters:
+      - filter: ai_operation
+      - filter: router
+        routes:
+          - path_prefix: "/v1"
+            cluster: openai_backend
+      - filter: headers
+        request_set:
+          - name: Host
+            value: api.openai.com
+      - filter: load_balancer
+        clusters:
+          - name: openai_backend
+            endpoints:
+              - "api.openai.com:443"
+            tls:
+              sni: "api.openai.com"
+----
++
+This is the upstream quickstart configuration with the `admin` section added.
+The chain `openai` classifies each request, routes paths under `/v1` to the cluster `openai_backend`, sets the `Host` header to `api.openai.com`, and forwards the request over TLS to `api.openai.com:443`.
+It adds no conversation storage, tool execution, guardrails, or client authentication.
+The gateway forwards the caller's `Authorization` header to OpenAI and holds no credentials of its own here.
+
+. Validate the configuration with the image that you deploy.
+A configuration that names a filter the binary was built without fails with an unknown filter type error.
+A configuration that passes on the experimental image can therefore fail on the standard one.
++
+`--validate` loads the configuration and runs the checks of the startup path: log override validation, filter factory instantiation, chain expansion, ordering checks, and body-limit application.
+It returns without starting the gateway.
+On failure, it prints `invalid configuration:` with the error and exits with code 1.
+Validation does not test provider connectivity or permissions.
++
+The mount option `ro` makes the directory read-only in the container, and `Z` gives it a private SELinux label for this container.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/praxis-ai.yaml
+----
+// expect: exit 0
+
+. Start the gateway.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/praxis-ai.yaml
+----
++
+* `-c` names your file.
+Without it, and without a `praxis.yaml` in `/etc/praxis`, the gateway loads its built-in default configuration.
+That configuration binds its listener to `127.0.0.1:8080`, while the upstream quickstart binds `0.0.0.0` so that the container port can be published.
+* `-p 127.0.0.1:8080:8080` publishes the proxy port on the host's loopback address only, as the upstream quickstart does.
+Port 9901 stays unpublished, and the next section checks it from inside the container.
+The operations checklist says to put public listeners behind your authentication and TLS boundary.
+* `--cap-drop all` drops all Linux capabilities.
+The Praxis hardening guide says to drop all capabilities except any needed to bind privileged ports.
+
+To deploy the experimental image, use the tag `{ai-experimental-image}` in the pull, inspect, validate, and start commands.
+
+== Check the startup
+
+A configuration that passes `--validate` can still fail at startup, for example on a busy port or a TLS file that cannot be loaded.
+Run the checks in order.
+Each one adds a stage between your configuration and the provider, so the first check that fails points to the stage to look at.
+
+. Read the startup log.
+At every start, the gateway logs the crypto provider that it installed and the FIPS status, in a line with the message `installed rustls crypto provider`.
+The default log level `info` includes that line.
++
+Check: the log contains the crypto provider line.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep 'installed rustls crypto provider'
+----
+// expect: contains "installed rustls crypto provider"
++
+Read the warnings in the log as well: they name active `insecure_options` and TLS private key files with group or world permissions.
+If the container has stopped, read the startup error and the log lines before it.
+Errors that the gateway catches itself start with `fatal:`.
+
+. Check that the gateway accepts connections.
+`/healthy` returns `{"status":"ok"}` once the server accepts connections.
+The command is the probe of the image's health check, run inside the container.
+Repeat it if it runs before startup finishes.
++
+Check: the health endpoint answers with ok.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send a first request through the published port.
+With the default Pingora backend, an occupied listener address makes binding retry before it fails, and the admin endpoints may still answer.
+A passing health check therefore does not show that the proxy listener is bound.
+The request also needs outbound DNS and HTTPS from the container to `api.openai.com`, an OpenAI API key, and access to the model that you request.
++
+Set your key and a model that your account can use, in place of `<your-openai-api-key>` and `<model-available-to-your-account>`:
++
+[source,bash]
+----
+export OPENAI_API_KEY='<your-openai-api-key>'
+export OPENAI_MODEL='<model-available-to-your-account>'
+----
++
+Check: OpenAI answers with HTTP status 200 and a Responses JSON object, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -d "{\"model\": \"$OPENAI_MODEL\", \"input\": \"Hello\"}"
+----
+// expect: exit 0
++
+An HTTP error with an OpenAI error body, for example `401` for a bad key, still means that the gateway reached the provider.
+
+The first failing check points to one stage:
+
+[cols="1,2"]
+|===
+| Failed check | Stage to look at
+
+| `--validate` exits with code 1
+| The configuration.
+The error follows `invalid configuration:`.
+An unknown filter type usually means that the image was built without the feature of that filter.
+
+| The container stops after the start
+| Startup.
+The log holds the error and the lines before it.
+
+| `/healthy` does not answer
+| The health and metrics listener.
+Either the gateway has not finished starting, or the configuration does not set `admin.metrics_address` to `127.0.0.1:9901`.
+
+| The connection to port 8080 is refused
+| The proxy listener or the published port.
+Check that the gateway runs, that its startup log shows no configuration error, and that it loaded your file through `-c`.
+
+| The request returns an OpenAI error body
+| The provider account.
+Check the key, the model access, and the quota.
+
+| The request gets no upstream response
+| The path from the gateway to the provider, which validation does not test.
+Read the gateway log, and check DNS, outbound HTTPS, CA trust, and the cluster, `Host` header, and TLS SNI of the route.
+Do not turn off TLS verification to get around a configuration error.
+|===
+
+== The FIPS image
+
+The release also pushes `ghcr.io/praxis-proxy/ai:{ai-version}-fips`.
+It is built on `ubi9/ubi-minimal` and compiles only the `aws-sigv4-filter` feature.
+It runs as UID 1001 and probes the same health URL with `curl`, so your configuration needs the same `admin.metrics_address`.
+
+[WARNING]
+====
+The FIPS image has no policy engine.
+It rejects a configuration that names the `policy` filter at startup, as it would any unknown filter.
+It also leaves out the SQLite store, context compaction, and MCP tools.
+Like the standard image, it does not enable experimental Responses, stores, or the agentic loop.
+====
+
+FIPS mode comes from the host.
+On a Red Hat Enterprise Linux (RHEL) 9 host in FIPS mode, podman passes the mode into the container.
+The image's OpenSSL then activates its FIPS provider without a flag, an environment variable, or a configuration setting.
+The module that runs in the container is UBI's own `openssl-fips-provider-so`, not the host's.
+The pinned UBI 9 images carry a build of that module, rebuilt for a CVE fix, that is still in validation with NIST.
+
+`PRAXIS_REQUIRE_FIPS=1` is a check, not a switch.
+With it set, the gateway refuses to start unless the OpenSSL provider, the kernel, and the system crypto policy all report FIPS mode.
+Only the FIPS image can honor it.
+The standard and experimental images refuse it by design, because their `policy` filter, and the response store of the experimental image, do cryptography outside the system OpenSSL.
+Listener TLS configurations are checked, and the crypto provider line is logged, only when the gateway really starts.
+The upstream {ai-blob}/docs/operations/fips.md[FIPS 140-3 guide] says to run that start with `PRAXIS_REQUIRE_FIPS=1` and to keep the line as evidence, and it lists the host prerequisites.
+
+== Where next
+
+xref:overview/deployment-shapes.adoc[Deployment shapes] compares the gateway with the standalone proxy and lists the build profiles.
+xref:overview/versions-and-support.adoc[Versions and support] explains how the gateway release relates to the Praxis and Policy Engine releases.
+
+Further pages continue from this deployment:
+
+* Send your first AI request covers calling the gateway from application code.
+* Persistence and recovery covers the state directory and the stores of the experimental image.
+* Health and observability covers `/ready` and `/metrics` on the health and metrics listener.
+* Configuration lifecycle covers which changes to a running gateway reload and which need a restart.

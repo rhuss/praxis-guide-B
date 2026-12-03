@@ -111,3 +111,18 @@ rules:
     forbid:
       - '-p\s+\S*9902:9902'
       - '--publish\s+\S*9902:9902'
+
+  # Task 15: admin/deploy-gateway
+  - glob: content/modules/ROOT/pages/admin/deploy-gateway.adoc
+    require:
+      - '^Check:'
+      - 'ghcr\.io/praxis-proxy/ai:\{ai-version\}'
+      - '\{ai-experimental-image\}'
+      - 'metrics_address'
+      - '--platform linux/amd64'
+      - '\{praxis-ai-core-commit-short\}'
+      - '\{ai-ppe-version\}'
+    forbid:
+      - 'praxis-ai --version'
+      - 'praxis-proxy/ai:latest'
+      - '^\s*address: "127\.0\.0\.1:9901"'
