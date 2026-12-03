@@ -319,3 +319,11 @@ rules:
       - '(?i)reload'
     forbid:
       - 'slow_start:|hedge_policy:'
+  # Task 36: configurer/filter-catalog
+  - glob: content/modules/ROOT/pages/configurer/filter-catalog.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '(?i)source build'
+      - '\{praxis-version\}'
+    forbid:
+      - '(?i)\bstandard image'

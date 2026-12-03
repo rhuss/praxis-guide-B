@@ -1,0 +1,470 @@
+= Filter catalog
+
+// Sources:
+// praxis:docs/filters/reference.md:8-79
+// praxis:docs/operating/build-features.md:3-6,48-50,153,163,166,172,193-195,207-209,266-267,278-279
+// praxis:docs/operating/configuration.md:912-916
+// praxis:docs/filters/http/traffic_management/router.md:12
+// praxis:docs/release.md:109-110,122,147,149-151
+// praxis:Containerfile:41
+// praxis:Containerfile.fips:18-21,37
+// praxis:crates/server/Cargo.toml:53
+// praxis:Cargo.toml:77
+// praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:47-77
+// praxis-ai-core:docs/filters/reference.md:8-79
+// praxis-ai-core:crates/filter/src/registry.rs:562-632
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:57-63,69-77
+// praxis-ai-core:crates/core/Cargo.toml:27
+// praxis-ai-core:crates/protocol/Cargo.toml:24
+// ai:docs/filters/reference.md:6,12-118
+// ai:docs/filters/README.md:17,19,35-38
+// ai:docs/features.md:3-7,31-33,68,85-93,100-113,120-125
+// ai:docs/operations/README.md:18-19,22,55
+// ai:docs/architecture/agentic-protocols.md:30-31
+// ai:docs/filters/control/token_quota.md:3-11
+// ai:docs/developing/release.md:105-108,127,132-133,138-143
+// ai:docs/operations/fips.md:25,28
+// ai:docs/guides/managed-responses.md:39-42
+// ai:docs/operations/store/schema-migration.md:12
+// ai:filters/src/register.rs:43-68,131-149,151-160,164-181,184-189,193-210,213-233,236-246,249-262,264-292,296-314,316-324,346-409,411-438,440-478,480-533,535-545,560-567,584-602
+// ai:server/Cargo.toml:24-36,40-59,60-82,103-106
+// ai:apis/Cargo.toml:109-114
+// ai:filters/Cargo.toml:19-35
+// ai:Cargo.toml:122-132
+// ai:Cargo.lock:4034-4037
+// ai:Containerfile:9-11,107-110
+// ai:Containerfile.fips:19-23,38
+
+This catalog lists the filters that this guide configures, grouped by the task they serve.
+Each entry says what the filter does, which image includes it, and which page of the guide configures it in context.
+The exact configuration fields stay in the generated references of the two projects, which list every filter name and field:
+
+* The {praxis-blob}/docs/filters/reference.md[Praxis filter reference] for the standalone proxy.
+* The {praxis-ai-core-blob}/docs/filters/reference.md[Praxis filter reference of the snapshot] that the AI gateway runs.
+* The {ai-blob}/docs/filters/reference.md[Praxis AI filter reference], grouped by the task that each filter serves.
+
+[#which-image]
+== Which image includes a filter
+
+Cargo features decide at build time which filters a binary registers.
+A configuration that names a filter the binary was built without fails at startup with an unknown filter type error.
+Validate every configuration with the image that you deploy, as xref:configurer/configuration-model.adoc#validate[Validate a configuration] shows.
+A passing validation proves that the filters are registered and that the static checks hold.
+It does not prove that backends, credentials, or tools work.
+
+The column "Included in" names one or more of these builds:
+
+[cols="1,3"]
+|===
+| Build | What it is
+
+| Standalone `{praxis-version}`
+| The standalone Praxis image `ghcr.io/praxis-proxy/praxis:{praxis-version}`.
+It builds the default Cargo features `pingora`, `config-reload`, `admin-api`, and `policy-builtins`.
+
+| AI `{ai-version}`
+| The Praxis AI image `ghcr.io/praxis-proxy/ai:{ai-version}`.
+It builds the feature set `full`, which contains `aws-sigv4-filter` and `policy-engine`.
+
+| AI `{ai-experimental-image}`
+| The Praxis AI image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`.
+It builds `full,openai-all,store-all`, so it contains every filter of AI `{ai-version}`.
+It adds the experimental OpenAI groups and the SQLite and PostgreSQL stores, and no other experimental filters.
+
+| Source build
+| A Praxis AI binary that you build from source with the named Cargo feature.
+Every feature that this catalog names for a source build is experimental and off by default, and no published image contains its filter.
+|===
+
+In the Praxis filter reference, the Feature column names the Cargo feature that a core filter needs, and most core filters need none.
+The Praxis AI filter reference has no such column.
+The feature table of the upstream {ai-blob}/docs/features.md[Praxis AI features page] maps each feature to the filters that it adds.
+
+The AI image does not run the same Praxis code as the standalone image.
+It embeds a Praxis snapshot at commit `{praxis-ai-core-commit-short}`, so a core filter with the same name can accept different keys in the two images, as the `rate_limit` entry shows.
+
+[NOTE]
+====
+The `-fips` tags of both images have no `policy` filter.
+xref:admin/deploy-proxy.adoc#deploy-the-fips-variant[Deploy the FIPS variant] and xref:admin/deploy-gateway.adoc#the-fips-image[The FIPS image] describe them.
+====
+
+[#proxy-routing-and-transformation]
+== Proxy routing and transformation
+
+These Praxis core filters pick a cluster and an endpoint, answer without a backend, change the request, and bound or limit traffic.
+
+[cols="2,4,3,3"]
+|===
+| Filter | What it does | Included in | Where this guide configures it
+
+| `router`
+| Routes a request to a cluster by path prefix and host header.
+It does not pick an endpoint.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/route-http.adoc#match-paths[Route HTTP traffic]
+
+| `load_balancer`
+| Selects an endpoint of the cluster that a router chose, with the strategy of that cluster.
+The clusters that carry proxied traffic are defined inline in this filter.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/route-http.adoc#spread-traffic-over-several-backends[Route HTTP traffic] and xref:configurer/tune-traffic.adoc#choose-a-load-balancing-strategy[Tune traffic]
+
+| `static_response`
+| Returns a fixed response without contacting any upstream.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/route-http.adoc#answer-without-a-backend[Route HTTP traffic]
+
+| `headers`
+| Adds, sets, or removes headers on upstream requests and downstream responses.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/route-http.adoc#change-headers[Route HTTP traffic]
+
+| `path_rewrite`
+| Rewrites the request path before the request goes upstream.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#translate-anthropic-messages-to-chat-completions[Route model traffic]
+
+| `timeout`
+| Enforces a maximum latency from request receipt to response headers.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/tune-traffic.adoc#the-timeout-filter[Tune traffic]
+
+| `circuit_breaker`
+| Rejects requests to clusters whose circuit is open.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/tune-traffic.adoc#circuit-breaking[Tune traffic]
+
+| `rate_limit`
+| Rejects excess traffic with 429, based on a token bucket.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+The AI images require the key `scope` with the value `local`, and the standalone image rejects that key.
+| xref:configurer/tune-traffic.adoc#rate-limits[Tune traffic]
+
+| `iterative_request_router`
+| Runs a bounded loop of sub-requests through named step pipelines, for provider failover and for agentic and tool loops.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+Standalone `{praxis-version}` builds without its experimental feature `iterative-request-router`.
+| xref:configurer/route-ai.adoc#fall-back-to-a-second-backend[Route model traffic] and xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges]
+|===
+
+[#security]
+== Security
+
+These filters authenticate and authorize requests, screen requests against fixed rules, and put a provider credential on the upstream request.
+
+[cols="2,4,3,3"]
+|===
+| Filter | What it does | Included in | Where this guide configures it
+
+| `policy`
+| Embeds the Praxis Policy Engine in the process for authentication, authorization, identity delegation, and data protection.
+| Standalone `{praxis-version}` embeds the policy engine `{praxis-ppe-version}` with every builtin and the experimental Limitador rate limiter.
+AI `{ai-version}` and AI `{ai-experimental-image}` embed the policy engine `{ai-ppe-version}` with the stable builtins and without the Limitador rate limiter.
+| xref:configurer/policy-model.adoc[Policy model and a first policy] and the policy pages after it, which target the AI gateway
+
+| `peer_identity_trust`
+| Lets a request continue only when the downstream mTLS peer identity matches a configured trusted peer.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+Standalone `{praxis-version}` builds without its experimental feature `spiffe`.
+| xref:configurer/route-ai.adoc#choose-the-filter-that-selects-the-backend[Route model traffic], which places it before `provider_route`
+
+| `guardrails`
+| Rejects requests that match string, regex, or PII rules in headers or body content.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/controls.adoc#pick-the-build[Request controls] and xref:architecture/listeners-chains-filters.adoc#branch-chains[Branch chains]
+
+| `credential_injection`
+| Injects a per-cluster API credential into upstream requests.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:configurer/credentials.adoc#inject-a-key-per-cluster[Provider credentials]
+
+| `credential_inject`
+| Replaces caller credentials with the upstream credential that `intelligent_route` or `provider_route` selected.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/credentials.adoc#inject-a-key-per-provider-profile[Provider credentials]
+
+| `callout_credentials`
+| Captures per-user secrets for callouts from ingress headers.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/credentials.adoc#per-user-credentials-for-callouts[Provider credentials]
+
+| `azure_ad`
+| Injects an Azure AD (Entra ID) bearer token into outbound requests.
+| Source build with the Cargo feature `azure-ad-filter`.
+| xref:configurer/credentials.adoc#token-filters-in-a-source-build[Provider credentials]
+
+| `gcp_adc`
+| Injects a GCP OAuth2 access token into outbound requests.
+| Source build with the Cargo feature `gcp-adc-filter`.
+| xref:configurer/credentials.adoc#token-filters-in-a-source-build[Provider credentials]
+|===
+
+The core filter `basic_auth` is not in this catalog.
+The Praxis build documentation keeps it for development and testing, because its credentials live in plaintext configuration, and recommends the policy engine for authentication.
+Standalone `{praxis-version}` builds without its feature `basic-auth-filter`.
+
+[#observability]
+== Observability
+
+These filters write access records, carry correlation IDs and trace headers, and measure token usage and latency of AI responses.
+
+[cols="2,4,3,3"]
+|===
+| Filter | What it does | Included in | Where this guide configures it
+
+| `access_log`
+| Logs a structured access record for each request and response.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:admin/health-observability.adoc#access-logs[Health and observability]
+
+| `request_id`
+| Ensures that every request carries a correlation ID.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+| xref:admin/health-observability.adoc#access-logs[Health and observability]
+
+| `trace_context`
+| Propagates W3C Trace Context and `x-request-id` correlation.
+| Standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}`.
+No published image exports spans.
+| xref:admin/health-observability.adoc#traces-with-opentelemetry[Health and observability]
+
+| `time_to_first_token`
+| Measures the time to the first token of streaming AI responses.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:admin/health-observability.adoc#time-to-first-token[Health and observability]
+
+| `token_count`
+| Extracts token usage from AI inference responses and writes unified counts to filter metadata.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/controls.adoc#meter-usage-per-tenant[Request controls]
+|===
+
+[#ai-routing-and-translation]
+== AI routing and translation
+
+These Praxis AI filters classify a model request, select a cluster or a provider for it, and translate between API formats.
+
+[cols="2,4,3,3"]
+|===
+| Filter | What it does | Included in | Where this guide configures it
+
+| `ai_operation`
+| Classifies supported AI operations from the request head.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#by-api-format[Route model traffic]
+
+| `model_to_provider`
+| Maps client-facing model IDs to existing upstream clusters and provider-specific target models.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#map-a-model-to-a-backend[Route model traffic]
+
+| `model_to_header`
+| Promotes the JSON `model` field of the request body to a request header.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/credentials.adoc#inject-a-key-per-provider-profile[Provider credentials]
+
+| `intelligent_route`
+| Selects an upstream cluster from a site or capability descriptor by an inference model name or an MCP tool name.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/credentials.adoc#inject-a-key-per-provider-profile[Provider credentials] and xref:admin/multi-region.adoc#what-the-control-plane-decides[Multi-region with AGN]
+
+| `provider_route`
+| Maps an authenticated intelligent routing selection to a private backend cluster on the provider side.
+`peer_identity_trust` must run before it.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#choose-the-filter-that-selects-the-backend[Route model traffic] and xref:architecture/deployment-topologies.adoc#what-each-gateway-decides[Deployment topologies]
+
+| `anthropic_messages_request`
+| Processes an Anthropic create-message body once and publishes its facts.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#translate-anthropic-messages-to-chat-completions[Route model traffic]
+
+| `anthropic_messages_to_chat_completions`
+| Transforms Anthropic Messages requests into Chat Completions-compatible bodies and transforms compatible responses back.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#translate-anthropic-messages-to-chat-completions[Route model traffic]
+
+| `anthropic_messages_to_chat_completions_stream`
+| Transforms streaming SSE responses between the Chat Completions and Anthropic Messages formats, one chunk at a time.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#translate-anthropic-messages-to-chat-completions[Route model traffic]
+
+| `openai_chat_completions_request`
+| Publishes body facts of native Chat Completions create requests.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:admin/health-observability.adoc#time-to-first-token[Health and observability]
+
+| `openai_chat_completions_streaming_selector`
+| Selects the response transport of the `iterative_request_router` from the effective `stream` value of a Chat Completions request.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/route-ai.adoc#fall-back-to-a-second-backend[Route model traffic]
+
+| `openai_responses_to_chat_completions`
+| Translates Responses create requests for a Chat Completions backend.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/route-ai.adoc#routes-for-the-responses-api[Route model traffic]
+
+| `anthropic_messages_to_vertexai_anthropic`
+| Translates Anthropic Messages requests to Vertex AI `rawPredict` and Vertex responses back.
+| Source build with the Cargo feature `vertex-anthropic-filter`.
+| xref:configurer/route-ai.adoc#pick-the-image[Route model traffic]
+|===
+
+[#ai-control]
+== AI control
+
+These Praxis AI filters screen content, capture identity headers, meter usage, and bound the tokens that a request may use.
+The token controls are in no published image, so xref:configurer/controls.adoc#token-limits-in-a-source-build[Token limits in a source build] builds one from source.
+
+[cols="2,4,3,3"]
+|===
+| Filter | What it does | Included in | Where this guide configures it
+
+| `ai_guardrails`
+| Calls an external AI guardrail provider to evaluate request and response bodies.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/controls.adoc#screen-content[Request controls]
+
+| `identity_header_guard`
+| Copies request headers with a configured prefix into filter metadata and removes them from the upstream request.
+It does not authenticate the caller.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/credentials.adoc#identity-in-headers[Provider credentials] and xref:configurer/controls.adoc#meter-usage-per-tenant[Request controls]
+
+| `external_metering`
+| Checks a balance with an external metering service before the request and reports token usage after the response.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/controls.adoc#meter-usage-per-tenant[Request controls]
+
+| `token_ceiling`
+| Rejects provider-bound requests whose estimated body or requested output exceeds the configured limits.
+| Source build with the Cargo feature `token-ceiling-filter`.
+| xref:configurer/controls.adoc#how-token-ceiling-decides[Request controls]
+
+| `token_rate_limit`
+| Reserves an estimated token cost at admission and reconciles it with the actual usage after the response completes.
+| Source build with the Cargo feature `token-rate-limit-filter`.
+| xref:configurer/controls.adoc#how-token-rate-limit-decides[Request controls]
+
+| `ai/token-quota`
+| A plugin for the policy engine, not an HTTP filter.
+It weights cache and reasoning tokens and returns a result that `token_rate_limit` and `external_metering` read.
+| Source build with the Cargo feature `token-quota-filter`.
+| xref:configurer/controls.adoc#pick-the-build[Request controls]
+
+| `inflight_tracker`
+| Tracks live request counts and reserved tokens per model.
+| Source build with the Cargo feature `inflight-tracker-filter`.
+| xref:configurer/controls.adoc#pick-the-build[Request controls]
+
+| `http_callout`
+| Calls an external HTTP service during request processing and feeds its response into branch-chain evaluation.
+| Source build with the Cargo feature `http-callout-filter`.
+| xref:configurer/configuration-model.adoc#build-features[The configuration model]
+|===
+
+[#agent-filters]
+== Agent filters
+
+These Praxis AI filters route MCP and A2A traffic, own the state of Responses requests, and run a model and its tools in a loop.
+MCP and A2A routing run on AI `{ai-version}`, while the managed Responses filters need AI `{ai-experimental-image}`.
+
+[WARNING]
+====
+The upstream recipe that composes gateway-managed Responses state describes itself as a single-owner loopback lab.
+It has no ingress authentication, and it warns against exposing that setup as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
+====
+
+[cols="2,4,3,3"]
+|===
+| Filter | What it does | Included in | Where this guide configures it
+
+| `mcp`
+| Extracts MCP protocol metadata, such as the method and the tool name, from JSON-RPC request bodies for routing.
+It can also broker MCP catalog operations.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+It is always compiled, with no feature flag.
+| xref:configurer/route-ai.adoc#by-mcp-tool-name[Route model traffic] and xref:configurer/state-tools.adoc#broker-mcp-tools[State and tool exchanges]
+
+| `a2a`
+| Extracts A2A protocol metadata, such as the method and the task ID, from JSON-RPC request bodies for routing.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+It is always compiled, with no feature flag.
+| xref:configurer/state-tools.adoc#route-a2a-follow-ups[State and tool exchanges]
+
+| `state_owner`
+| Establishes a normalized state owner from trusted identity sources.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges] and xref:admin/persistence.adoc[Persistence and recovery]
+
+| `openai_tool_parse`
+| Parses tool definitions and `tool_choice` from Responses request bodies and promotes routing facts without changing the body.
+| AI `{ai-version}` and AI `{ai-experimental-image}`.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges]
+
+| `openai_responses_request`
+| Processes a Responses request body once and initializes its state.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges]
+
+| `openai_responses_proxy`
+| Rebuilds the request body from the Responses state when one is present.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges]
+
+| `openai_stream_events`
+| Composes the current `iterative_request_router` execution into one logical Responses stream.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges]
+
+| `openai_responses_store`
+| Persists Responses API responses to the configured store backend, SQLite or PostgreSQL.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges] and xref:admin/persistence.adoc[Persistence and recovery]
+
+| `openai_responses_rehydrate`
+| Validates `previous_response_id` against the stored response and loads the stored turns with the current input.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges]
+
+| `openai_conversations`
+| Handles all `/v1/conversations` endpoints in the gateway.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges] and xref:admin/persistence.adoc[Persistence and recovery]
+
+| `openai_agentic_loop`
+| Controls the agentic loop of the Responses pipeline.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges]
+
+| `openai_mcp_connector`
+| Discovers and executes MCP tools for the Responses agentic loop.
+| AI `{ai-experimental-image}` only.
+| xref:configurer/state-tools.adoc#call-an-mcp-tool-with-approval[State and tool exchanges]
+
+| `anthropic_mcp_connector`
+| Executes the MCP connector of Anthropic Messages for non-Anthropic backends.
+| Source build with the Cargo feature `anthropic-mcp-connector-filter`.
+| xref:configurer/state-tools.adoc#pick-the-image[State and tool exchanges]
+|===
+
+The prefix of a filter name does not decide its image.
+`openai_tool_parse` and `openai_responses_model_rewrite` are registered without a feature gate, so AI `{ai-version}` contains them.
+The filters of the `openai-responses` feature group, such as `openai_responses_request`, need AI `{ai-experimental-image}`.
+
+[#other-filters]
+== Filters this guide does not configure
+
+The reference indexes list more filters than this catalog.
+Praxis core also has, for example, `cors`, `csrf`, `ip_acl`, `forwarded_headers`, `url_rewrite`, `compression`, `sticky_sessions`, and the gRPC filters.
+The Feature column names no Cargo feature for them, so standalone `{praxis-version}`, AI `{ai-version}`, and AI `{ai-experimental-image}` include them.
+Praxis AI registers its adapters for Azure OpenAI and Vertex Gemini without a feature gate.
+`aws_sigv4_sign` and the Bedrock adapter `openai_chat_completions_to_bedrock_converse` come with the feature `aws-sigv4-filter`, which AI `{ai-version}` builds.
+
+== Where next
+
+* xref:configurer/configuration-model.adoc#build-features[Build features and runtime configuration] explains how Cargo features and the configuration decide which filters run.
+* xref:configurer/controls.adoc#token-limits-in-a-source-build[Token limits in a source build] builds a gateway image with extra filter features.
+* xref:admin/deploy-gateway.adoc[Deploy the AI gateway] and xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] start the images that this catalog names.
