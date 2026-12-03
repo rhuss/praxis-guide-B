@@ -310,3 +310,12 @@ rules:
       - '--validate'
     forbid:
       - 'kind: audit/(logger|ocsf)'
+  # Task 35: configurer/tune-traffic
+  - glob: content/modules/ROOT/pages/configurer/tune-traffic.adoc
+    require:
+      - 'read_timeout_ms'
+      - 'circuit_breaker'
+      - 'rate_limit'
+      - '(?i)reload'
+    forbid:
+      - 'slow_start:|hedge_policy:'

@@ -1,0 +1,634 @@
+= Tune traffic
+
+// Sources:
+// praxis:docs/filters/http/traffic_management/timeout.md:6,10,16,20-23
+// praxis:docs/filters/http/traffic_management/circuit_breaker.md:6,10,12,19-22,26-32
+// praxis:docs/filters/http/traffic_management/rate_limit.md:6,10,12,14,16,18,24-28
+// praxis:docs/filters/http/traffic_management/load_balancer.md:25,43,45,46,58,60,61,65-66
+// praxis:docs/filters/http/traffic_management/router.md:34,38-39,49
+// praxis:docs/operating/load-balancing.md:159-174,335-365,543-551,553-567
+// praxis:docs/operating/health-checking.md:15-18,42-50,57-60,227-286,303-312,418-459,520-548,550-556,558-572
+// praxis:docs/operating/configuration.md:82-90,92-112,146-161,682-699,912-924,940-946,963-967
+// praxis:docs/operating/build-features.md:168,174,175
+// praxis:docs/operating/observability.md:179-192,223-238,372-386
+// praxis:examples/configs/traffic-management/rate-limiting.yaml:6-11,19-56
+// praxis:examples/configs/traffic-management/circuit-breaker.yaml:21-35
+// praxis:examples/configs/traffic-management/timeout.yaml:16-32
+// praxis:crates/filter/src/builtins/http/traffic_management/circuit_breaker/mod.rs:281-287,298-303,316-337
+// praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:376-392,397-415
+// praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:47-77
+// praxis:crates/filter/src/builtins/http/traffic_management/load_balancer/mod.rs:430
+// praxis:crates/filter/src/registry.rs:574,605,607,613
+// praxis:crates/filter/src/pipeline/checks.rs:200-208
+// praxis:crates/filter/src/metrics.rs:15-19,98-103
+// praxis:crates/core/src/config/filters.rs:18-25,276-292
+// praxis:crates/core/src/config/validate/cluster.rs:164-182
+// praxis:crates/protocol/src/http/pingora/handler/upstream_peer.rs:275-289
+// praxis:crates/protocol/src/http/pingora/handler/retry.rs:160-165,212-221
+// praxis:crates/server/src/reload.rs:135-137,164-167,371-418
+// praxis:crates/server/src/reload_diagnostics.rs:420-432
+// praxis:crates/server/Cargo.toml:53
+// praxis:Containerfile:41
+// praxis-ai-core:docs/filters/http/traffic_management/rate_limit.md:16,25,36
+// praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:46
+// praxis-ai-core:docs/operating/observability.md:148-156
+// praxis-ai-core:docs/operating/load-balancing.md:12-24,95-105
+// praxis-ai-core:docs/operating/health-checking.md:46-56,205-236,343-358,360-369,378-391
+// praxis-ai-core:docs/operating/configuration.md:712-716,721-724
+// praxis-ai-core:docs/operating/build-features.md:157
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:57-63,69-77
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/tests.rs:112-128
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:390,396,400
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/circuit_breaker/mod.rs:337-340,355-363
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/load_balancer/mod.rs:342-350,495-506
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/load_balancer/entry.rs:210-212
+// praxis-ai-core:crates/filter/src/registry.rs:581,612,614,620
+// praxis-ai-core:crates/filter/src/pipeline/checks.rs:200-208
+// praxis-ai-core:crates/filter/src/metrics.rs:16,19,108,113
+// praxis-ai-core:crates/core/src/config/filters.rs:18-25
+// praxis-ai-core:crates/core/src/retry.rs:606-631
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/upstream_peer.rs:281-294
+// ai:server/src/reload.rs:69,147-148,179-182,464-478
+// ai:server/src/server.rs:226-229
+// ai:server/src/watcher.rs:111-113,126-145,221-245
+// ai:server/Cargo.toml:103-107
+// ai:apis/Cargo.toml:114
+// ai:Cargo.toml:127-131
+// ai:Containerfile:9-11,107-110
+// url:https://github.com/praxis-proxy/praxis/pull/1435
+
+Once a route has picked a cluster, a few settings decide what happens to a request on its way to an endpoint.
+This page covers them: cluster timeouts, the `timeout` filter, circuit breaking, rate limits, endpoint health, and the choice of a load-balancing strategy.
+For each one, it says where the setting lives, what the client gets when the setting acts, and where the AI gateway differs from the standalone proxy.
+Then you add a circuit breaker, cluster timeouts, and a rate limit in shadow mode to the standalone proxy of xref:configurer/route-http.adoc[Route HTTP traffic], apply them with a reload, and read what the limit would reject.
+
+xref:architecture/routing-and-backends.adoc[Routing and backends] explains how `router` and `load_balancer` pick an endpoint, the strategies, panic mode, and the default retry behavior.
+This page builds on it.
+
+[NOTE]
+====
+The standalone proxy registers `timeout`, `circuit_breaker`, `rate_limit`, and `load_balancer` without a feature gate, and so does the Praxis snapshot that the AI gateway runs.
+Both published images therefore contain these filters.
+The gateway runs a different Praxis snapshot, at commit `{praxis-ai-core-commit-short}`, and the sections below name each place where it behaves differently.
+====
+
+== What each setting protects against
+
+[cols="2,2,2,3"]
+|===
+| Problem | Setting | Where it lives | What the client gets
+
+| An upstream that accepts a request and then stays silent
+| `read_timeout_ms`
+| The inline cluster of a `load_balancer`
+| 504 before the response starts.
+A cut-off body once the response streams.
+
+| A response slower than your latency target
+| The `timeout` filter
+| A filter chain
+| 504, after the upstream has answered.
+
+| A cluster that keeps failing
+| The `circuit_breaker` filter
+| A filter chain, after the `router`
+| 503 with `X-Circuit-State: open`.
+
+| Too many requests from one client, or in total
+| The `rate_limit` filter
+| A filter chain
+| 429 with `Retry-After` and `X-RateLimit-*` headers.
+
+| Too many requests in flight to one cluster
+| `max_connections` of a cluster
+| The inline cluster of a `load_balancer`
+| On the AI gateway, 503 with `Retry-After: 1`.
+The standalone proxy does not enforce it.
+
+| An endpoint that fails
+| `health_check`
+| A top-level cluster
+| No error.
+The load balancer skips the endpoint.
+|===
+
+== Timeouts
+
+=== Cluster timeouts
+
+The timeouts of the upstream connection belong to the inline cluster of the `load_balancer` filter.
+A top-level cluster does not configure proxied traffic, as xref:configurer/configuration-model.adoc#clusters[Clusters] explains.
+
+`connection_timeout_ms`:: Bounds the TCP handshake, before TLS.
+When it expires, the attempt fails, and the load balancer may retry on the next endpoint.
+`total_connection_timeout_ms`:: Bounds the TCP handshake and the TLS negotiation together.
+When it expires, the client gets a 504 once any retries are used up.
+The upstream reference prefers it over `connection_timeout_ms` for TLS clusters, where the handshake dominates latency.
+`read_timeout_ms`:: Bounds each read on an established upstream connection.
+A timeout before the response starts gets the client a 504.
+Once the response streams, the proxy closes the client connection with the body cut short.
+`write_timeout_ms`:: Bounds each write on an established upstream connection.
+When a request body write times out, the upload stops, and the proxy waits for whatever response the upstream sends, answering 504 if none arrives.
+The upstream reference pairs it with `read_timeout_ms`, so that this wait is bounded too.
+`idle_timeout_ms`:: Closes pooled upstream connections that have been idle for longer than this.
+
+All of these fields are optional, and an omitted field keeps the Pingora default.
+`read_timeout_ms` applies to each read, so it limits how long an upstream may stay silent, not how long a whole response may take.
+An upstream that accepts a request and never answers is bounded by `read_timeout_ms`, not by the `timeout` filter.
+`praxis_errors_total` counts requests that end in an upstream connect, read, or write timeout under `type="timeout"`.
+
+=== The timeout filter
+
+The `timeout` filter sets a maximum time from request receipt to response headers, `timeout_ms`, and answers 504 when a request exceeds it.
+Its check is post-hoc: it runs once the response headers arrive.
+By then, the request has reached the upstream, and any non-idempotent side effects have happened.
+The filter does not cancel the upstream connection, and it does not bound a hung upstream.
+The upstream documentation suggests it for enforcing SLAs and names the cluster timeouts for hung upstreams.
+Its example places the filter between the `router` and the `load_balancer`:
+
+[source,yaml]
+----
+- filter: timeout
+  timeout_ms: 5000
+----
+
+=== Timeouts of a retry policy
+
+A `retry_policy` on a cluster or on a `router` route adds two timeouts:
+
+`per_try_timeout_ms`:: Replaces the connection, TLS, read, and write timeouts of each attempt with this one value.
+`request_timeout_ms`:: The overall budget across all attempts.
+Praxis checks it before each retry and does not retry once the request has run that long.
+
+Without a `retry_policy`, a cluster keeps the legacy retry behavior, which xref:architecture/routing-and-backends.adoc#fallback-and-failover[Fallback and failover] describes.
+
+== Circuit breaking
+
+The `circuit_breaker` filter rejects requests to a cluster whose circuit is open.
+Each cluster in its `clusters` list has its own breaker, and a cluster that the list does not name passes through.
+
+`consecutive_failures`:: The number of consecutive upstream failures after which the circuit opens.
+`recovery_window_secs`:: Seconds that the circuit stays open before it lets a single probe request through.
+`half_open_timeout_secs`:: Seconds that the probe may stay in flight before the circuit opens again and starts a new recovery cycle.
+The default is 30.
+
+While the circuit is open, the filter answers every request for the cluster with 503 and the header `X-Circuit-State: open`, without contacting the upstream.
+When the probe succeeds, the circuit closes.
+
+The breaker counts a response with a 5xx status as a failure.
+A request that reached the upstream but got no response header, after a connect or read failure, counts as a failure too.
+Every other response counts as a success.
+A request that never reached the upstream, for example because an earlier filter rejected it, counts neither way.
+
+The filter reads the cluster that the `router` selected, and a request without a selected cluster passes through.
+The upstream example therefore places it after the `router` and before the `load_balancer`:
+
+[source,yaml]
+----
+- filter: circuit_breaker
+  clusters:
+    - name: backend
+      consecutive_failures: 5
+      recovery_window_secs: 30
+----
+
+The cluster name must match a cluster of the load balancer.
+
+[NOTE]
+====
+`runtime.subrequest_circuit_breaker` is a different breaker.
+It guards the shared sub-request connector of `iterative_request_router` per upstream address, not proxied traffic.
+Its state survives a reload, and a change to it takes effect only after a restart.
+====
+
+== Rate limits
+
+The `rate_limit` filter is a token bucket.
+`rate` sets the tokens added per second, and `burst` sets the capacity of the bucket.
+With `mode: global`, all clients share one bucket.
+With `mode: per_ip`, each client address has its own bucket.
+
+A request over the limit gets 429 with a `Retry-After` header and the headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`.
+Successful responses carry the `X-RateLimit-*` headers as well.
+The upstream example limits one listener per client and a second listener globally:
+
+[source,yaml]
+----
+- filter: rate_limit
+  mode: per_ip         # independent bucket per source IP
+  rate: 10             # demo value; tune for production
+  burst: 20            # demo value; tune for production
+  ipv6_prefix_len: 64  # IPv6 clients share one bucket per /64 (default 128)
+----
+
+=== Per-IP buckets
+
+In `per_ip` mode, the filter keys IPv4 clients by their full address and IPv6 clients by a network prefix, `ipv6_prefix_len`.
+The default is 128, one bucket per address.
+The upstream documentation sets 64 on an internet-facing listener, because one subscriber normally controls at least a /64 and can rotate addresses to get a fresh burst on every request.
+Inside a cluster or a LAN, it keeps 128, because a whole node or network segment can share one /64.
+It also keeps 128 behind a stateless IPv4/IPv6 translator, where translated IPv4 clients arrive with a shared prefix.
+
+The per-IP table fails closed.
+Once it holds 200,000 keys that are still within their idle window of `2 * burst / rate` seconds, every client that it has not seen before gets 429 until entries age out.
+A large ratio of `burst` to `rate` stretches that window, so the filter reference prefers a modest ratio on internet-facing listeners.
+
+=== Shadow mode
+
+`shadow: true` evaluates the limit without rejecting.
+Over-limit requests pass, `praxis_rate_limit_limited_total{shadow="true"}` counts them, and the log records each one as `rate_limit: would reject request (shadow)`.
+The bucket behaves exactly as under enforcement, so the counter shows how many requests the limit would have rejected.
+The filter reference deploys a new limit this way, tunes `rate` and `burst` against the counter, and then removes the flag to enforce.
+Enforced rejections count under `shadow="false"`.
+
+=== Placement and scope
+
+`rate_limit` is a security filter.
+Pipeline validation rejects a `rate_limit` entry with request `conditions`, because requests that do not match would bypass it.
+To limit only part of the traffic, give that traffic its own listener and chain, as the upstream example does with a per-IP listener on one port and a global listener on another.
+
+The buckets live in the process.
+Each replica enforces its own `rate` and `burst`, and a restart or a reload starts the buckets over.
+
+Validation of a `rate_limit` entry warns `filter config key resembles a known field; possible typo` for the key `rate`, with the suggestion `name`.
+The check compares each filter key with the keys of the filter entry itself, and `rate` is within two edits of `name`.
+The warning is a false positive, because `rate` is a required key of the filter.
+
+[IMPORTANT]
+====
+The two images need different `rate_limit` entries.
+The gateway's Praxis snapshot requires the key `scope`, with `local` as its only value, and validation fails without it.
+The standalone proxy does not know the key and rejects it as an unknown field.
+On the gateway, write the entry like this:
+
+[source,yaml]
+----
+- filter: rate_limit
+  mode: per_ip
+  scope: local
+  rate: 10
+  burst: 20
+----
+====
+
+== Cluster concurrency
+
+On the AI gateway, `max_connections` on an inline cluster caps the requests in flight to that cluster.
+Excess requests get 503 with `Retry-After: 1`, and `praxis_cluster_overload_rejects_total` counts them per cluster.
+A request holds its slot from endpoint selection until the response headers arrive, so a long streaming body stops holding it at its headers.
+Retries within one request share its slot, and requests pinned by session affinity bypass the cap.
+
+The standalone proxy accepts the key and checks its range, but no code path of this release enforces it, although the Praxis documentation describes the same 503.
+Praxis added the enforcement after this release, in https://github.com/praxis-proxy/praxis/pull/1435[praxis#1435].
+xref:admin/capacity.adoc[Capacity planning] covers the per-listener and process-wide `max_connections`.
+
+== Endpoint health
+
+Health checks keep failing endpoints out of rotation, and they are configured in the top-level `clusters` section.
+A cluster without a `health_check` block always counts as healthy.
+To check the endpoints that a route uses, declare the cluster at the top level and give the inline cluster of the `load_balancer` the same name, as xref:configurer/configuration-model.adoc#clusters[Clusters] shows.
+
+[cols="2,1,3"]
+|===
+| Field | Default | What it sets
+
+| `interval_ms`
+| 5000
+| Milliseconds between probe rounds.
+
+| `timeout_ms`
+| 2000
+| Per-probe timeout in milliseconds.
+It must be less than `interval_ms`.
+
+| `healthy_threshold`
+| 2
+| Consecutive successes that mark an endpoint healthy.
+
+| `unhealthy_threshold`
+| 3
+| Consecutive failures that mark an endpoint unhealthy.
+
+| `passive_unhealthy_threshold`
+| Disabled
+| Consecutive failures in real traffic that mark an endpoint unhealthy.
+
+| `passive_healthy_threshold`
+| Disabled
+| Consecutive successes in real traffic that recover an unhealthy endpoint.
+|===
+
+Passive checks watch real requests instead of sending probes.
+A failed upstream connection (a connect error, timeout, or reset) or a response status of 500 or above is a failure, and every other completed response is a success.
+Active and passive checks share the same counters.
+A success resets the failure counter and a failure resets the success counter, so an endpoint that alternates never changes its state.
+With only `passive_unhealthy_threshold` set, real traffic marks endpoints down, and only the active probes bring them back.
+
+This cluster from the upstream health checking guide adds passive thresholds to an HTTP probe:
+
+[source,yaml]
+----
+clusters:
+  - name: backend
+    endpoints:
+      - "10.0.0.1:8080"
+      - "10.0.0.2:8080"
+    health_check:
+      type: http
+      path: "/healthz"
+      interval_ms: 5000
+      timeout_ms: 2000
+      healthy_threshold: 2
+      unhealthy_threshold: 3
+      passive_unhealthy_threshold: 5
+      passive_healthy_threshold: 3
+----
+
+The upstream guide gives this tuning advice:
+
+* An `unhealthy_threshold` of 1 to 2 removes failing endpoints fast but reacts to transient errors.
+A value of 3 to 5 tolerates them but removes a failed endpoint later.
+* A `healthy_threshold` of at least 2 confirms that an endpoint responds consistently before it rejoins rotation.
+* Passive checks see every request, so set `passive_unhealthy_threshold` higher than `unhealthy_threshold` and allow for your normal error rate.
+* Shorter intervals detect failures sooner but send more probe traffic, which adds up on large clusters.
+
+Two restrictions apply to probes:
+
+* Probes to loopback, link-local, and cloud metadata addresses are blocked.
+`insecure_options.allow_private_health_checks` together with `allow_private_endpoints` lifts the block for local development, and the upstream guide says never to use them in production.
+xref:configurer/route-http.adoc#private-backends[Reach backends on private addresses] covers the endpoint checks.
+* HTTP probes connect in plaintext unless the binary has the `tls-health-check` feature, which neither published image builds.
+A TLS cluster with an HTTP probe logs a startup warning, and the upstream guide suggests a TCP probe for it.
+
+When every endpoint of a cluster is unhealthy, the load balancer routes to all of them, as xref:architecture/routing-and-backends.adoc#endpoint-health[Endpoint health] describes.
+
+== Choose a load-balancing strategy
+
+The Praxis documentation of the standalone proxy gives this decision guide:
+
+. If you need session affinity, use `consistent_hash` with the header that identifies the session.
+. If the backends have uniform latency, use `round_robin`, and add weights if their hardware differs.
+. If the backends have variable latency, use `least_connections` for fewer than five endpoints and `p2c` for five or more.
+. If you are unsure, start with `round_robin`, the default, and switch if monitoring reveals uneven load.
+
+The documentation of the gateway's Praxis snapshot drops the endpoint count.
+It says that `least_connections` and `p2c` both scan the endpoint pool, so measure your workload to choose between them.
+
+`consistent_hash` is weighted modulo hashing, so adding or removing an endpoint remaps most keys, not a share of 1/N.
+Both versions of the documentation name `ring_hash` or `maglev` for cases where endpoint changes must move few keys, such as caching layers.
+The hash function, FNV-1a, is unkeyed: someone who knows the backend addresses can craft header values that target one backend.
+For adversarial environments, the documentation pairs consistent hashing with rate limiting.
+
+Two cluster and route options are not available in the published images.
+Neither image builds the `slow-start` or the `hedged-requests` feature.
+A binary without `slow-start` rejects a cluster's `slow_start` key as an unknown field.
+Without `hedged-requests`, a route's `hedge_policy` is parsed, and every request stays on one upstream.
+
+== Reloads and restarts
+
+A reload applies changes to the filter pipeline, which includes rate limit and circuit breaker settings, cluster timeouts, and load balancer endpoints, weights, and strategies.
+It also applies changes to health check settings, and it rebuilds the health registry and the probe tasks.
+Both servers reload these changes, as xref:admin/config-lifecycle.adoc#which-changes-a-reload-applies[Which changes a reload applies] lists.
+The per-listener and process-wide connection limits and `runtime.subrequest_circuit_breaker` need a restart.
+
+A reload resets the state that this page tunes:
+
+* Rate limiters and circuit breakers start over.
+The Praxis documentation tells you to expect a brief burst window for rate limiters and a closed circuit for circuit breakers right after a reload.
+When the new configuration contains either filter, both servers log a warning that starts with `stateful filters (rate_limit, circuit_breaker) have been reset`.
+* The standalone proxy keeps the unhealthy flags of endpoints in clusters whose `health_check` did not change.
+It carries only the flag, not the failure count, so the new probes must confirm recovery before such an endpoint rejoins rotation.
+* The AI gateway builds a new health registry and keeps no unhealthy flags.
+Every endpoint starts healthy, so traffic can reach a known-down endpoint until the new probes detect it again.
+
+On the gateway, any file event in the configuration directory starts a reload, also with unchanged content, and resets this state as well.
+xref:admin/config-lifecycle.adoc#state-that-a-reload-resets[State that a reload resets] covers the state that survives.
+
+== Watch the effect
+
+These series on `/metrics` show the settings of this page at work.
+xref:admin/health-observability.adoc[Health and observability] covers the health and metrics listener that serves them.
+
+[cols="2,3"]
+|===
+| Series | What it shows
+
+| `praxis_http_requests_total`
+| Completed requests by method, `status_class`, `route`, and `cluster`.
+The 429, 503, and 504 answers of this page appear in the `4xx` and `5xx` classes.
+
+| `praxis_errors_total`
+| Failed requests by cause.
+`type="timeout"` counts upstream connect, read, and write timeouts, `upstream_unavailable` counts unreachable upstreams, and `filter_reject` counts requests that a filter rejected.
+
+| `praxis_rate_limit_limited_total`
+| Requests over a `rate_limit` bucket, labeled `shadow="true"` or `shadow="false"`.
+
+| `praxis_circuit_breaker_open`
+| `1` while the circuit of a cluster is open or half-open, `0` while it is closed.
+
+| `praxis_lb_panic_mode_total`
+| Load balancer selections in panic mode, per cluster.
+
+| `praxis_cluster_overload_rejects_total`
+| Gateway only.
+Requests that the `max_connections` of a cluster shed, per cluster.
+|===
+
+The log records these events:
+
+* `circuit breaker tripped, rejecting request`, with the cluster, at `warn` level.
+* `rate_limit: rejecting request (429)`, at `info` level.
+* `endpoint transitioned to unhealthy` and `endpoint transitioned to healthy` for active probes, at `info` level, and `passive health: endpoint marked unhealthy` at `warn` level.
+* `all endpoints unhealthy, routing to all (panic mode)`, at `warn` level.
+
+== Tune a cluster on the standalone proxy
+
+A new rate limit can reject traffic that you meant to serve, so you first run it in shadow mode and read what it would reject.
+These steps add a per-IP rate limit in shadow mode, a circuit breaker, and cluster timeouts to the configuration of xref:configurer/route-http.adoc[Route HTTP traffic].
+They apply the change with a reload, as xref:admin/config-lifecycle.adoc#apply-a-change-to-the-standalone-proxy[Apply a change to the standalone proxy] does, and then enforce the limit.
+The commands use the container `praxis`, which reads `praxis-config/config.yaml`, and the endpoints of your backends from that page.
+
+. Write the file `praxis-config/candidate.yaml` with this content, and replace the endpoints with those of your backends:
++
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9902"
+
+listeners:
+  - name: default
+    address: "0.0.0.0:8080"
+    filter_chains:
+      - main
+
+filter_chains:
+  - name: main
+    filters:
+      - filter: static_response
+        status: 200
+        headers:
+          - name: Content-Type
+            value: application/json
+        body: '{"status": "ok"}'
+        conditions:
+          - when:
+              path: "/healthz"
+
+      - filter: rate_limit
+        mode: per_ip
+        rate: 10
+        burst: 20
+        shadow: true
+
+      - filter: router
+        routes:
+          - path_prefix: "/api/"
+            cluster: api
+
+          - path_prefix: "/static/"
+            cluster: static
+
+          - path_prefix: "/"
+            cluster: default
+
+      - filter: circuit_breaker
+        clusters:
+          - name: api
+            consecutive_failures: 5
+            recovery_window_secs: 30
+
+      - filter: headers
+        response_set:
+          - name: "Cache-Control"
+            value: "public, max-age=300"
+        conditions:
+          - when:
+              path_prefix: "/static/"
+              methods: [GET, HEAD]
+
+      - filter: load_balancer
+        clusters:
+          - name: api
+            endpoints:
+              - "10.0.0.11:3000"
+              - "10.0.0.12:3000"
+              - "10.0.0.13:3000"
+            connection_timeout_ms: 3000
+            read_timeout_ms: 30000
+            write_timeout_ms: 10000
+
+          - name: static
+            endpoints:
+              - "static.example.internal.:4000"
+            trusted_private_endpoints:
+              - "static.example.internal"
+
+          - name: default
+            endpoints:
+              - "10.0.0.21:5000"
+----
++
+The file adds three things to the configuration of the route page:
++
+* `rate_limit` runs after the `static_response`, so `/healthz`, which the proxy answers itself, uses no tokens.
+`rate` and `burst` are the demo values of the upstream example, and `shadow: true` lets over-limit requests pass.
+* `circuit_breaker` follows the `router` and opens the circuit of `api` after five consecutive failures, for 30 seconds, as in the upstream example.
+* The `api` cluster gets the connection, read, and write timeouts of the connection options example in the upstream load-balancing guide.
++
+The watcher of the standalone proxy ignores `candidate.yaml`, because it reacts only to `config.yaml` and the documents that its filters read.
+
+. Validate the candidate with the image that you deploy.
+The `z` mount option gives the file a shared SELinux label, so that the running proxy can read it after the rename.
+The output includes the false-positive warning about the key `rate` that <<placement-and-scope>> explains.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm \
+  -v "$PWD/praxis-config/candidate.yaml:/etc/praxis/config.yaml:ro,z" \
+  ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
+----
+// expect: exit 0
+
+. Note the time, and rename the candidate over the watched file.
++
+[source,bash]
+----
+since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mv praxis-config/candidate.yaml praxis-config/config.yaml
+----
+
+. Read the log lines that the reload wrote since that time.
+The watcher waits for edits to settle, so repeat the command if it prints nothing at first.
++
+Check: the log shows a completed reload and the reset of the stateful filters.
++
+[source,bash]
+----
+podman logs --since "$since" praxis 2>&1 | grep -E 'config reload|stateful filters|restart'
+----
+// expect: contains "config reload complete" and contains "stateful filters"
+
+. Send 40 requests at once to the `api` cluster, and count the status codes.
+`xargs -P 40` starts all requests in parallel, so they arrive faster than the bucket refills.
++
+Check: no line shows 429, because the limit runs in shadow mode.
++
+[source,bash]
+----
+seq 40 | xargs -P 40 -I{} curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/api/users | sort | uniq -c
+----
+// expect: not-contains " 429"
+
+. Read the rate-limit counter.
++
+Check: the counter has a series with `shadow="true"`, which counts the requests that the limit would have rejected.
++
+[source,bash]
+----
+podman exec praxis wget -qO- http://127.0.0.1:9902/metrics | grep praxis_rate_limit_limited_total
+----
+// expect: contains 'shadow="true"'
+
+. Read the headers of one response from the `api` cluster.
++
+Check: the response carries the bucket state in `x-ratelimit-limit`, `x-ratelimit-remaining`, and `x-ratelimit-reset`.
++
+[source,bash]
+----
+curl -s -D - -o /dev/null http://127.0.0.1:8080/api/users
+----
+// expect: contains "x-ratelimit-limit"
+
+. When the counter matches what you intend to reject, write a candidate without the `shadow` line, and apply it with steps 2 to 4.
++
+[source,bash]
+----
+sed '/shadow: true/d' praxis-config/config.yaml > praxis-config/candidate.yaml
+----
+
+. Send 40 requests at once again.
++
+Check: some lines show 429, the requests that the limit now rejects.
++
+[source,bash]
+----
+seq 40 | xargs -P 40 -I{} curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/api/users | sort | uniq -c
+----
+// expect: contains " 429"
+
+For the AI gateway, add the same filters to the chain in `praxis-ai-config/praxis-ai.yaml`, with `scope: local` in the `rate_limit` entry.
+Then apply the file with xref:admin/config-lifecycle.adoc#apply-a-change-to-the-ai-gateway[Apply a change to the AI gateway].
+
+== Where next
+
+* xref:architecture/routing-and-backends.adoc[Routing and backends] explains endpoint selection, panic mode, and retries.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists every reload and restart case of both servers.
+* xref:admin/health-observability.adoc[Health and observability] covers the metrics listener and access logs.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a symptom to the failing layer.
+
+A further page of the Gateway configuration guide continues from here:
+
+* Filter catalog states which image includes each filter.

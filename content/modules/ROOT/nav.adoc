@@ -21,6 +21,7 @@
 ** xref:configurer/policy-authorization.adoc[Authorize models and tools]
 ** xref:configurer/policy-identity.adoc[Identity and delegation]
 ** xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing]
+** xref:configurer/tune-traffic.adoc[Tune traffic]
 * xref:admin/index.adoc[Platform administration guide]
 ** xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]
 ** xref:admin/deploy-gateway.adoc[Deploy the AI gateway]
