@@ -1,0 +1,793 @@
+= Request controls
+
+// Sources:
+// ai:docs/filters/control/ai_guardrails.md:6,10,12,14,18,20,24,26,28,30,32
+// ai:docs/guides/guardrails.md:7,13-18,27-75,77-81,100-106,108-111
+// ai:filters/src/guardrails/config.rs:83-105
+// ai:filters/src/guardrails/filter.rs:1049-1066
+// ai:filters/src/guardrails/providers/nemo.rs:28,66-68,141-145,212-219,366-380
+// ai:apis/src/callout_target.rs:20-24,57-60
+// ai:filters/src/register.rs:44-45,55-56,222-225,241-245,282-291,296-314,573-602
+// ai:docs/filters/README.md:18-23,29,35-40
+// ai:docs/guides/token-limits.md:9-21
+// ai:docs/features.md:80-83,92,120-125
+// ai:docs/developing/release.md:135-142
+// ai:docs/getting-started/quickstart.md:13-15
+// ai:docs/getting-started/build-from-source.md:12-19
+// ai:server/Cargo.toml:25,27-38,57,59,74-79
+// ai:filters/Cargo.toml:19-35,94-98
+// ai:Containerfile:9-11,107-110,116-159
+// ai:Makefile:9,122-123
+// ai:docs/filters/control/token_ceiling.md:6,12-15
+// ai:filters/src/token_usage/ceiling.rs:51-57,112-120,130-144,179-181,193-253
+// ai:examples/configs/token-ceiling.yaml:1-9
+// ai:docs/filters/control/token_rate_limit.md:6,10,14,18,60,68,74,85,87,103-104,110-112,124,133
+// ai:filters/src/token_rate_limit/mod.rs:71-76,87-90,216-220,2502-2517,2964-2971
+// ai:examples/configs/token-rate-limit.yaml:3-6,82-93,118-133
+// ai:docs/filters/control/token_quota.md:3-11
+// ai:docs/filters/control/inflight_tracker.md:6
+// ai:docs/filters/control/identity_header_guard.md:6,10,16-17
+// ai:filters/src/identity.rs:15,19
+// ai:filters/src/identity_guard/config.rs:27-32
+// ai:docs/filters/control/external_metering.md:10,14,18,20,29,34,36-37,40,42
+// ai:filters/src/metering/mod.rs:663-686,1091-1142
+// ai:examples/configs/external-metering-file-key.yaml:8-15,26-29
+// ai:server/src/server.rs:317-322,343-351
+// praxis-ai-core:crates/core/src/config/insecure_options.rs:183-185,196-210
+// praxis-ai-core:crates/filter/src/pipeline/mod.rs:878-895
+// praxis-ai-core:crates/filter/src/pipeline/checks.rs:200-208
+// praxis-ai-core:crates/filter/src/registry.rs:418,604
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/request_filter/pipeline.rs:525-536
+// praxis-ai-core:docs/filters/http/security/guardrails.md:6
+// url:https://docs.podman.io/en/latest/markdown/podman-build.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-image-exists.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://git-scm.com/docs/git-clone
+
+Request controls decide which requests the gateway forwards to a provider and record what the accepted ones use.
+This page configures them on the Praxis AI gateway: content screening with `ai_guardrails`, identity capture with `identity_header_guard`, usage metering with `external_metering`, and token limits with `token_ceiling` and `token_rate_limit`.
+The first three run on the standard image.
+The token limits are in no published image, so their procedure builds an image from source with their Cargo features.
+The page also lists the requests that each control passes without inspection, because a filter in the chain does not prove that it inspects every request.
+
+The steps continue from xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+There, the container `praxis-ai` reads its configuration from the directory `praxis-ai-config`, mounted at `/etc/praxis`, and forwards the caller's `Authorization` header to OpenAI.
+`OPENAI_API_KEY` and `OPENAI_MODEL` hold your key and a model that your account can use, as on that page.
+
+[#pick-the-build]
+== Pick the build
+
+Each control needs a binary that registers it.
+A configuration that names a filter the binary was built without fails with an `unknown filter type` error, so validate every file with the image that you deploy.
+
+[cols="2,2,2"]
+|===
+| Control | Filter | Compiled into
+
+| Screen content with NeMo Guardrails, an external guardrail service
+| `ai_guardrails`
+| The standard image.
+
+| Reject requests that match string, regex, or PII rules
+| `guardrails` (Praxis core)
+| The standard image.
+
+| Capture identity headers and remove them from the upstream request
+| `identity_header_guard`
+| The standard image.
+
+| Check a balance before the request and report usage after it
+| `external_metering`
+| The standard image.
+
+| Reject oversized input or unbounded output
+| `token_ceiling`
+| No published image.
+A source build with the Cargo feature `token-ceiling-filter`.
+
+| Reserve token budgets and reconcile them with actual usage
+| `token_rate_limit`
+| No published image.
+A source build with `token-rate-limit-filter`.
+
+| Weight cache and reasoning tokens in a quota
+| The Praxis Policy Engine plugin `ai/token-quota`
+| No published image.
+A source build with `token-quota-filter`.
+
+| Track live requests and reserved tokens per model
+| `inflight_tracker`
+| No published image.
+A source build with `inflight-tracker-filter`.
+|===
+
+The experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` adds the experimental OpenAI groups and the SQLite and PostgreSQL stores to the standard build, and no other experimental filters.
+It therefore contains none of the token controls.
+All four token features are experimental and off by default:
+
+* The configuration of `token_rate_limit` may change between releases.
+* `token-quota-filter` registers a plugin with the policy engine, not an HTTP filter.
+`token_rate_limit` and `external_metering` read its weighted result.
+* Nothing reads the counters of `inflight_tracker` yet, because no scorer and no HTTP endpoint use them.
+
+A policy in the AI image cannot rate-limit with the Limitador plugin either, because the build of the `policy` filter leaves that experimental plugin out.
+xref:architecture/policy-evaluation.adoc#compiled-in-is-not-configured[Compiled in is not configured] explains which plugins the build selects.
+
+Build features, a page of the Reference, lists every Cargo feature of the gateway and the filters that each one adds.
+
+[#what-a-filter-does-not-prove]
+== What a filter in the chain does not prove
+
+`praxis-ai --validate` proves that the binary registers each filter and that the file passes the static checks.
+It does not prove backend compatibility or credentials.
+It does not prove that a control inspects every request either, because each control passes some requests on without inspecting or limiting them:
+
+[cols="1,3"]
+|===
+| Filter | Requests it passes without inspection or limit
+
+| `ai_guardrails`
+| With `failure_mode: open`, any request whose NeMo call times out or fails.
+Validation rejects that mode unless `insecure_options.allow_open_security_filters` or `insecure_options.skip_pipeline_validation` is set.
+Responses, unless `phase.response` is `true`.
+With response screening on, non-2xx responses and responses to requests without a body.
+Response metadata, such as annotations and log probabilities, which NeMo does not screen.
+
+| `external_metering`
+| A request without a tenant identity, when `default_username` is unset.
+A request whose budget verdict is unavailable, when `fail_open` is `true`, the default.
+
+| `token_ceiling`
+| A request without a body.
+The requested output, when only `max_input_tokens` is set.
+
+| `token_rate_limit`
+| A request that matches no rule.
+With `backend.on_failure: open` on a shared backend, every request during a backend outage.
+
+| `identity_header_guard`
+| Every request, because the filter verifies no header.
+It captures every header with its prefix, including headers that a client set.
+|===
+
+A request that the guardrails filter cannot classify fails closed: a missing operation match, an unsupported operation, or a malformed body rejects the request.
+`ai_guardrails` extracts text from Chat Completions, selected OpenAI Responses operations, and selected Anthropic Messages text content.
+MCP traffic needs its protocol filter to publish the JSON-RPC identity before the guardrails filter can extract it.
+
+[IMPORTANT]
+====
+A filter in the chain is not proof of complete inspection coverage.
+Validation proves registration and static constraints only.
+The upstream guardrails recipe confirms a block with a prompt that the deployed rails are known to block, and with the request counts of the backend.
+The guardrails procedure below sends one prompt that must pass and one that must be blocked.
+====
+
+[#screen-content]
+== Screen content with ai_guardrails
+
+`ai_guardrails` sends the text of each client request to NeMo Guardrails before the gateway forwards it.
+NeMo answers with a verdict of `passed`, `blocked`, or `modified`.
+A blocked request gets HTTP 403 and never reaches the provider.
+When NeMo modifies a Chat Completions prompt, the gateway can forward the masked text.
+With the default `failure_mode: closed`, a NeMo error rejects the request, so an error never counts as a passed check.
+
+The filter is a security filter.
+Validation rejects request `conditions` on it, because the gateway would skip it for requests that do not match.
+Its body hooks also do not run inside a branch, so a router branch is no substitute for conditions.
+The registration code therefore says that a listener that also serves `/v1/responses` or `/v1/embeddings` needs a separate Chat Completions listener for this filter.
+The procedure follows the upstream recipe and routes only `/v1/chat/completions`.
+
+You need NeMo Guardrails 0.24.0 or later, with a deployed guardrail configuration, reachable from the gateway container.
+Pick one prompt that your deployed rails are known to pass and one that they are known to block, because a generic prompt may not trigger any rail.
+
+. Write the file `praxis-ai-config/guardrails.yaml` with this content:
++
+--
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [guarded]
+
+filter_chains:
+  - name: guarded
+    filters:
+      - filter: ai_operation
+      - filter: ai_guardrails
+        outbound_chain: nemo-outbound
+        provider:
+          type: nemo
+          endpoint: "<nemo-url>"
+          guardrails:
+            config_ids: ["<nemo-config-id>"]
+          timeout_ms: 5000
+        phase:
+          request: true
+          response: false
+      - filter: router
+        routes:
+          - path_prefix: "/v1/chat/completions"
+            cluster: openai_backend
+      - filter: headers
+        request_set:
+          - name: Host
+            value: api.openai.com
+      - filter: load_balancer
+        clusters:
+          - name: openai_backend
+            endpoints:
+              - "api.openai.com:443"
+            tls:
+              sni: "api.openai.com"
+  - name: nemo-outbound
+    filters:
+      - filter: request_id
+----
+
+Replace the two placeholders:
+
+`<nemo-url>`:: The URL of the NeMo `/v1/checks` endpoint, such as `https://nemo.default.svc:8443/v1/checks` from the filter reference.
+The reference says to use `https://` in production.
+For a server certificate that a private CA signed, add `tls.ca_file` under `provider` with the path of the PEM bundle.
+`praxis-ai-config` is mounted at `/etc/praxis`, so a bundle in that directory has a path such as `/etc/praxis/nemo-ca.pem`.
+Without `tls.ca_file`, the call uses the trust store of the gateway process.
+`<nemo-config-id>`:: The ID of your deployed NeMo configuration.
+Without the `guardrails` key, the gateway sends no configuration IDs, so NeMo can use its default configuration.
+
+The other settings come from the upstream recipe:
+
+* `ai_operation` runs first, because its operation match selects the extractor for the request body.
+* `phase` screens requests and leaves responses alone, which are also the defaults.
+* `timeout_ms` bounds each NeMo call to 5000 milliseconds, instead of the default 10000.
+* `outbound_chain` names the chain `nemo-outbound`, which runs around every NeMo call.
+Here it only adds a request ID.
+Destination-bound authentication, authorization, audit, and static service credentials for NeMo belong in this chain.
+
+On every call, the gateway checks the address of the NeMo host and rejects loopback, private, link-local, and other non-public addresses.
+If NeMo runs at such an address, add `allow_private_upstreams: true` under a top-level `insecure_options` key, as the upstream recipe does.
+That option lifts the runtime check for every upstream connection of the gateway, while cloud metadata, unspecified, and multicast addresses stay blocked for the NeMo call.
+--
+
+. Validate the file with the standard image.
+Validation checks the shape of the NeMo URL, not whether NeMo answers.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/guardrails.yaml
+----
+// expect: exit 0
+
+. Replace the running gateway with one that uses the file.
++
+[source,bash,subs="attributes+"]
+----
+podman rm -f praxis-ai
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/guardrails.yaml
+----
++
+Check: the health endpoint answers with ok.
+Repeat the check if it runs before startup finishes.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send the prompt that your rails pass, in place of `<prompt-your-rails-pass>`.
++
+Check: OpenAI answers with a Chat Completions object, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"<prompt-your-rails-pass>\"}]}"
+----
+// expect: exit 0
+
+. Send the prompt that your rails block, in place of `<prompt-your-rails-block>`.
++
+Check: the gateway answers with HTTP status 403.
++
+[source,bash]
+----
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"<prompt-your-rails-block>\"}]}"
+----
+// expect: contains "403"
++
+The blocked request never reaches OpenAI.
+The upstream recipe confirms this with the request counts of the backend.
+
+=== Screen responses
+
+With `phase.response: true`, the filter also screens the model's output before the gateway returns it.
+The upstream recipe keeps response screening off.
+With it on, these limits apply:
+
+* Chat Completions requests with `"stream": true` get HTTP 422 while response screening is on, until incremental SSE evaluation is supported.
+* The filter screens only 2xx responses to requests that carried a body.
+Other responses, for example to `GET /v1/models`, reach the client unevaluated, with their original status and body.
+* For response screening, the gateway asks the upstream for an unencoded body, and an encoded model response gets HTTP 502.
+* Visible reasoning in the output, such as a Responses reasoning summary or Anthropic thinking blocks, replaces the whole response with an `evaluation_failed` error document.
+* When NeMo blocks a response, the gateway replaces the response body with an error document whose `code` is `content_blocked`.
+
+[#meter-usage-per-tenant]
+== Meter usage per tenant
+
+`external_metering` asks an external metering service for the balance of a tenant before the gateway forwards a request.
+After the response, it reports the token usage of the request to the same service.
+Both calls go to `metering_url`: the balance check as `GET /api/v1/customers/<username>/entitlements/<feature-key>/value?model=<model>`, and the usage report as a CloudEvents 1.0 JSON `POST /api/v1/events`.
+The service decides, and the gateway enforces its answer with stable response bodies:
+
+[cols="1,2,3"]
+|===
+| Status | Body | Cause
+
+| 429
+| `token budget exhausted`
+| The service denied the budget.
+
+| 403
+| `model not allowed for this user`
+| The service denied the model.
+This needs `model_policy_check: true`.
+
+| 503
+| `metering system unavailable`
+| The verdict was unavailable while its gate was closed.
+The budget gate is closed when `fail_open` is `false`, and the model gate always is.
+|===
+
+A verdict is unavailable when the service is unreachable, times out, or returns an unusable payload.
+With `fail_open: true`, the default, such a request proceeds without a budget decision.
+
+The identity headers share the prefix in `identity_header_prefix`, `x-tenant-` by default.
+The filter reads `<prefix>username`, `<prefix>group`, `<prefix>subscription`, `<prefix>model`, `<prefix>organization-id`, and `<prefix>cost-center`.
+It takes the tenant identity from the most trusted source available, and a higher source always wins:
+
+. An identity that a policy or authentication filter verified from a token.
+. Verified `<prefix>*` metadata that an authentication filter wrote.
+. The metadata that `identity_header_guard` wrote.
+. Raw `<prefix>*` request headers.
+
+A request without a username is not metered, unless `default_username` sets a fallback name.
+
+The filter also removes `Authorization`, `x-api-key`, and `Accept-Encoding` from the upstream request.
+The provider therefore never receives the caller's key, and the gateway must own the provider key.
+The gateway applies pending header removals before injected headers, so `credential_injection` can still set the gateway's key.
+
+`identity_header_guard` copies the headers with its prefix into filter metadata and removes them from the upstream request.
+Place it before any filter that reads identity from request headers.
+xref:configurer/credentials.adoc#identity-in-headers[Identity in headers] describes the filter.
+When both filters run in one chain, `identity_metadata_namespace` of `external_metering` must match `metadata_namespace` of `identity_header_guard`, and both default to `identity`.
+
+[CAUTION]
+====
+The procedure takes the tenant from `x-tenant-*` request headers, the least trusted source.
+Neither filter can tell a header that a client set from one that your ingress set.
+Delete these headers and then set them from authenticated data at a trusted ingress in front of the gateway.
+Alternatively, let the `policy` filter verify a token, as xref:architecture/policy-evaluation.adoc#identity[Identity] describes, so that `external_metering` meters the verified identity, the first source in the list.
+====
+
+You need a metering service that implements the two calls and that the gateway container can reach, and the Podman secret `openai-api-key` from xref:configurer/credentials.adoc#inject-a-key-per-cluster[Inject a key per cluster].
+
+. Write the file `praxis-ai-config/metering.yaml` with this content, and replace `<metering-url>` with the base URL of your metering service:
++
+--
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [metered]
+
+filter_chains:
+  - name: metered
+    filters:
+      - filter: identity_header_guard
+        prefix: "x-tenant-"
+        metadata_namespace: "identity"
+      - filter: ai_operation
+      - filter: router
+        routes:
+          - path_prefix: "/v1/chat/completions"
+            cluster: openai_backend
+      - filter: headers
+        request_set:
+          - name: Host
+            value: api.openai.com
+      - filter: external_metering
+        metering_url: "<metering-url>"
+        timeout_seconds: 5
+        feature_key: "inference-tokens"
+        source: "ai-gateway"
+        provider: "openai"
+        fail_open: true
+        identity_header_prefix: "x-tenant-"
+        identity_metadata_namespace: "identity"
+      - filter: credential_injection
+        clusters:
+          - name: openai_backend
+            header: Authorization
+            header_prefix: "Bearer "
+            env_var: OPENAI_API_KEY
+      - filter: token_count
+        provider: openai
+      - filter: load_balancer
+        clusters:
+          - name: openai_backend
+            endpoints:
+              - "api.openai.com:443"
+            tls:
+              sni: "api.openai.com"
+----
+
+The chain runs `identity_header_guard` first, before any filter that reads identity.
+`external_metering` is declared before `token_count`, because response hooks run in reverse order, so `token_count` extracts the usage before `external_metering` reports it.
+`credential_injection` sets the key from `OPENAI_API_KEY` for the cluster `openai_backend`, as on the credentials page.
+
+The metering calls reject non-public addresses before they connect.
+If your metering service runs at a loopback, private, or link-local address, add `allow_private_endpoint: true` to the filter.
+To authenticate the metering calls, add `internal_auth_token` with one of `value`, `env_var`, or `file`.
+A `file` source rotates without a restart, and a missing, unreadable, or empty file stops the gateway at startup.
+--
+
+. Validate the file with the standard image.
+`credential_injection` reads the key when the filter is built, so validation needs the secret too.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  --secret openai-api-key,type=env,target=OPENAI_API_KEY \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/metering.yaml
+----
+// expect: exit 0
+
+. Replace the running gateway with one that uses the file and the secret.
+The file holds a gateway-owned key and authenticates no caller, so the command publishes the listener on the host's loopback address only.
++
+[source,bash,subs="attributes+"]
+----
+podman rm -f praxis-ai
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  --secret openai-api-key,type=env,target=OPENAI_API_KEY \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/metering.yaml
+----
++
+Check: the health endpoint answers with ok.
+Repeat the check if it runs before startup finishes.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send a request as a tenant that has a budget in your metering service, in place of `<tenant>`, and without a provider key.
++
+Check: OpenAI answers with a Chat Completions object, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "x-tenant-username: <tenant>" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+----
+// expect: exit 0
++
+Your metering service has now received a balance check for `<tenant>` and, after the response, a usage event.
+A tenant whose budget the service denies gets HTTP 429 with `token budget exhausted` instead.
+
+[#token-limits-in-a-source-build]
+== Token limits in a source build
+
+`token_ceiling` and `token_rate_limit` act before the provider sees a request.
+`token_ceiling` rejects a single request that is too large.
+`token_rate_limit` reserves an estimated number of tokens for each request against a budget, and reconciles the reservation with the actual usage once the response completes.
+
+[#how-token-ceiling-decides]
+=== How token_ceiling decides
+
+The filter needs at least one of two limits:
+
+`max_input_tokens`:: The maximum number of tokens in the serialized JSON body that goes to the provider, including JSON keys, model and tool schemas, and non-text data.
+The `tokenizer` setting selects the estimate, `cl100k_base` by default or `o200k_base`.
+`max_output_tokens`:: The maximum requested output.
+The request must then carry exactly one of `max_output_tokens`, `max_completion_tokens`, or `max_tokens`, and a request without one is rejected, so a provider never applies an unbounded model default.
+The filter never lowers a requested value to the limit.
+
+The filter buffers at most `max_body_bytes` of the body, 2 MiB by default.
+It rejects with HTTP 400 and a JSON error of type `token_ceiling_exceeded`, whose `code` names the reason: `invalid_json`, `multiple_output_limits`, `missing_output_limit`, `invalid_output_limit`, `max_output_tokens_exceeded`, or `max_input_tokens_exceeded`.
+Place it after any request translation or prompt enrichment, so that it evaluates the final body that goes to the provider.
+
+[#how-token-rate-limit-decides]
+=== How token_rate_limit decides
+
+The filter evaluates its `rules` in order, and the first rule whose `match` the request satisfies applies.
+A request that matches no rule is not limited, so a trailing rule without `match` enforces a catch-all budget.
+When the budget cannot cover the estimate, the filter rejects with HTTP 429 and the headers `Retry-After`, `X-RateLimit-Limit-Tokens`, `X-RateLimit-Remaining-Tokens` with the value 0, and `X-RateLimit-Reset-Tokens`.
+It sends these headers only on a 429.
+A rule with `enforcement: soft` forwards such a request with annotation headers instead.
+
+Four settings decide whom a budget limits and where it lives:
+
+Identity:: The filter does not authenticate callers.
+A rule without `match` reserves budget for every request that reaches it, including probes and health checks.
+Scope rules with `match` conditions, or place an identity or authentication filter earlier in the chain.
+Key:: `key` partitions the budget of each rule.
+The default, `global`, gives each rule one budget that all callers share.
+`authenticated_subject` keys by a verified identity, and a request without a trusted subject gets HTTP 401.
+`ip` and `model` are as caller-controlled as `header` when they come from a forwarding header or a model name that the client sent.
+Pair these keys with `max_keys`, which caps the distinct keys of each rule.
+Backend:: `kind: memory` keeps one budget per gateway instance.
+`kind: redis` or `kind: valkey` shares every budget across gateway replicas and needs Redis or Valkey 7.0 or later.
+On a shared backend, `on_failure: closed`, the default, answers HTTP 503 without calling the provider when the backend fails, and `open` waives enforcement during the outage.
+Usage source:: The filter reconciles from the `token.*` metadata that `token_count` writes, so declare it before `token_count`: response hooks run in reverse order.
+With `use_token_quota: true` and the `token-quota-filter` feature, it reconciles from the result of the policy engine's quota plugin instead, and the response chain must run `token_rate_limit`, `policy`, and `token_count` in that order.
+
+The filter logs one accounting line at `INFO` for each admitted or denied request.
+`runtime.log_overrides: {"praxis_ai::token_rate_limit::accounting": "warn"}` keeps only failures.
+
+=== Build an image and limit tokens
+
+The procedure builds a gateway image from the Praxis AI release that this guide pins, with the two token features added, and runs it like the published image.
+
+[WARNING]
+====
+The file below has one rule without `match` and the default key `global`.
+Every request that reaches the filter, including probes and health checks, draws from one budget of 100000 tokens per hour.
+To give callers their own budgets, scope the rule with `match` conditions or key the budget by a verified identity, as <<how-token-rate-limit-decides>> describes.
+====
+
+. Clone the Praxis AI repository at the release tag.
+`--branch` with a tag checks out the commit of that tag.
++
+[source,bash,subs="attributes+"]
+----
+git clone --depth 1 --branch v{ai-version} {ai-repo}.git praxis-ai-src
+----
+
+. Build the image with the two token features.
++
+--
+[source,bash,subs="attributes+"]
+----
+podman build -f praxis-ai-src/Containerfile \
+  --build-arg PRAXIS_AI_FEATURES=full,token-ceiling-filter,token-rate-limit-filter \
+  -t praxis-ai-controls:{ai-version} \
+  praxis-ai-src
+----
+
+The Containerfile compiles `praxis-ai` with `--no-default-features` and the features in `PRAXIS_AI_FEATURES`, which is `full` unless you set it.
+The list therefore starts with `full`, the feature set of the standard image, or the image would lose filters such as `policy` and `aws_sigv4_sign`.
+The image has the same entrypoint, user, ports, and health check as the published one.
+
+`podman build` builds for the operating system and architecture of your host unless `--platform` names another, while the published image is built for `linux/amd64`.
+The commands for this image therefore omit `--platform`.
+Podman prefixes a name without a registry with `localhost`.
+
+To run the gateway as a binary instead, build it in the checkout with `cargo build --release -p praxis-ai-proxy --features token-ceiling-filter,token-rate-limit-filter`, which keeps the default feature `full`.
+That build needs the prerequisites of the upstream guide {ai-blob}/docs/getting-started/build-from-source.md[Build from source]: Git, Make, curl, and the native build requirements of the development setup.
+--
++
+Check: the image exists in local storage.
++
+[source,bash,subs="attributes+"]
+----
+podman image exists localhost/praxis-ai-controls:{ai-version}
+----
+// expect: exit 0
+
+. Write the file `praxis-ai-config/token-limits.yaml` with this content:
++
+--
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [limited]
+
+filter_chains:
+  - name: limited
+    filters:
+      - filter: ai_operation
+      - filter: router
+        routes:
+          - path_prefix: "/v1/chat/completions"
+            cluster: openai_backend
+      - filter: headers
+        request_set:
+          - name: Host
+            value: api.openai.com
+      - filter: token_ceiling
+        max_input_tokens: 4000
+        max_output_tokens: 1024
+        tokenizer: cl100k_base
+      - filter: token_rate_limit
+        backend:
+          kind: memory
+        rules:
+          - name: default
+            algorithm: sliding_window
+            window: 1h
+            capacity: 100000
+            estimation:
+              strategy: fixed
+              fallback_estimate: 500
+      - filter: token_count
+        provider: openai
+      - filter: load_balancer
+        clusters:
+          - name: openai_backend
+            endpoints:
+              - "api.openai.com:443"
+            tls:
+              sni: "api.openai.com"
+----
+
+The limits come from the upstream examples {ai-blob}/examples/configs/token-ceiling.yaml[`token-ceiling.yaml`] and {ai-blob}/examples/configs/token-rate-limit.yaml[`token-rate-limit.yaml`]:
+
+* `token_ceiling` allows at most 4000 input tokens and requires an output limit of at most 1024 tokens.
+* `token_rate_limit` admits at most 100000 tokens in a sliding window of one hour, in memory.
+`estimation` with the strategy `fixed` reserves 500 tokens per request at admission, and the reconciliation replaces the reservation with the actual usage.
+* `token_count` comes after `token_rate_limit`, so it writes the usage before `token_rate_limit` reads it.
+--
+
+. Validate the file with the image that you built.
+The standard image rejects the file with an `unknown filter type` error.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  localhost/praxis-ai-controls:{ai-version} \
+  --validate -c /etc/praxis/token-limits.yaml
+----
+// expect: exit 0
+
+. Replace the running gateway with one that runs the built image and the file.
++
+[source,bash,subs="attributes+"]
+----
+podman rm -f praxis-ai
+podman run -d --name praxis-ai \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  localhost/praxis-ai-controls:{ai-version} \
+  -c /etc/praxis/token-limits.yaml
+----
++
+Check: the health endpoint answers with ok.
+Repeat the check if it runs before startup finishes.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send a request with an output limit within the ceiling.
++
+Check: OpenAI answers with a Chat Completions object, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"max_completion_tokens\":256,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+----
+// expect: exit 0
+
+. Send the same request without an output limit.
++
+Check: the gateway rejects it with the code `missing_output_limit` before it forwards the request.
++
+[source,bash]
+----
+curl -s http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+----
+// expect: contains "missing_output_limit"
+
+. Read the rate limiter's decisions from the metrics endpoint.
+The counter `praxis_trl_requests_total` counts budget decisions per rule and result.
++
+Check: the output has a line for the rule `default` with the result `admitted`.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/metrics | grep praxis_trl_requests_total
+----
+// expect: matches /praxis_trl_requests_total\{[^}]*result="admitted"/
++
+xref:admin/health-observability.adoc[Health and observability] covers the metrics endpoint.
+
+[#when-a-check-fails]
+== When a check fails
+
+[cols="2,3"]
+|===
+| Message or symptom | What to change
+
+| `unknown filter type: 'token_ceiling'`, or the same error for `token_rate_limit`
+| The image lacks the feature.
+Validate and start the file with the image from <<token-limits-in-a-source-build>>, and check the feature list of its build.
+
+| `security filter 'ai_guardrails' at position <n> has request conditions`
+| Remove the `conditions` from `ai_guardrails`.
+
+| Every screened request fails, including prompts that your rails pass
+| The NeMo call fails or times out, and the default `failure_mode: closed` rejects the request.
+Check that the gateway container reaches `<nemo-url>`, and that the NeMo host has a public address or `insecure_options.allow_private_upstreams` is `true`.
+
+| HTTP 422 for a streaming Chat Completions request
+| `phase.response` is `true`.
+Turn response screening off for streaming clients.
+
+| HTTP 400 with `missing_output_limit` or `max_output_tokens_exceeded`
+| Send exactly one of `max_output_tokens`, `max_completion_tokens`, or `max_tokens`, no greater than `max_output_tokens` of the filter.
+
+| HTTP 429 with `X-RateLimit-Remaining-Tokens: 0`
+| The budget of the matching rule cannot cover the estimate.
+`Retry-After` gives the seconds until another admission may succeed.
+
+| HTTP 429 with `token budget exhausted`
+| The metering service denied the budget of the tenant.
+
+| HTTP 503 with `metering system unavailable`
+| The metering verdict was unavailable while `fail_open` was `false`, or for the model gate.
+Check that the gateway reaches `metering_url`, and `allow_private_endpoint` for a non-public address.
+|===
+
+== Where next
+
+* xref:configurer/credentials.adoc[Provider credentials] injects the gateway's key and explains why identity headers need a trusted ingress.
+* xref:architecture/policy-evaluation.adoc[Policy evaluation] explains how the `policy` filter verifies the caller identity that metering can use.
+* xref:configurer/route-ai.adoc[Route model traffic] adds translation and provider selection, which go before `token_ceiling`.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes to a running gateway reload and which need a restart.
+
+Further pages continue from here:
+
+* Filter catalog states which image includes each filter.
+* Build features lists every Cargo feature of the gateway.
