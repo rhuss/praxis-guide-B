@@ -1,6 +1,7 @@
 = The configuration model
 
 // Sources:
+// ai:docs/architecture/opentelemetry.md:10-12
 // praxis:docs/operating/configuration.md:10-22,24-42,44-61,63-74,82-114,116-131,146-149,167-171,272-279,301-306,437-441,469-473,503-510,541-558,569-590,614-628,639-659,714-719,735-743,912-932,942-946,996-1001,1003-1009,1017-1026,1036-1039
 // praxis:docs/operating/build-features.md:3-6,153,163-175,256-258
 // praxis:docs/filters/README.md:158-167,547-563,581-607,699-708
@@ -113,7 +114,8 @@ Only the gateway's Praxis snapshot has this key, so the standalone proxy rejects
 
 | `telemetry`
 | OpenTelemetry tracing export settings.
-The export needs a build feature, `otel` for the standalone proxy and `opentelemetry` for the gateway, and no published image enables it.
+The export needs the core `otel` build feature, and no published image enables it.
+The gateway's `opentelemetry` feature installs no exporter and only adds AI routing decisions to the core traces.
 |===
 
 == Listeners, chains, and filters in one file
