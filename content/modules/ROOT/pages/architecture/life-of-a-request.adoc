@@ -1,0 +1,227 @@
+= Life of a request
+
+// Sources:
+// praxis:docs/architecture/life-of-a-request.md:3-30
+// praxis:docs/architecture/life-of-a-request.md:36-41
+// praxis:docs/architecture/life-of-a-request.md:50-58
+// praxis:docs/architecture/life-of-a-request.md:64-75
+// praxis:docs/architecture/life-of-a-request.md:81-119
+// praxis:docs/architecture/life-of-a-request.md:123-138
+// praxis:docs/architecture/life-of-a-request.md:143-157
+// praxis:docs/architecture/life-of-a-request.md:159-174
+// praxis:docs/architecture/life-of-a-request.md:179-193
+// praxis:docs/architecture/life-of-a-request.md:197-213
+// praxis:docs/architecture/life-of-a-request.md:215-223
+// praxis:docs/architecture/overview.md:39-48
+// praxis:docs/architecture/pingora-handler-lifecycle.md:178-186
+// praxis:docs/architecture/body-buffering.md:12-25
+// praxis:docs/filters/README.md:77,85-92
+// praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635
+// praxis-ai-core:docs/architecture/life-of-a-request.md:5-29,35-53,55-88
+// praxis-ai-core:docs/architecture/life-of-a-request.md:90-101,103-123,125-154
+// praxis-ai-core:docs/architecture/pipeline-concepts.md:12-13,32-33
+// praxis-ai-core:docs/architecture/pingora-handler-lifecycle.md:124-127,140-143
+// praxis-ai-core:docs/architecture/body-buffering.md:11-38,42-51,92-93,206-208,219-223
+// praxis-ai-core:docs/filters/README.md:18,26-34,36-49,51-55,62-64
+// praxis-ai-core:docs/filters/http/security/policy.md:6,50,52,62,66
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:6,10,12
+// praxis-ai-core:docs/security/policy-enforcement.md:3,6-8,17-19,140-143,163-166
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635
+// ai:Cargo.lock:4034-4037
+// ai:docs/architecture/ai-inference.md:3-4,8-11,36-48,55-58,78-84,133-137
+// ai:examples/configs/openai/operation-classifier.yaml:28-36
+// ai:docs/guides/routing.md:3-5,48,55-62
+// ai:docs/filters/README.md:12-16,44-47
+// ai:docs/architecture/response-store.md:3-4,50-59,66-68,113-153
+// ai:docs/filters/agents/openai_responses_store.md:6
+// ai:docs/developing/release.md:135-142
+// ai:Containerfile:9-11
+// ai:docs/operations/store/schema-migration.md:3-5,12
+// ai:docs/guides/managed-responses.md:39-41
+
+An HTTP request through Praxis moves through a sequence of stages.
+A listener accepts the connection, the filter pipeline handles the request, and Praxis forwards it to an upstream.
+The response then travels back through the same filters in reverse order.
+The AI filters, the `policy` filter, and the response store each attach to specific stages, and when the request body is read depends on the body mode of the pipeline.
+
+[NOTE]
+====
+The core stages on this page follow the standalone proxy, Praxis {praxis-version}, whose documentation summarizes them in ten steps, from accepting the connection to returning the upstream connection to the pool.
+The Praxis AI image embeds a different Praxis snapshot (commit `{praxis-ai-core-commit-short}`), and its documentation lists the same ten steps.
+For the head phase, the StreamBuffer pre-read, and the placement of the `policy` filter, this page follows that snapshot, because the gateway runs it.
+====
+
+The diagram shows one request through a Praxis AI gateway.
+
+image::life-of-a-request.svg["Request path through a Praxis AI gateway in nine numbered stages: listener, pipeline snapshot, head phase, optional StreamBuffer pre-read, request phase with routing, upstream, response filters, and response body hooks, with early exits for a reject, an unmatched route (404), and an unreachable upstream (502), and a state write to the experimental response store",role=expand]
+
+The pipeline in the diagram includes every filter that this page discusses.
+At startup, Praxis concatenates the filter chains a listener references into one flat pipeline, and a request runs the filters of that pipeline.
+Each filter in the diagram therefore runs only when the configuration lists it.
+A configuration without `credential_injection` or `credential_inject` has no credential step at stage 6, and a pipeline without a `policy` filter has no policy hooks at stages 3 and 4.
+
+The stage numbers differ from the ten documented steps.
+Stage 1 covers accepting the connection and choosing the protocol handler.
+Stages 3 and 4, the head phase and the StreamBuffer pre-read, do not appear in the ten-step summary.
+The arrow from stage 9 back to the client is the last step, delivery.
+
+== Accepting the connection (stages 1 and 2)
+
+Praxis hands HTTP and TCP protocol handling to Pingora through its protocol adapters.
+Pingora accepts the TCP connection on the listener's address, and when the listener has TLS configured, Praxis picks the certificate by SNI.
+The listener's `protocol` field, which defaults to `http`, selects the handler.
+
+The handler then loads the current pipeline snapshot, which stays pinned to the request for its whole lifetime.
+A configuration reload stores a new pipeline for the next request, so requests already in flight continue on the pipeline they started with.
+xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] describes how the configuration defines listeners and their pipelines.
+
+== The head phase (stage 3)
+
+Filters that opt in run an `on_request_head` hook before Praxis reads any of the body.
+The hook runs at most once per request, forward in pipeline order, before any StreamBuffer pre-read and before the request phase.
+Only top-level filters run it, and a filter nested in a branch chain never does.
+What a head hook publishes (request extensions, metadata, filter results, and trusted header mutations) is visible to a later pre-read and to the request phase.
+
+The Praxis AI `ai_operation` filter runs in this phase.
+It identifies the operation from the HTTP method, the normalized path, and the protocol headers, and it never reads the body.
+It publishes a typed operation match in the request extensions, plus metadata and filter results for branch chains.
+A filter that reads the body later in a StreamBuffer pre-read therefore already has the match.
+
+The headers that `ai_operation` sets are pending mutations, which Praxis applies when it forwards the request.
+Its example configuration states that the `router` does not see them in the request phase, and the example branches on the published filter results instead.
+xref:architecture/routing-and-backends.adoc[Routing and backends] covers this pattern.
+
+The `policy` filter embeds the Praxis Policy Engine (PPE), and it uses the head phase for admission.
+Where it can, it rate-limits and authenticates before any filter reads the body.
+When a route replaces or extends authentication in a way the head cannot match, the head only rate-limits, and identity waits for the route with the body buffered.
+The pipeline also moves the admission from the head hook into the request phase in two cases: an earlier top-level filter or one of its branches can end the request there, or the `policy` entry has request conditions.
+
+== Reading the body (stage 4)
+
+Praxis reads the request body only when a filter in the pipeline declares body access.
+It works this out when it builds the pipeline, and when no filter declares access, the handler skips the body hooks entirely.
+Each filter also declares a body mode, and Praxis merges the modes of the top-level filters into one mode per direction.
+
+Three body modes exist:
+
+* `Stream`, the default, passes chunks through the filters and forwards them as they arrive.
+* `StreamBuffer` delivers each chunk to the filters but holds the chunks back from the upstream.
+* `SizeLimit` passes chunks through with a running byte count.
+Filters do not declare it, and Praxis injects it when a global ceiling exists but no filter needs body access.
+
+In the merge, `StreamBuffer` wins over `SizeLimit`, and `SizeLimit` wins over `Stream`.
+One top-level filter that asks for `StreamBuffer` is enough to put the whole pipeline in that mode.
+Even in `Stream` mode, the handler counts the bytes against the global `body_limits` ceiling and rejects the request with 413 once the running total exceeds it.
+
+When the request body mode is `StreamBuffer`, Praxis reads the whole request body before the request phase runs, so filters can route on the body.
+The request-body hooks run during this pre-read, before any request phase.
+Request conditions are evaluated at that point, but no branch has run yet, so a filter that a later `SkipTo` skips still runs its body hook.
+In the Praxis snapshot of the AI image, a `Release` from a filter does not end the pre-read: the whole body is forwarded at end of stream, and a chunk that takes the buffer past `max_bytes` gets 413.
+
+Without a pre-read, the order is the one in the ten-step summary.
+The request phase runs first, and the request body chunks then pass through the body filters in forward order.
+
+Praxis AI filters that read inference bodies opt in with `StreamBuffer`.
+For operations that carry a body, they extract routing signals from it: the model, the stream mode, and the store flag.
+They promote these facts to headers, metadata, and filter results that branch chains and the router consume.
+For Responses requests, the experimental `openai_responses_request` filter does this work.
+Body writers such as `model_to_provider` and `prompt_enrich` replace the buffered request before Praxis forwards it.
+
+When the pipeline pre-reads the body, the `policy` body hook also runs at this stage.
+On a policy with `llm:` routes, it authorizes the top-level `model` of the request, and missing, unlisted, and ambiguous models fail closed by default.
+Rules on those routes can also inspect the parsed request, such as its `tools`, `messages`, or `input`.
+When an earlier filter can end the request, the pipeline holds a body-phase rejection from `policy` until the request phase reaches the filter, so the earlier filter still runs first.
+
+== Where `policy` sits
+
+The `policy` filter judges a request at the point where it reaches the filter, so its position in the pipeline decides what it sees:
+
+* For MCP policy, the Praxis AI protocol classifier goes before `policy`, and upstream dispatch goes after it.
+* For inference, body-rewriting filters go before `policy`, so that it evaluates the request the backend will receive.
+* `path_rewrite`, `url_rewrite`, and header-rewriting filters go after `policy`, so that the request it authorizes is the one the client sent.
+
+Body-processing `policy` filters belong in the main pipeline, because branch chains do not run body hooks.
+The Praxis AI filter guide adds one more ordering rule: classify the operation before policy that depends on it.
+
+== The request phase and routing (stages 5 and 6)
+
+The request phase runs the filters forward, from the first filter in the pipeline to the last.
+For each filter, Praxis checks the filter's conditions against the request and skips the filter when they do not match.
+It then runs the filter's `on_request` hook and evaluates the branch chains attached to the filter.
+A branch can skip ahead, loop back, stop the pipeline, or reject the request, as xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains.
+
+In `on_request`, a filter can write filter results, inject headers, or reject the request.
+Routing happens in this phase too.
+One filter sets the cluster in `ctx.cluster`, and the `load_balancer` filter picks an endpoint from that cluster and sets `ctx.upstream`.
+
+The Praxis AI routing guide asks for one filter to own routing.
+That owner is either the core `router`, which matches the path, the host, and the headers, or an AI routing filter.
+`model_to_provider` maps a client-facing model to a cluster, and `intelligent_route`, placed after `model_to_header`, selects a provider dynamically.
+When no route matches, the `router` rejects the request with 404.
+xref:architecture/routing-and-backends.adoc[Routing and backends] describes these filters.
+
+Credentials come after the cluster selection.
+The core `credential_injection` filter injects the credential configured for the cluster that the router selected, and it replaces any value the client sent for that header.
+The Praxis AI `credential_inject` filter uses the provider profile that dynamic selection chose instead.
+
+== The upstream (stage 7)
+
+Praxis builds the connection target from `ctx.upstream`, and Pingora connects to the upstream or reuses a pooled connection.
+Before it sends the request, Praxis strips hop-by-hop headers, validates the `Host` header, and strips the reserved internal `x-praxis-*` headers.
+It injects `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host` only when the `forwarded_headers` filter ran.
+Retries of idempotent failures follow the retry configuration of the cluster.
+
+The request path ends at the upstream.
+The response path starts with the upstream response headers.
+
+== The response path (stages 8 and 9)
+
+Response filters run in reverse order, from the last filter to the first.
+Only the filters that ran in the request phase take part, so a filter skipped by a condition or by `SkipTo` is skipped on the response as well.
+Each `on_response` hook receives the upstream response headers and can change them or reject the response.
+`response_conditions` on a filter entry can gate the hook further on the response status or headers.
+
+Response body chunks then pass through the body filters, also in reverse order and with the same body mode logic as the request body.
+This phase is synchronous, so a response body filter cannot await.
+When a response overflows a `StreamBuffer`, Praxis aborts the connection instead of sending 413, because the response headers are already sent.
+
+The `policy` filter keeps responses streaming with its default `body_access: read_only`.
+For streaming inference with response rules, it releases the chunks before end of stream, and its streaming metadata rules run at end of stream.
+
+Finally, Pingora sends the response to the client and returns the upstream connection to the pool.
+The request releases its hold on the pipeline snapshot.
+
+== Where state is written
+
+Praxis AI can persist OpenAI Responses API responses in a response store, so that retrieval, deletion, and input-item pagination survive proxy restarts.
+The store uses SQLite, PostgreSQL, or both.
+It is experimental: the standard image builds without it, and the `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` image adds the Responses filters and both store backends.
+
+The `openai_responses_store` filter works across three stages:
+
+* In `on_request` (stage 5), it reads the classifier metadata to decide whether the request can be persisted.
+It also serves `+GET /v1/responses/{id}+` and its input-item pagination directly from the store, and it handles `+DELETE /v1/responses/{id}+` locally.
+* In `on_response` (stage 8), it skips non-2xx responses and responses that are neither JSON nor SSE.
+* In `on_response_body` (stage 9), it writes the record.
+For a non-streaming response, it extracts the record from the buffered JSON at end of stream.
+For a streamed response, it captures each SSE event, and at the terminal event it builds the record, persists it, and flushes the replay log before it releases the terminal event.
+
+The write completes synchronously before the filter returns to Pingora.
+Exchanges that the filter does not persist release their chunks, so pass-through traffic is not held.
+
+[WARNING]
+====
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: an upgrade recreates the store instead of migrating it.
+The upstream managed Responses recipe is a single-owner loopback lab without ingress authentication, and it warns against exposing it as a multi-tenant service without authenticated owner scoping.
+====
+
+== Early exits
+
+Several conditions end a request early with an error response to the client:
+
+* A filter returns `Reject`: the pipeline stops.
+A `policy` denial is one example: a rate-limit denial ends the request with its declared status, 429, 400, 401, or 503.
+* A filter returns an error: its `failure_mode` decides, where `closed` aborts the request and `open` logs the error and continues.
+* No route matches: the `router` rejects the request with 404.
+* The body exceeds a size limit: the client receives 413.
+* The upstream is unreachable: Praxis retries the request if it is idempotent, and otherwise the client receives 502.

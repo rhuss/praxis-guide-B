@@ -34,3 +34,11 @@ rules:
       - 'load_balancer'
     forbid:
       - '(?i)guarantee[sd]? (fallback|failover)'
+
+  # Task 7: architecture/life-of-a-request
+  - glob: content/modules/ROOT/pages/architecture/life-of-a-request.adoc
+    require:
+      - 'StreamBuffer'
+      - '\b404\b'
+      - 'image::life-of-a-request\.svg\["'
+      - '\{ai-experimental-image\}'
