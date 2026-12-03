@@ -1,17 +1,21 @@
 # Praxis Guide: design
 
 Status: proposed guide spec, awaiting author approval.
-Run: 2026-12-01-create. Sources pinned in `baseline.yaml`; the existing site is registered as input `existing-site`.
+Run: 2026-12-03-create-retry. Sources pinned in `baseline.yaml`; the existing site is registered as input `existing-site`.
 
 ## Why
 
 ### Problem
 
-Praxis and Praxis AI release on separate lines, and their released artifacts embed different Praxis snapshots and policy engine versions (`praxis:Cargo.toml:77`, `ai:Cargo.toml:132`, `ai:Cargo.lock:4035-4037`). A reader who follows one product's version as if it described both gets a combination no release ships, so a proxy-and-gateway deployment has no single version claim that covers it. The existing documentation is assembled from four independently versioned repositories into one reference site (`existing-site:README.md`), which is input context for this guide, not a citable claim on a shareable page.
+Applications and providers stop speaking the same language. A client may send OpenAI Responses requests while the model it needs is served through Chat Completions (`ai:README.md`). Each application may hold its own provider key, when one gateway could hold it instead (`ai:docs/filters/providers/credential_inject.md`). Policy for model and tool calls may need a sidecar on every service, when it could run in the proxy process (`praxis-ai-core:docs/filters/http/security/policy.md`). Multi-cluster deployments need to choose among providers across sites without a central request path (`grid:README.md`).
+
+The projects also release on separate lines and embed different Praxis snapshots and policy engine versions (`praxis:Cargo.toml:77`, `ai:Cargo.toml:132`, `ai:Cargo.lock:4035-4037`). That is a limit the guide handles in Status and limits, not the reason the reader is here.
 
 ### Outcome
 
 The reader can run a standalone Praxis proxy, then run the Praxis AI gateway on its own released artifact, protect model and tool calls with the Praxis Policy Engine, and operate the deployment, including the optional AI Grid Network multi-region control plane (`praxis:README.md`, `ai:README.md`, `policy:README.md`, `grid:README.md`). Each page is verified against the release tag of the artifact it describes, and the guide states the Praxis snapshot the AI image embeds.
+
+The start page states that outcome in one sentence after the use cases, so a reader knows what they have at the end.
 
 ### Components
 
@@ -30,11 +34,23 @@ The same runtime project underlies the standalone proxy and the AI gateway, so l
 
 ### Status and limits
 
-Praxis is pre-v1, and its security policy marks every 0.x release unsupported (`praxis:SECURITY.md`). Praxis AI is alpha (`ai:README.md`, `existing-site:content/ai/_index.md`). AGN is a technical preview (`grid:docs/technical-preview-scope.md`). The projects release independently and the documentation does not present a tested compatibility matrix (`existing-site:content/ai/_index.md`). The guide pins each project at its release tag and pins the Praxis snapshot embedded in the AI 0.13.0 image as a separate source, so a page that describes gateway runtime behavior cites the code the AI image actually runs.
+Praxis is pre-v1, and its security policy marks every 0.x release unsupported (`praxis:SECURITY.md`). Praxis AI is alpha (`ai:README.md`, `existing-site:content/ai/_index.md`). AGN is a technical preview (`grid:docs/technical-preview-scope.md`). The projects release independently, the released artifacts embed different Praxis snapshots and policy engine versions (`praxis:Cargo.toml:77`, `ai:Cargo.toml:132`, `ai:Cargo.lock:4035-4037`), and the documentation does not present a tested compatibility matrix (`existing-site:content/ai/_index.md`). The guide pins each project at its release tag and pins the Praxis snapshot embedded in the AI 0.13.0 image as a separate source, so a page that describes gateway runtime behavior cites the code the AI image actually runs.
 
 ## Purpose
 
 This guide gives an application developer, a gateway configurer, and a platform administrator one verified path from a first proxied HTTP request to an operating AI gateway with policy and optional multi-region routing. Every page is tied to the released artifact it describes and states the build profile or snapshot that artifact uses, so the reader can reproduce the page instead of assembling an untested combination.
+
+## Start page
+
+The start page is the guide's introduction, not a scope statement. It is the first thing a reader reads and must read like the opening of a book:
+
+1. Open with the reader's situation in second person, not with version mechanics.
+2. Answer why Praxis AI exists and what it is for, before any version, support status, or product inventory.
+3. Give at least four concrete use cases, each pairing a reader situation with the capability that answers it: protocol translation, credential injection, in-process policy, and multi-cluster provider selection.
+4. State the end state in one sentence: what the reader has after following the guide.
+5. Give an overview of the guide itself: the three reading paths near the top, what the guide covers, and where the architecture and reference sections sit.
+6. Keep `file:line` citations out of the prose. Every factual sentence is covered by an exact range in the page's `// Sources:` block; the reader does not see repository paths or line numbers.
+7. Close with a first-run pointer.
 
 ## Audience and personas
 
