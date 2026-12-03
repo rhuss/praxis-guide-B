@@ -1,0 +1,397 @@
+= Configuration lifecycle
+
+// Sources:
+// praxis:docs/operating/configuration.md:63-74,76-80,82-90,92-114,116-131,146-161
+// praxis:docs/operating/diagnostics.md:8-10,22-25,119-128
+// praxis:docs/filters/http/security/policy.md:32
+// praxis:crates/server/src/main.rs:46-58
+// praxis:crates/server/src/watcher.rs:33-40,77-89,151-156,164-182,224-229,238-246,253-277,329-396,480-496,524-527,548-556,564-569,595-601
+// praxis:crates/server/src/reload.rs:76-128,164-199
+// praxis:crates/server/src/reload_diagnostics.rs:54-76,100-104,135-138,166-176,203-208,214-221,237-249,259-293,297-318,420-432
+// praxis:crates/protocol/src/http/pingora/metrics.rs:91-95,965-988
+// praxis:Containerfile:87-90
+// praxis-ai-core:docs/operating/reload.md:4-7,42-43,51-52,64-67,69-79,81-90,94-114,116-118
+// praxis-ai-core:docs/operating/configuration.md:76-93,100-104
+// praxis-ai-core:docs/filters/http/security/policy.md:66
+// ai:server/src/main.rs:34-46,61-62,80-82
+// ai:server/src/server.rs:37-43,104,111,119-121,280-287,324-350
+// ai:server/src/watcher.rs:31-32,43-80,111-121,126-152,160-215,221-245,252-257
+// ai:server/src/reload.rs:24-29,48-67,69,133-148,164-191,237-303,365-458,464-478
+// ai:server/src/pipelines.rs:739
+// ai:docs/operations/README.md:70-76
+// ai:Containerfile:156-157
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-logs.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-restart.1.html
+// url:https://pubs.opengroup.org/onlinepubs/9799919799/utilities/mv.html
+// url:https://pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html
+
+A running Praxis server watches its configuration file and reloads its filter pipelines when the file changes, without a restart.
+This page follows a change through its life.
+You validate it with the image that you deploy, apply it through the file watcher, and confirm the reload in the log.
+Changes that a reload cannot apply need a restart.
+
+The standalone proxy and the AI gateway both reload, but the gateway's server, `praxis-ai`, has its own watcher and reload code.
+The page names each place where the two behave differently.
+The commands continue from xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc[Deploy the AI gateway]: the container `praxis` reads the directory `praxis-config`, and the container `praxis-ai` reads `praxis-ai-config`.
+
+== How a reload works
+
+A reload starts when the configuration file changes on disk.
+The command line of neither server has a reload option: both take `-c`, `--validate`, and `--dump`.
+
+Each server watches the directory that contains its configuration file.
+After a change, it waits 500 ms for further events, and then it reads the file, validates it, and builds new filter pipelines.
+It swaps the new pipelines in for the listeners that already run.
+In-flight requests finish on the pipeline that they started with, and new requests use the new one.
+
+If the file cannot be read or parsed, or the new pipelines fail to build, the server logs an error and keeps serving its previous configuration.
+Both servers write the same lines for the outcome:
+
+`config reload complete`:: The new pipelines serve traffic.
+The line lists the swapped listeners.
+`config reload failed`:: The server rejected the new configuration.
+The line carries a reason, such as `invalid config` or `pipeline build error`, and the error.
+`failed to read config file for reload`:: The server could not read the file.
+
+The deploy pages mount the configuration directory into the container, not the single file.
+A tool that replaces a file swaps its inode, and a container that bind-mounts the single file keeps seeing the old one.
+The certificate and key files of a listener reload through a separate certificate watcher, which xref:admin/tls.adoc[TLS and mTLS] describes.
+
+The gateway starts its watcher only when it has loaded a configuration file, through `-c`, the `PRAXIS_CONFIG` variable, or a `praxis.yaml` in its working directory.
+With its built-in default configuration, it watches nothing.
+
+=== Where the two reload paths differ
+
+[cols="1,2,2"]
+|===
+| | Standalone proxy | AI gateway
+
+| What triggers a reload
+| A change to the configuration file, or to a document that a configured filter reads, such as a policy document.
+Changes to other files in the directory trigger nothing.
+| Any file created, changed, or removed in the directory of the configuration file.
+
+| Unchanged content
+| Skipped.
+The watcher compares the file with the text that the running configuration was parsed from.
+| Reloaded.
+Every event rebuilds and swaps the pipelines.
+
+| After a failed reload
+| Retries the reload after one second, and doubles the wait after each further failure, up to 60 seconds.
+A change that arrives during the wait is held back with the line `config reload deferred, backing off after repeated failures`.
+| Waits for the next event in the directory.
+
+| A change that needs a restart
+| Logs a warning and leaves the change unapplied.
+Some changes make the whole reload fail.
+| Logs a `requires restart` warning for a shorter list of changes and swaps the new pipelines in anyway.
+
+| Endpoint health
+| Keeps the unhealthy flags of clusters whose `health_check` did not change.
+| Builds a fresh health registry and keeps no unhealthy flags.
+
+| Reload metrics
+| `praxis_config_reload_total`, labeled `result="success"` or `result="failure"`, and `praxis_config_reload_last_success_timestamp`.
+| None.
+Only the log records reloads.
+|===
+
+On the gateway, a reload of unchanged content resets the same state as a real change.
+A candidate file written into the watched directory triggers such a reload, so the gateway procedure below keeps the candidate outside the directory.
+
+=== Which changes a reload applies
+
+[cols="2,2,2"]
+|===
+| Change | Standalone proxy | AI gateway
+
+| Filter chains and their filters, routes, load balancer endpoints and weights, rate limit and circuit breaker settings, health checks, and `metrics.filter_duration`
+| Applied by the reload.
+| Applied by the reload.
+
+| `runtime.log_overrides`
+| Applied by the reload.
+| Validated by the reload and applied at the next start.
+The gateway logs no warning.
+
+| Adding, removing, or rebinding a listener, changing a listener's `max_connections`, `downstream_read_timeout_ms`, or `downstream_keepalive_timeout_ms`, adding compression, and turning TLS on or off
+| Restart.
+The reload logs a warning, and the change takes effect only after a restart.
+| Restart.
+The reload logs a `requires restart` warning and still swaps the new pipelines in.
+The change takes effect only after a restart.
+
+| `runtime.subrequest_pool_size`, `runtime.subrequest_max_connections`, `runtime.subrequest_circuit_breaker`, `runtime.max_open_files`, and `runtime.shed_on_fd_pressure`
+| Restart, with a `requires restart` warning.
+| Restart, with a `requires restart` warning.
+
+| Any other change inside a listener's `tls` block, the `admin` section, `runtime.logging`, and the other startup-only `runtime` settings, such as `threads` and `upstream_ca_file`
+| Restart, with a `requires restart` warning.
+| Restart.
+The gateway logs no warning.
+
+| A protocol change on an existing listener, and changes to the `upstream`, `cluster`, or timeouts of a bound TCP listener
+| Rejected.
+The reload fails, and nothing changes until you revert the change or restart.
+| Restart.
+For a protocol change, the reload logs a `requires restart` warning and swaps the new pipelines in.
+|===
+
+A `requires restart` warning means that a startup-only setting has not taken effect.
+On the gateway, several restart-only changes log no warning at all, so restart the gateway after any change in the restart rows.
+The upstream {praxis-blob}/docs/operating/configuration.md[configuration reference] lists the restart and rejection cases of the standalone proxy.
+xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains the listener cases.
+
+=== State that a reload resets
+
+A reload rebuilds the filter pipelines, and some filters start over:
+
+* Rate limiters and circuit breakers reset.
+Expect a brief burst window for rate limiters and a closed circuit for circuit breakers right after a reload.
+When the new configuration contains such filters, both servers log `stateful filters (rate_limit, circuit_breaker) have been reset`.
+* The rate-limit counters of the `policy` filter reset.
+* On the gateway, a reload can also reset in-memory budgets and local routing affinity.
+
+Key-value store entries survive a reload on both servers.
+The standalone proxy also keeps sticky-session bindings and the unhealthy flags of endpoints under the conditions that xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] lists.
+After a reload, the cluster counts in the gateway's `/ready` stop following the health checks, as xref:admin/health-observability.adoc[Health and observability] explains.
+xref:architecture/state-and-agents.adoc[State and agent traffic] lists the agent and store state that a reload ends or keeps.
+
+[NOTE]
+====
+With Podman on macOS, file changes on the host may not reach the Podman machine, and no reload happens.
+The upstream reload rehearsal runs its commands inside `podman machine ssh` instead.
+====
+
+== Apply a change to the standalone proxy
+
+A reload applies a change without a restart, and a rejected file leaves the previous configuration serving.
+These steps follow the upstream reload rehearsal.
+You validate a candidate file with the image that you deploy, rename it over the watched file in one step, and confirm the reload in the log.
+The upstream rehearsal suggests running through it on one container before you change a proxy that serves traffic.
+
+. Check that the configuration watcher runs.
++
+Check: the log contains the start line of the watcher.
++
+[source,bash]
+----
+podman logs praxis 2>&1 | grep 'config file watcher started'
+----
+// expect: contains "config file watcher started"
+
+. Copy the configuration to a candidate file in the same directory, and make the copy writable for you.
+`cp -p` keeps the file mode, so a configuration that holds credentials does not become readable by other users.
+The watcher of the standalone proxy ignores the new file, because it reacts only to `config.yaml` and the documents that its filters read.
++
+[source,bash]
+----
+cp -p praxis-config/config.yaml praxis-config/candidate.yaml
+chmod u+w praxis-config/candidate.yaml
+----
+
+. Make your change in `praxis-config/candidate.yaml`.
+This rehearsal changes the response body of the path `/` in the configuration of the deploy page:
++
+[source,bash]
+----
+sed 's/"status": "ok"/"status": "reloaded"/' praxis-config/config.yaml > praxis-config/candidate.yaml
+----
+
+. Validate the candidate with the image that you deploy.
+The command mounts only the candidate file, at the path where the image reads its configuration.
+The mount option `z` gives the file a shared SELinux label, which grants access to all containers, so that the running proxy can read the file after the rename.
+With `Z`, only the validation container could use it.
+A valid file prints nothing, and any warnings go to stderr.
+Review them before you continue.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm \
+  -v "$PWD/praxis-config/candidate.yaml:/etc/praxis/config.yaml:ro,z" \
+  ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
+----
+// expect: exit 0
+
+. Note the time, and rename the candidate over the watched file.
+A rename replaces the file in one step, so the watcher never reads a half-written configuration.
++
+[source,bash]
+----
+since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mv praxis-config/candidate.yaml praxis-config/config.yaml
+----
+
+. Read the log lines that the reload wrote since that time.
+The watcher waits for edits to settle, so repeat the command if it prints nothing at first.
++
+Check: the log shows a completed reload.
++
+[source,bash]
+----
+podman logs --since "$since" praxis 2>&1 | grep -E 'config reload|failed to read config file|restart'
+----
+// expect: contains "config reload complete"
++
+A `config reload failed` or `failed to read config file for reload` line means that the proxy rejected the file and keeps serving the previous configuration.
+Read the error, fix the file, and start again with a new candidate.
+A line about a restart names a change that has not taken effect; continue with <<restart-for-startup-only-changes>>.
+
+. Read the reload counter.
+`praxis_config_reload_last_success_timestamp` records the last successful reload as Unix time in seconds.
++
+Check: the metrics count a successful reload.
++
+[source,bash]
+----
+podman exec praxis wget -qO- http://127.0.0.1:9902/metrics | grep praxis_config_reload
+----
+// expect: matches /result="success"/
+
+. Send a request that exercises the change.
++
+Check: with the rehearsal change, the response carries the new status.
++
+[source,bash]
+----
+curl -s http://127.0.0.1:8080/
+----
+// expect: contains "reloaded"
+
+== Apply a change to the AI gateway
+
+The gateway reloads the same way, but its watcher reacts to every file in the configuration directory and reloads unchanged content as well.
+A candidate file inside `praxis-ai-config` would therefore trigger a reload of the running configuration, with the state resets of a reload.
+These steps keep the candidate next to the directory instead.
+
+. Check that the configuration watcher runs.
+The gateway of the deploy page loads its file through `-c`, so it runs a watcher.
++
+Check: the log contains the start line of the watcher.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep 'config file watcher started'
+----
+// expect: contains "config file watcher started"
+
+. Copy the configuration to a candidate file next to the configuration directory, and make the copy writable for you.
+The candidate sits in your working directory, next to `praxis-ai-config`, which the deploy page created there with `mkdir`.
+Within one file system, `mv` renames a file instead of copying it, so the replacement stays a single step.
++
+[source,bash]
+----
+cp -p praxis-ai-config/praxis-ai.yaml praxis-ai-candidate.yaml
+chmod u+w praxis-ai-candidate.yaml
+----
+
+. Make your change in `praxis-ai-candidate.yaml`.
+
+. Validate the candidate with the image that you deploy.
+The `z` option works as in the standalone procedure.
+For the experimental image, use the tag `{ai-experimental-image}`.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-candidate.yaml:/etc/praxis/praxis-ai.yaml:ro,z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/praxis-ai.yaml
+----
+// expect: exit 0
+
+. Note the time, and rename the candidate over the watched file.
++
+[source,bash]
+----
+since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mv praxis-ai-candidate.yaml praxis-ai-config/praxis-ai.yaml
+----
+
+. Read the log lines that the reload wrote since that time.
+Repeat the command if it prints nothing at first.
++
+Check: the log shows a completed reload.
++
+[source,bash]
+----
+podman logs --since "$since" praxis-ai 2>&1 | grep -E 'config reload|failed to read config file|restart'
+----
+// expect: contains "config reload complete"
++
+A `config reload failed` or `failed to read config file for reload` line means that the gateway rejected the file and keeps serving the previous configuration.
+The gateway does not retry, so fix the file and start again with a new candidate.
+A `requires restart` line names a change that has not taken effect, although the reload completed.
+Continue with <<restart-for-startup-only-changes>>, also when your change is in a restart row of the table above and the log shows no warning.
+
+. Send a request that exercises the change, such as the first request of xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+
+[#restart-for-startup-only-changes]
+== Restart for startup-only changes
+
+Some settings bind or initialize when the server starts, so only a restart applies them.
+`podman restart` stops a running container and starts it again with the configuration file that is on disk.
+On the gateway, a restart also builds the health registry that `/ready` reads.
+
+. Restart the container of the server that you changed.
++
+[source,bash]
+----
+podman restart praxis
+----
++
+For the gateway, restart `praxis-ai` instead:
++
+[source,bash]
+----
+podman restart praxis-ai
+----
+
+. Check that the server accepts connections again.
+Repeat the check if it runs before startup finishes.
++
+Check: the health endpoint of the standalone proxy answers with ok.
++
+[source,bash]
+----
+podman exec praxis wget -qO- http://127.0.0.1:9902/healthy
+----
+// expect: contains "ok"
++
+Check: the health endpoint of the gateway answers with ok.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+== Roll out a change safely
+
+Keep these points in mind when you roll a change out to servers that carry traffic:
+
+* Validate every change with the binary that you deploy, before it reaches the watched file, and exercise the paths that the change affects after the reload.
+* Read the log written since the change.
+Without a `config reload complete` line after your rename, the change does not serve traffic.
+* On the standalone proxy, `--dump` reads the file on disk.
+After a failed reload, the running proxy may still use an older configuration than the one that `--dump` shows.
+* Do not assume that a filter coordinates its state across replicas.
+The rate-limit counters of the `policy` filter, for example, are not shared between replicas.
+
+== Where next
+
+xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc[Deploy the AI gateway] set up the containers and directories that this page changes.
+xref:admin/tls.adoc[TLS and mTLS] covers certificate hot reload and the TLS changes that need a restart.
+xref:admin/health-observability.adoc[Health and observability] covers the health listener that the restart check reads.
+
+Further pages continue from here:
+
+* Configuration model, in the Gateway configuration guide, explains the parts of the configuration file.
+* Upgrades and version compatibility covers changing the image tag of a deployment.
+* Diagnose a failing gateway works from a symptom to the failing layer.

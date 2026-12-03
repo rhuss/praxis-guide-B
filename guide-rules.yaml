@@ -146,3 +146,12 @@ rules:
       - 'praxis_ai_ttft_seconds'
     forbid:
       - 'praxis-ai[^\n]*/api/(log-level|pipelines|stats)'
+
+  # Task 18: admin/config-lifecycle
+  - glob: content/modules/ROOT/pages/admin/config-lifecycle.adoc
+    require:
+      - '^Check:'
+      - '--validate'
+      - 'config reload failed'
+    forbid:
+      - 'SIGHUP'
