@@ -17,21 +17,23 @@
 // ai:docs/developing/release.md:18-19,105-108,124-132,135-142,243,246-247
 // ai:Containerfile:9-11,116-159
 // ai:docs/getting-started/quickstart.md:13-17,19-20,28-31,55-57
-// ai:server/src/main.rs:35-37,62
+// ai:server/src/main.rs:35-37,62,80-81,89-99
+// ai:server/src/server.rs:37-43
 // ai:server/src/default.yaml:3-5,16-18
 // ai:docs/features.md:80-83,91-93,100-101,120-125
 // ai:filters/src/register.rs:164-171,193-200,217-220,282-291
-// grid:README.md:3-10,17-21,44-45,141-146
+// grid:README.md:3-10,17-21,23-27,32-41,44-45,141-146
 // grid:docs/architecture/overview.md:3-6,11-12,324-326
 // grid:docs/technical-preview-scope.md:21-28
-// grid:docs/release.md:36-52,58-69
-// grid:charts/praxis-gateway/values.yaml:8-12
-// grid:charts/praxis-gateway/README.md:259-260
+// grid:docs/release.md:30-32,36-52,58-69
+// grid:charts/praxis-gateway/values.yaml:8-12,17-19
+// grid:charts/praxis-gateway/README.md:259-260,531-539
+// grid:charts/praxis-gateway/templates/_helpers.tpl:247-248,547-548
 
 The guide supports three deployment shapes, and each one builds on the one before it.
 A standalone Praxis proxy routes and load-balances traffic through a filter pipeline.
-A single Praxis AI gateway runs the same runtime with AI filters added.
-Multi-region gateways add the AI Grid Network (AGN), a control plane that publishes routing state to Praxis AI gateways across Kubernetes clusters.
+A single Praxis AI gateway builds on the same runtime project, adds AI filters, and embeds its own, newer Praxis snapshot.
+Multi-region gateways add the AI Grid Network (AGN), a control plane that prepares routing state for gateways across Kubernetes clusters.
 
 xref:architecture/deployment-topologies.adoc[Deployment topologies] shows how requests and routing state move through each shape.
 
@@ -44,12 +46,12 @@ xref:architecture/deployment-topologies.adoc[Deployment topologies] shows how re
 | Runs
 | One `praxis` process in a container.
 | One `praxis-ai` process in a container.
-| Praxis AI gateways in Kubernetes clusters, with an AGN operator in each site.
+| Consumer and provider gateways in Kubernetes clusters, with an AGN operator in each site.
 
 | Artifact
 | `ghcr.io/praxis-proxy/praxis:{praxis-version}`
 | `ghcr.io/praxis-proxy/ai:{ai-version}` or `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`
-| AGN Helm charts and operand images, plus a separately released Praxis AI image for the gateways.
+| AGN Helm charts and operand images; the gateways run the Praxis AI image or AGN's own `grid-gateway` build.
 
 | Build profile
 | The released image, built with the server crate's default Cargo features.
@@ -93,7 +95,7 @@ It brings provider-aware routing, protocol translation, stateful OpenAI APIs, an
 Clients keep their API shape while the gateway selects backends and applies policy.
 Praxis AI is alpha software, and its APIs, configuration, and operational behavior may change before `v1.0.0`.
 
-=== The same runtime, plus AI filters
+=== The same runtime project, plus AI filters
 
 Praxis supplies the proxy runtime, listeners, TLS, load balancing, and the filter framework.
 Praxis AI packages its AI-specific filters and its server, `praxis-ai`, on top of that runtime.
@@ -111,8 +113,9 @@ The image runs `praxis-ai` as its entrypoint and exposes port 8080 for the proxy
 It is built for `linux/amd64`, and other hosts need AMD64 emulation in their container runtime.
 
 The image ships no configuration file.
-`praxis-ai` takes the configuration path from the `-c` option or the `PRAXIS_CONFIG` environment variable.
-Without either, it falls back to a built-in configuration that binds its listener to `127.0.0.1:8080`.
+`praxis-ai` takes its configuration path from the `-c` option first, then from the `PRAXIS_CONFIG` environment variable.
+Without either, it loads `praxis.yaml` from its working directory, which is `/etc/praxis` in the image.
+Only when that file is missing does it fall back to a built-in configuration that binds its listener to `127.0.0.1:8080`.
 The release documentation asks for the gateway configuration to be mounted read-only in `/etc/praxis`, which stays root-owned.
 The upstream quickstart binds its listener to `0.0.0.0` so that the container port can be published.
 Its first request also needs outbound DNS and HTTPS from the container to `api.openai.com`, an OpenAI API key, and access to the requested model.
@@ -161,7 +164,7 @@ AGN is a technical preview, and this is the only shape in the guide that runs on
 
 Compared with a single gateway, this shape adds a control plane.
 Each site's AGN operator watches Kubernetes custom resources and exchanges membership and provider state with the operators of other sites.
-The operator publishes a routing overlay in a ConfigMap, and an `overlay-sync` sidecar delivers it as a file that the gateway reloads without restarting.
+For Praxis AI gateways, the operator publishes a routing overlay in a ConfigMap, and an `overlay-sync` sidecar delivers it as a file that the gateway reloads without restarting.
 The operator stays outside the request path.
 xref:architecture/deployment-topologies.adoc[Deployment topologies] describes the consumer and provider gateways, the credential rules, and what AGN does not do.
 
@@ -178,8 +181,10 @@ The AGN scope document assigns four areas to the owner:
 === Artifacts and build profile
 
 AGN releases Helm charts and its own operand images, and it does not publish a Praxis AI image.
-Its `praxis-gateway` chart deploys the separately released Praxis AI image.
-The chart's {grid-blob}/charts/praxis-gateway/values.yaml#L12[default image tag] names an older Praxis AI release than {ai-version}.
+AGN deploys its `praxis-gateway` chart as its consumer and provider gateways.
+By default, the chart runs the separately released Praxis AI image, and the chart's {grid-blob}/charts/praxis-gateway/values.yaml#L12[default image tag] names an older Praxis AI release than {ai-version}.
+A provider gateway that the chart renders (`praxisConfig.render.role: provider`) and cross-site routing through `praxisConfig.render.gridServing` need `image.flavor: grid-gateway` instead.
+That flavor runs AGN's own `grid-gateway` build, a separate operand that AGN versions with its releases and that is distinct from the Praxis AI image.
 
 AGN treats optional Praxis AI filters as an explicit deployment dependency.
 AGN examples and qualifications that need them must document the required Cargo features and require the caller to provide a compatible image.

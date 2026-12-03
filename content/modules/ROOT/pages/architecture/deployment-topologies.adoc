@@ -12,11 +12,13 @@
 // ai:server/src/default.yaml:11-14
 // ai:Cargo.lock:4034-4037
 // ai:docs/filters/routing/intelligent_route.md:7-15
-// grid:README.md:3-10,17-21,44-49,103-105,134-146
+// grid:README.md:3-10,17-21,23-27,32-41,44-49,103-105,134-146
 // grid:docs/architecture/overview.md:3-17,28-37,41-60,65-69,78-82,109-116,124-127,159-177,188-194,216-224,235-242,324-326,341-343,354-355,384-385,393-396,415-418,425-438,442-444,451-454,458-463,476-481,488-499,516-518,522-526,530-532,538-545,615-617
 // grid:docs/technical-preview-scope.md:11-14,25-35,39-49,75-77
-// grid:charts/praxis-gateway/README.md:259-262
-// grid:charts/praxis-gateway/values.yaml:8-12
+// grid:charts/praxis-gateway/README.md:259-262,531-539
+// grid:charts/praxis-gateway/values.yaml:8-12,17-19
+// grid:charts/praxis-gateway/templates/_helpers.tpl:247-248,547-548
+// grid:docs/release.md:30-32
 
 A Praxis deployment can take three shapes: a standalone proxy, a single AI gateway in front of model providers, or a fleet of AI gateways across Kubernetes clusters.
 The first two shapes run one process each.
@@ -178,5 +180,7 @@ It is not a tenant portal, model catalog, customer identity provider, or billing
 For a gateway in a different cluster from the operator, the deployment owner delivers the generated consumer configuration, because the operator does not write to a remote Kubernetes API server.
 During the technical preview, AGN makes no general migration or mixed-version gossip compatibility guarantee.
 
-The AGN `praxis-gateway` chart deploys the separately released Praxis AI image, and matching version numbers alone do not establish compatibility.
+By default, the AGN `praxis-gateway` chart deploys the separately released Praxis AI image, and matching version numbers alone do not establish compatibility.
 The chart's {grid-blob}/charts/praxis-gateway/values.yaml#L12[default image tag] names an older Praxis AI release than {ai-version}, the release this guide covers.
+A provider gateway that the chart renders (`praxisConfig.render.role: provider`) and cross-site routing through `praxisConfig.render.gridServing` need `image.flavor: grid-gateway` instead.
+That flavor runs AGN's own `grid-gateway` build, a separate operand that AGN versions with its releases and that is distinct from the Praxis AI image.
