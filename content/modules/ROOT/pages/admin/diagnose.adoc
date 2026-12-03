@@ -14,6 +14,7 @@
 // ai:Containerfile:7,13-14,116,126-129,152-159
 // ai:Containerfile.fips:38
 // ai:docs/operations/README.md:15-19,22-23,47-48,57-63,65-68
+// ai:docs/developing/flow-visualizers.md:6
 // ai:docs/operations/capacity-planning.md:74-75
 // ai:docs/operations/fips.md:18-19
 // ai:docs/operations/store/schema-migration.md:12
