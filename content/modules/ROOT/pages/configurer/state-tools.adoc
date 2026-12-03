@@ -2,7 +2,7 @@
 
 // Sources:
 // ai:docs/guides/managed-responses.md:3-7,15-20,33-35,39-42,44-120,122-127,145-149,151-199,201-207,211-223,226-228,241-243
-// ai:docs/architecture/response-store.md:32-36,50-51,66-68,77-82,104-111,131-133,373,392-396
+// ai:docs/architecture/response-store.md:32-36,50-51,66-68,77-82,95-96,104-111,131-133,373,392-396
 // ai:docs/filters/agents/openai_responses_store.md:10,12,30-32
 // ai:docs/filters/agents/openai_conversations.md:6,10,12,14,20,32
 // ai:docs/filters/agents/openai_agentic_loop.md:6,10,12,20-21
@@ -12,16 +12,18 @@
 // ai:docs/filters/agents/anthropic_mcp_connector.md:6
 // ai:docs/filters/apis/openai_responses_request.md:6,14,26
 // ai:docs/filters/apis/openai_tool_parse.md:6
-// ai:docs/filters/apis/openai_stream_events.md:6
+// ai:docs/filters/apis/openai_stream_events.md:6,20
 // ai:docs/filters/core/ai_operation.md:6
 // ai:docs/filters/core/state_owner.md:10
 // ai:docs/filters/agents/mcp.md:8,18,20,22,24,41-45
 // ai:docs/filters/agents/a2a.md:6,10,28-34
+// praxis-ai-core:docs/filters/http/traffic_management/router.md:14
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:357-373
 // ai:docs/filters/README.md:24-25
-// ai:docs/architecture/agentic-protocols.md:30-31,83-84,102-104,186-187,212-213,247-249,278,293-295
+// ai:docs/architecture/agentic-protocols.md:30-31,83-84,102-104,186-187,212-214,247-249,278,293-295
 // ai:docs/conformance/openai-responses-state-conformance.md:86-90,92,114-116,121,131-137
 // ai:docs/developing/release.md:138-142
-// ai:docs/developing/cli-vllm-through-praxis.md:388-393
+// ai:store-backends/src/sqlite.rs:113-125
 // ai:docs/features.md:80-83,97-98,124-125
 // ai:docs/operations/README.md:72-74
 // ai:docs/operations/store/schema-migration.md:3-5,12
@@ -162,12 +164,12 @@ With `minimum_approval: always` and no persistence, the request fails closed: `s
 | With `backend_sessions`, a session map in the memory of one filter instance.
 | `backend_sessions.max_sessions` and `backend_sessions.idle_timeout_ms`.
 | In the default `current` profile without `backend_sessions`, `tools/call` returns the JSON-RPC error `-32601`.
-A reload or a restart invalidates every outstanding gateway session ID, so clients get HTTP 404 and initialize again.
+With `backend_sessions`, a reload or a restart invalidates every outstanding gateway session ID, so clients get HTTP 404 and initialize again.
 
 | A2A task routing: `a2a` with `task_routing`
 | An in-process map of one gateway process.
 | `ttl_seconds` and `terminal_ttl_seconds`, each at most 2,592,000 seconds (30 days).
-| A follow-up with an unknown task ID takes the static route.
+| A follow-up with an unknown task ID takes the static routes.
 A reload rebuilds the pipelines and can reset local routing affinity.
 |===
 
@@ -268,7 +270,8 @@ filter_chains:
                 done: true
 ----
 
-Replace `10.0.0.61:8000` with the address of your Responses backend.
+Replace `10.0.0.61:8000` with the literal IP address and port of your Responses backend.
+A host name that resolves to a private address is subject to the runtime private-address check that literal addresses skip.
 The chain runs these filters in order:
 
 `state_owner`:: Gives every request the same tenant, issuer, and `shared` subject in `single_tenant` mode.
@@ -482,6 +485,7 @@ A timeout before the response starts gets the client HTTP 504, and a timeout dur
 |===
 
 `call_timeout_ms`, which the file does not set, bounds each MCP `tools/call` exchange with a default of 30000 milliseconds, and the router's remaining deadline caps it as well.
+`timeout_secs` of `openai_stream_events`, also unset, ends a stream at the latest 300 seconds after its first SSE chunk by default.
 
 == Call an MCP tool with approval
 
@@ -502,6 +506,7 @@ Each has a `tool_policy` that defaults to `deny` and takes effect when `tool_adm
 xref:configurer/credentials.adoc[Provider credentials] configures `callout_credentials`, which fills the connector's `user_credential` and `authorization_assertion` slots per user.
 
 . Set the URL of your MCP server and the name of the harmless tool.
+If the server has a private address, first add `allow_private_upstreams: true` under a top-level `insecure_options` key in `managed.yaml`, as the upstream recipe does, and replace the container as in <<compose-the-managed-pipeline>>.
 +
 [source,bash]
 ----
@@ -700,9 +705,10 @@ filter_chains:
 +
 Replace the endpoints with the addresses of your two agents.
 On a route hit, the `a2a` filter sets `x-praxis-a2a-route-cluster` to the owning cluster, and the first two routes match it.
-A new `SendMessage` and every streaming method go to `agent-a`.
-Unknown task IDs, unknown context IDs, and traffic that is not A2A take the last route to `agent-b`.
-A route expires after `ttl_seconds` while its task is not terminal, and after `terminal_ttl_seconds` once the task is `completed`, `failed`, `canceled`, or `rejected`.
+Without a route hit, which includes unknown task and context IDs, the request falls through to the static routes in their declared order.
+A `SendMessage` and every streaming method go to `agent-a`, and every other request, including traffic that is not A2A, goes to `agent-b`.
+A task route expires after `ttl_seconds` while its task is not terminal, and after `terminal_ttl_seconds` once the task is `completed`, `failed`, `canceled`, or `rejected`.
+A context route always expires after `ttl_seconds`, and a completed task does not evict it.
 +
 The file differs from the upstream {ai-blob}/examples/configs/a2a-task-routing.yaml[`a2a-task-routing.yaml`] example in two places.
 `admin.metrics_address` and the listener address `0.0.0.0:8080` come from the deploy page, and the agents use RFC 1918 addresses instead of loopback, so the file needs no `insecure_options` block.
@@ -730,17 +736,14 @@ The route needs no volume, because the task map lives in the gateway process.
 |===
 | Message or symptom | What to change
 
-| `unknown filter type: 'openai_responses_store'`, or the same error for another managed filter
+| `unknown filter type: 'openai_responses_request'`, or the same error for another managed filter
 | The standard image ran the file.
 Validate and start it with the experimental image.
 For `anthropic_mcp_connector`, see <<pick-the-image>>.
 
 | The container stops, and its log ends with `fatal: initial response-store provisioning failed:`
-| The gateway could not provision the store at startup.
-The message names the backend error.
-
-| HTTP 500 with `unable to open database file`
-| `database_url` holds a relative SQLite path, which resolves against the root-owned `/etc/praxis`.
+| The gateway could not provision the store at startup, and the message names the backend error.
+One cause is a relative SQLite path in `database_url`, which resolves against the root-owned `/etc/praxis`.
 Point it at `/var/lib/praxis`.
 
 | HTTP 400 with `mutually_exclusive_parameters`
@@ -767,7 +770,7 @@ Its maximum is 100.
 Reserves count several times the raw bytes, so a request can fail well below the configured value.
 
 | HTTP 504, or a stream that ends early
-| The router's `timeout_ms` or the cluster's `read_timeout_ms` expired.
+| The router's `timeout_ms`, the cluster's `read_timeout_ms`, or the `timeout_secs` of `openai_stream_events` expired.
 `timeout_ms` also cuts a streamed final response.
 
 | JSON-RPC error `-32601` for `tools/call` at the MCP broker
