@@ -33,6 +33,9 @@
 // ai:filters/src/metering/mod.rs:663-686,1091-1142
 // ai:examples/configs/external-metering-file-key.yaml:8-15,26-29
 // ai:server/src/server.rs:317-322,343-351
+// ai:server/src/pipelines.rs:258-262,318-322
+// ai:server/src/commands.rs:14-19,34-38
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:12,22-26
 // praxis-ai-core:crates/core/src/config/insecure_options.rs:183-185,196-210
 // praxis-ai-core:crates/filter/src/pipeline/mod.rs:878-895
 // praxis-ai-core:crates/filter/src/pipeline/checks.rs:200-208
@@ -554,7 +557,7 @@ Backend:: `kind: memory` keeps one budget per gateway instance.
 `kind: redis` or `kind: valkey` shares every budget across gateway replicas and needs Redis or Valkey 7.0 or later.
 On a shared backend, `on_failure: closed`, the default, answers HTTP 503 without calling the provider when the backend fails, and `open` waives enforcement during the outage.
 Usage source:: The filter reconciles from the `token.*` metadata that `token_count` writes, so declare it before `token_count`: response hooks run in reverse order.
-With `use_token_quota: true` and the `token-quota-filter` feature, it reconciles from the result of the policy engine's quota plugin instead, and the response chain must run `token_rate_limit`, `policy`, and `token_count` in that order.
+With `use_token_quota: true` and the `token-quota-filter` feature, it reconciles from the result of the policy engine's quota plugin instead, and you declare `token_rate_limit`, `policy`, and `token_count` in that order so that their response hooks run in reverse.
 
 The filter logs one accounting line at `INFO` for each admitted or denied request.
 `runtime.log_overrides: {"praxis_ai::token_rate_limit::accounting": "warn"}` keeps only failures.
@@ -739,7 +742,7 @@ Check: the output has a line for the rule `default` with the result `admitted`.
 ----
 podman exec praxis-ai wget -qO- http://127.0.0.1:9901/metrics | grep praxis_trl_requests_total
 ----
-// expect: matches /praxis_trl_requests_total\{[^}]*result="admitted"/
+// expect: matches /praxis_trl_requests_total\{[^}]*rule="default"/ and matches /praxis_trl_requests_total\{[^}]*result="admitted"/
 +
 xref:admin/health-observability.adoc[Health and observability] covers the metrics endpoint.
 
