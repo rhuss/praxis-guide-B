@@ -17,6 +17,7 @@
 ** xref:configurer/credentials.adoc[Provider credentials]
 ** xref:configurer/state-tools.adoc[State and tool exchanges]
 ** xref:configurer/controls.adoc[Request controls]
+** xref:configurer/policy-model.adoc[Policy model and a first policy]
 * xref:admin/index.adoc[Platform administration guide]
 ** xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]
 ** xref:admin/deploy-gateway.adoc[Deploy the AI gateway]

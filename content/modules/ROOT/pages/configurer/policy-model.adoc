@@ -1,0 +1,673 @@
+= Policy model and a first policy
+
+// Sources:
+// praxis-ai-core:tests/integration/fixtures/llm-policy.yaml:1-66
+// praxis-ai-core:examples/configs/security/policy-llm.yaml:4-12,26-51
+// praxis-ai-core:tests/integration/tests/suite/examples/policy_llm.rs:20-39,45-64,93-117,119-134,136-159,178-205,207-230,232-252,254-278,280-303,330-348
+// praxis-ai-core:tests/integration/fixtures/policy.yaml:36-39
+// praxis-ai-core:docs/filters/http/security/policy.md:36,40,50,52,62,66,70,74,98,100,107,109,111-112,115-120
+// praxis-ai-core:docs/security/policy-enforcement.md:22-23,46-49,127-138
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:10
+// praxis-ai-core:docs/filters/http/transformation/headers.md:15
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/config.rs:340-362,383-400
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:603-607,640-643,677-685,1786-1797,2666-2669,2715-2718,2742-2745
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/construction.rs:165-182
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:15-30,70-80,203-221,336-361
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:208-220
+// praxis-ai-core:crates/filter/src/registry.rs:185-186,191-200,530-537,551-553
+// ai:server/src/main.rs:43-45,64-69
+// ai:server/src/commands.rs:14-38
+// ai:server/src/lib.rs:98-110
+// ai:server/src/watcher.rs:30-32,221-245,252-257
+// ai:server/src/reload.rs:62,133-143,183-188
+// ai:Cargo.toml:122-132
+// praxis:Cargo.toml:77
+// policy:docs/content/configuration.md:7-12,14-25,29-38,43-49,51-54,92-103,105-126,162-163,173-178,201-203,209-210,235-238
+// policy:docs/content/quickstart.md:117-121
+// policy:docs/content/apl/index.md:38-46,94-119,132-157,159-168
+// policy:docs/content/apl/identity.md:39-41,53-63
+// policy:docs/content/llm-routes.md:9-30,140-144,233
+// policy:docs/content/upgrade-apl.md:214-215
+// policy:docs/content/identity-delegation.md:1030-1032,1036-1039
+// policy:crates/builtins/src/plugins/identity_jwt/presets/standard.json:4-11
+// policy:crates/builtins/src/plugins/identity_jwt/config.rs:145-174,334-349,373-393,519-522
+// policy:crates/builtins/src/plugins/identity_jwt/resolver.rs:33,102,502-518,849-871,906,989-998,1463-1488,1497-1510
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+
+The `policy` filter of the Praxis AI gateway authorizes requests against a policy document that you write.
+This page explains how a policy document is built and how the gateway reaches a decision with it.
+It then puts a first policy in front of OpenAI: every caller must present a valid JWT, any authenticated caller may use one model, a role unlocks two more models, and every other model is denied.
+xref:architecture/policy-evaluation.adoc[Policy evaluation] explains where the filter sits in the request path, the full order of its checks, and how each kind of denial looks on the wire.
+
+[NOTE]
+====
+The policy pages describe the Praxis AI {ai-version} image, which embeds Praxis Policy Engine {ai-ppe-version}.
+The standalone Praxis {praxis-version} image embeds Policy Engine {praxis-ppe-version}.
+====
+
+== Two documents
+
+The gateway configuration turns the filter on, and a separate policy document holds the rules.
+A listener's filter chain runs the filter only when it lists a `policy` entry, and the entry's `config_path` names the policy document:
+
+[source,yaml]
+----
+- filter: policy
+  config_path: /etc/praxis/llm-policy.yaml
+  llm:
+    require_model: true
+    provider: openai
+----
+
+The filter's options sit directly under the entry, without a `config:` key.
+`config_path` is the only required option.
+`llm.provider` records an operator-supplied provider name on `llm.provider`.
+
+The filter reads the policy document once, when the gateway builds the filter.
+A document that does not load stops the gateway at startup instead of failing the first request.
+Compiling the filter into an image does not enable it, because a chain must list it, as xref:architecture/policy-evaluation.adoc#compiled-in-is-not-configured[Compiled in is not configured] explains.
+
+== The policy document
+
+A policy document is one YAML document with up to six top-level keys.
+All six are optional, and any other top-level key fails the load:
+
+[cols="1,3"]
+|===
+| Key | What it holds
+
+| `engine_settings`
+| The dispatch mode and the runtime limits of the policy engine.
+
+| `global`
+| Wiring and policy for all routes, such as the identity plugins to run and the default rules per entity type.
+
+| `plugins`
+| The plugin instances that the policy can use, each with a name and a kind.
+
+| `groups`
+| Named policy bundles that routes opt into.
+
+| `routes`
+| The policy itself, one entry per operation.
+
+| `secrets`
+| Secret providers and the named values bound to them.
+The `policy` filter registers only the `env` provider, so a `secrets:` block that names another provider kind fails to load.
+|===
+
+Every key below the top level is known to the policy engine as well.
+A key that its scope does not accept fails the load, and where a key was renamed, the error names the replacement.
+In the words of the policy engine documentation, a configuration that loads is one where every key does something.
+
+`engine_settings.dispatch` defaults to `policy`.
+In that mode, the policy decides which plugins run, and a declared plugin that no policy reaches fails the load by name.
+
+=== Plugins
+
+Each entry under `plugins` declares one plugin instance:
+
+`name`:: The instance name that the policy refers to.
+`kind`:: The implementation, such as `identity/jwt`.
+The build decides which kinds exist, and a policy that names a kind the build did not compile in fails to load.
+`hooks`:: The hook points that the plugin registers on, such as `identity.resolve` for an identity plugin.
+`on_error`:: What an error of the plugin does: `fail`, the default, `ignore`, or `disable`.
+`capabilities`:: The access that the plugin declares.
+A plugin that reaches outside the process must declare `perform_http`.
+`config`:: The settings of the plugin kind.
+
+=== Routes, phases, and rules
+
+A route selects one operation and carries its policy.
+Its selector key names the kind of operation: `tool`, `resource`, `prompt`, `llm`, or `http`.
+An `llm:` route selects inference requests by model, with a name, a list of names, or a glob such as `"mistral-*"`.
+An `http:` route selects on the request line, for example with `path_prefix`.
+
+The rules of a route sit in phases.
+`authorization.pre_invocation` runs before the request reaches the backend, and `authorization.post_invocation` runs after the result is known.
+Both phase lists nest under `authorization:`.
+A `pre_invocation:` written directly on the route is a load error, and so is an empty `authorization:` block.
+The field pipelines `args:` and `result:` stay directly on the route.
+xref:architecture/policy-evaluation.adoc#inside-a-policy-route[Inside a policy route] lists the four phases and their order.
+
+Each phase is an ordered list of rules.
+The first policy on this page uses three forms:
+
+* `"require(authenticated)"` denies unless the predicate holds.
+`authenticated` holds once an identity plugin has verified the caller's token, and `role.research` holds when the verified token carries the role `research`.
+* `"custom.llm.stream: deny('streaming is not permitted', 'stream_not_allowed')"` runs the effect after the colon when the predicate before it holds.
+* `"deny('model is not permitted', 'model_not_allowed')"` denies with a reason and a code, and the code is surfaced to the caller.
+
+The first `deny` halts its phase and every later phase, so nothing reaches the backend after a deny in `pre_invocation`.
+
+A route can replace the default denial with a `response:` block next to its `authorization:` block, which sets the status, the body, and the headers of the answer.
+The block works at route scope and at `global` scope.
+Under `defaults` or in a group, it has no effect, and the load warns about it.
+
+=== Layers
+
+Policy stacks in layers: `global`, then the defaults of the entity type under `global.defaults.<entity>`, then the groups that a route joins, then the route itself.
+Only one `llm:` route runs for a request, and `"*"` loses to any name or pattern.
+A rule that must hold for every model therefore belongs under `global.defaults.llm`, which every `llm:` route stacks onto, and not on a catch-all route.
+
+The `global` rules also govern requests without an entity.
+A bodyless request such as `GET /v1/models` runs a matching `http:` route, or the `global` rules otherwise.
+A `global` rule that reads the inference request denies such a request, because it carries none.
+
+== How the gateway reaches a decision
+
+For an inference request, the `policy` filter and the policy engine share the work:
+
+* At the request head, the identity plugins under `global.authentication` verify the caller's credential.
+A request without a valid credential gets HTTP 401 with `WWW-Authenticate: Bearer`, whatever its body says.
+* After the body arrives, the filter reads its top-level `model`.
+With `llm.require_model` at its default `true`, a body without a usable `model` is denied with the violation code `llm.model_missing`.
+* With `llm.require_route` at its default `true`, a model that no `llm:` route selects is denied with `llm.no_route`.
+* The policy engine runs the stacked rules of the one `llm:` route that selects the model, from top to bottom, until a rule denies.
+* On allow, the request continues down the chain.
+On deny, the gateway answers with HTTP 403 and an OpenAI-compatible error body whose `code` is the violation code, unless the route's `response:` block sets another answer.
+
+Every denial carries the header `X-Policy-Violation` with the violation code.
+
+The two model checks are the filter's fail-closed defaults, not rules of the policy engine.
+For the policy engine, a model that no route matches is not governed by any route.
+`llm.require_route: false` admits such models without evaluating them.
+A catch-all `llm: "*"` route selects every model that no other route names, so with one in place, `llm.no_route` never fires, and the catch-all decides how an unlisted model is denied.
+
+A bodyless request carries no model and skips both model checks.
+With neither an `http:` route nor `global` rules that match it, it passes on identity alone.
+
+[#write-a-first-policy]
+== Write a first policy
+
+The first policy authenticates every caller with a JWT.
+Any authenticated caller may use `gpt-4o-mini`, while `gpt-4o` and `o3` need the role `research`.
+The policy refuses streaming for every model and answers every other model with a custom denial.
+The policy is the upstream inference policy fixture, which the Praxis integration tests run against the inference example chain.
+
+The steps continue from xref:configurer/credentials.adoc#inject-a-key-per-cluster[Inject a key per cluster].
+There, the gateway owns the OpenAI key in the Podman secret `openai-api-key`, and the container `praxis-ai` reads its configuration from the directory `praxis-ai-config`, mounted at `/etc/praxis`.
+That page adds no caller authentication, and this policy adds it: callers send their JWT to the gateway, and the gateway sends its own key to OpenAI.
+
+The routes name the models of the upstream fixture.
+If your OpenAI account cannot use one of them, replace the name in the policy and in the requests below with a model that your account can use.
+
+[CAUTION]
+====
+Like the upstream fixture, this policy verifies tokens with a shared HS256 secret that is written into the policy document.
+The plugin documentation does not recommend an HMAC secret for production, because every verifier needs the same secret that signs the tokens.
+The fixture's own comment says to replace the shared secret with RS256 and JWKS for production, and <<verify-tokens-from-your-identity-provider>> shows that change.
+====
+
+. Write the policy document `praxis-ai-config/llm-policy.yaml` with this content:
++
+--
+[source,yaml]
+----
+plugins:
+  - name: jwt-user
+    kind: identity/jwt
+    hooks: [identity.resolve]
+    on_error: fail
+    config:
+      credential:
+        kind: header
+        name: Authorization
+      trusted_issuers:
+        - issuer: "https://idp.example.com"
+          audiences: ["praxis-policy-example"]
+          algorithms: ["HS256"]
+          decoding_key:
+            kind: secret
+            secret: "<shared-secret>"
+          leeway_seconds: 60
+      claim_mapper: standard
+
+global:
+  authentication:
+    - jwt-user
+  # Global rules also govern bodyless requests such as `GET /v1/models`, so
+  # they must not depend on the inference request.
+  authorization:
+    pre_invocation:
+      - "require(authenticated)"
+  # Every `llm:` route stacks onto these inference-only rules.
+  defaults:
+    llm:
+      authorization:
+        pre_invocation:
+          # Response policy cannot evaluate SSE frames, so reject streaming first.
+          - "custom.llm.stream: deny('streaming is not permitted', 'stream_not_allowed')"
+
+routes:
+  # Model discovery for any authenticated caller.
+  - http:
+      path_prefix: /v1/models
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+
+  # Open to any authenticated caller.
+  - llm: gpt-4o-mini
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+
+  # Reserved for the research role.
+  - llm: [gpt-4o, o3]
+    authorization:
+      pre_invocation:
+        - "require(role.research)"
+
+  # Shape the denial for models not named above.
+  - llm: "*"
+    authorization:
+      pre_invocation:
+        - "deny('model is not permitted', 'model_not_allowed')"
+    response:
+      status: 403
+      body: "{\"error\":{\"message\":\"model is not permitted\",\"type\":\"policy_violation\",\"code\":\"model_not_allowed\"}}"
+      headers:
+        X-Authz-Denied: "model-not-allowed"
+----
+
+Replace `<shared-secret>` with a random value.
+The same value signs the test tokens below, and the fixture marks it as a value not to commit.
+
+The document differs from the fixture in two places.
+The fixture names the token header with the older `header:` key, which still loads but logs a deprecation warning.
+The policy engine documentation says to use the `credential:` block for new configurations, and this page does.
+The fixture's placeholder secret is replaced by `<shared-secret>`.
+
+The parts work together like this:
+
+* `jwt-user` reads the token from the `Authorization` header.
+It accepts tokens from the issuer `https://idp.example.com` for the audience `praxis-policy-example`, signed with HS256, with 60 seconds of tolerance for clock skew.
+The `standard` claim mapper reads the caller's roles from the `roles` claim.
+* `global.authentication` runs `jwt-user` for every request.
+It also makes the plugin reachable, which the default `policy` dispatch requires.
+* `global.authorization` requires an authenticated caller for every request, including bodyless ones.
+* `global.defaults.llm` refuses streaming for every model, because response policy cannot evaluate SSE frames, as the fixture's comment says.
+`custom.llm.stream` is the request's top-level `stream` field.
+The filter promotes `stream`, `max_tokens`, `max_completion_tokens`, `temperature`, `top_p`, and `n` to `custom.llm.<name>` by default.
+* The `http:` route admits any authenticated caller to `/v1/models`.
+* The three `llm:` routes admit `gpt-4o-mini` to any authenticated caller, admit `gpt-4o` and `o3` to callers with the role `research`, and deny every other model.
+The catch-all's `response:` block answers with status 403, an OpenAI-shaped error body, and the extra header `X-Authz-Denied`.
+--
+
+. Write the gateway configuration `praxis-ai-config/policy-gateway.yaml` with this content:
++
+--
+[source,yaml]
+----
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [openai]
+
+filter_chains:
+  - name: openai
+    filters:
+      - filter: policy
+        config_path: /etc/praxis/llm-policy.yaml
+        llm:
+          require_model: true
+          provider: openai
+      - filter: ai_operation
+      - filter: router
+        routes:
+          - path_prefix: "/v1"
+            cluster: openai_backend
+      - filter: headers
+        request_set:
+          - name: Host
+            value: api.openai.com
+        request_remove:
+          - authorization
+          - x-api-key
+      - filter: credential_injection
+        clusters:
+          - name: openai_backend
+            header: "Authorization"
+            header_prefix: "Bearer "
+            env_var: OPENAI_API_KEY
+      - filter: load_balancer
+        clusters:
+          - name: openai_backend
+            endpoints:
+              - "api.openai.com:443"
+            tls:
+              sni: "api.openai.com"
+----
+
+The file is `gateway-key.yaml` from xref:configurer/credentials.adoc[Provider credentials] with the `policy` entry at the top of the chain, as in the upstream inference example.
+The filter reference says to place `policy` before header-rewriting filters, so that the request it authorizes is the one that the client sent.
+Here, it verifies the caller's JWT before the `headers` filter removes the client's `Authorization` header and `credential_injection` sets the provider key in its place.
+The caller's JWT therefore does not reach OpenAI.
+--
+
+. Validate the configuration with the image that you deploy.
+Validation builds the filters as startup does.
+The `policy` entry reads the document from `config_path`, the policy engine loads it, and the engine initializes its plugins.
+A document error fails the command with a line that starts with `invalid configuration:`.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  --secret openai-api-key,type=env,target=OPENAI_API_KEY \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/policy-gateway.yaml
+----
+// expect: exit 0
+
+. Replace the running gateway with one that uses the file.
++
+[source,bash,subs="attributes+"]
+----
+podman rm -f praxis-ai
+podman run -d --name praxis-ai --platform linux/amd64 \
+  --cap-drop all \
+  -p 127.0.0.1:8080:8080 \
+  --secret openai-api-key,type=env,target=OPENAI_API_KEY \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  -c /etc/praxis/policy-gateway.yaml
+----
++
+Check: the health endpoint answers with ok.
+Repeat the check if it runs before startup finishes.
++
+[source,bash]
+----
+podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
+----
+// expect: contains "ok"
+
+. Send a request without a token.
++
+Check: the gateway answers with HTTP status 401.
++
+[source,bash]
+----
+curl -s -i http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -d '{"model": "gpt-4o-mini", "input": "Hello"}'
+----
+// expect: contains "401"
++
+The response carries `WWW-Authenticate: Bearer` and the header `X-Policy-Violation`, here with the code `auth.missing_credential`.
+The `policy` filter answered, so the policy is active on the listener.
+
+. Create two test tokens, one for a caller without the role `research` and one for a caller with it.
+Sign each token with HS256 and your shared secret, with a JWT library or the tooling of your choice.
+Each token needs these claims:
++
+--
+`iss`:: `https://idp.example.com`
+`aud`:: `praxis-policy-example`
+`sub`:: `support-bot` for the first token, `research-bot` for the second.
+`roles`:: `["support"]` for the first token, `["research"]` for the second.
+The claim must be a JSON array, because the `standard` claim mapper reads only an array there.
+`exp`:: An expiry time in the future, in seconds since the epoch.
+The upstream tests set it five minutes after the time of signing.
+
+The plugin requires `exp`, `iss`, and `aud`, and it also checks `nbf` when a token carries it.
+Store the tokens in place of `<support-token>` and `<research-token>`:
+
+[source,bash]
+----
+export SUPPORT_TOKEN='<support-token>'
+export RESEARCH_TOKEN='<research-token>'
+----
+--
+
+. Request the open model with the first token.
++
+Check: OpenAI answers with HTTP status 200, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_TOKEN" \
+  -d '{"model": "gpt-4o-mini", "input": "Hello"}'
+----
+// expect: exit 0
+
+. Request a reserved model with the first token.
++
+Check: the gateway answers with HTTP status 403 and an error body of type `policy_violation`.
++
+[source,bash]
+----
+curl -s -w '\n%{http_code}\n' http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_TOKEN" \
+  -d '{"model": "gpt-4o", "input": "Hello"}'
+----
+// expect: contains "policy_violation" and contains "403"
++
+The token carries no role `research`, so `require(role.research)` denies the request before it reaches OpenAI.
+
+. Request the same model with the second token.
++
+Check: OpenAI answers with HTTP status 200, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $RESEARCH_TOKEN" \
+  -d '{"model": "gpt-4o", "input": "Hello"}'
+----
+// expect: exit 0
+
+. Request a model that no route names.
++
+Check: the gateway answers with HTTP status 403 and the code `model_not_allowed`.
++
+[source,bash]
+----
+curl -s -i http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_TOKEN" \
+  -d '{"model": "some-unlisted-model", "input": "Hello"}'
+----
+// expect: contains "403" and contains "model_not_allowed"
++
+The catch-all route answered with its `response:` block, so the response also carries `X-Authz-Denied: model-not-allowed`.
+
+. Request the open model as a stream.
++
+Check: the gateway answers with HTTP status 403 and the code `stream_not_allowed`.
++
+[source,bash]
+----
+curl -s -w '\n%{http_code}\n' http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_TOKEN" \
+  -d '{"model": "gpt-4o-mini", "input": "Hello", "stream": true}'
+----
+// expect: contains "403" and contains "stream_not_allowed"
++
+The rule under `global.defaults.llm` denied the request, although the route of `gpt-4o-mini` admits the caller.
+
+[#loaded-is-not-active]
+== Loaded is not active
+
+A policy goes through three states, and only the last one decides requests:
+
+Compiled in:: The image contains the `policy` filter and the plugin kinds that the policy names.
+Loaded:: The filter has read the document from `config_path`, and the policy engine has loaded it and initialized its plugins.
+Active:: A listener's filter chain runs that filter, and new requests reach it.
+
+The filter loads the document whenever the gateway builds the filter: at startup, during `--validate`, and on every reload.
+A successful validation therefore shows that the document loads, not that a running gateway uses it.
+A request without a token answers that question, as in the procedure above: an `X-Policy-Violation` header shows that the `policy` filter answered.
+xref:admin/diagnose.adoc[Diagnose a failing gateway] tells policy denials apart from errors of other layers.
+
+On the gateway, a reload starts when any file in the directory of the configuration file is created, changed, or removed.
+The policy document of this page sits in that directory, so a change to it starts a reload.
+The reload builds the filter again, and the filter reads the document again.
+In-memory policy state starts over with it: the filter creates a new in-memory session store, so session taint labels in that store are gone, and the rate-limit counters of the policy reset.
+
+When the new document does not load, the reload fails with the log line `config reload failed`, and the gateway keeps serving its previous pipelines.
+The previous policy then stays active, although the file on disk holds the new one.
+A policy document outside the watched directory starts no reload when it changes, so the running gateway keeps the policy that it loaded until the next reload or restart.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] describes both reload paths and how to apply a validated change.
+
+The next procedure changes the running policy and shows the filter's own fail-closed defaults.
+
+. Open `praxis-ai-config/llm-policy.yaml` and delete the catch-all route: the comment `# Shape the denial for models not named above.` and every line after it.
+Save the file.
+
+. Check that the gateway reloaded the configuration.
+The watcher waits 500 milliseconds for further changes before it reloads.
++
+Check: the log shows that the reload completed.
+Repeat the check if it runs before the reload finishes.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep 'config reload'
+----
+// expect: contains "config reload complete"
++
+A line with `config reload failed` names the error, and the previous policy still applies.
+When no `config reload` line appears, the gateway has not seen the change.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] has a note on file changes with Podman on macOS.
+
+. Request the unlisted model again.
++
+Check: the gateway answers with HTTP status 403 and the code `llm.no_route`.
++
+[source,bash]
+----
+curl -s -w '\n%{http_code}\n' http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_TOKEN" \
+  -d '{"model": "some-unlisted-model", "input": "Hello"}'
+----
+// expect: contains "403" and contains "llm.no_route"
++
+No `llm:` route selects the model any more, so the filter denies it under `llm.require_route` with its default answer.
+The `X-Authz-Denied` header is gone with the route that set it.
+
+. Send a body without a model.
++
+Check: the gateway answers with HTTP status 403 and the code `llm.model_missing`.
++
+[source,bash]
+----
+curl -s -w '\n%{http_code}\n' http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SUPPORT_TOKEN" \
+  -d '{"input": "Hello"}'
+----
+// expect: contains "403" and contains "llm.model_missing"
+
+[#verify-tokens-from-your-identity-provider]
+== Verify tokens from your identity provider
+
+With an identity provider (IdP), the gateway verifies tokens against the keys that the IdP publishes, instead of a shared secret.
+Change the `jwt-user` plugin like this:
+
+[source,yaml]
+----
+plugins:
+  - name: jwt-user
+    kind: identity/jwt
+    hooks: [identity.resolve]
+    capabilities: [perform_http]
+    on_error: fail
+    config:
+      credential:
+        kind: header
+        name: Authorization
+      trusted_issuers:
+        - issuer: "<issuer-url>"
+          audiences: ["<audience>"]
+          algorithms: ["RS256"]
+          decoding_key:
+            kind: jwks_url
+            url: "<jwks-url>"
+      claim_mapper: standard
+----
+
+Replace the placeholders with the values of your IdP:
+
+`<issuer-url>`:: The `iss` value of its tokens.
+`<audience>`:: The audience that its tokens carry for the gateway.
+`<jwks-url>`:: The URL of its JSON Web Key Set (JWKS).
+
+The plugin and the filter treat a JWKS source like this:
+
+* The plugin fetches the key set over the network, so it declares `perform_http`.
+Without it, the filter refuses the plugin when it builds.
+* The filter refuses a JWKS URL with `http://`, unless the decoding key sets `insecure_http: true`, which the plugin documentation reserves for local development.
+* The policy engine fetches the key set when it initializes the plugin, and `init_timeout_secs` (default 30) bounds that initialization.
+`praxis-ai --validate` runs the same initialization, because the gateway builds its filters for validation without the validation-only mode of the Praxis filter registry.
+* When the IdP cannot be reached at that time, the plugin still loads with no keys, and requests get 401 with `auth.jwks_unavailable` until a later verification fetches the keys.
+A passing validation therefore does not prove that the gateway reaches the IdP.
+* Calls of the policy engine reach only public addresses by default.
+For an IdP at a private address, list its host in the filter option `trusted_private_endpoints`, which relaxes that host to the RFC 1918 and unique-local ranges.
+`allow_private_idp: true` relaxes every callout of the policy engine instead.
+
+Which claims hold the roles differs by IdP, so the plugin offers the `claim_mapper` presets `standard`, `keycloak`, `auth0`, `cognito`, and `ibmverify`, and an inline `claim_map`.
+
+== When a check fails
+
+The `X-Policy-Violation` header of a denial names the cause.
+`curl -i` shows it:
+
+[cols="1,2"]
+|===
+| What you see | Cause
+
+| `--validate` fails and names a key
+| The policy document has a key that its scope does not accept.
+A `pre_invocation:` directly on a route is one such case.
+
+| `--validate` fails and names a plugin
+| The document declares a plugin that no policy reaches, or a plugin kind that the build does not register.
+
+| 401 with `auth.signature_invalid`
+| The token was signed with another secret or key.
+
+| 401 with `auth.untrusted_issuer`
+| The token's `iss` differs from the configured issuer.
+
+| 401 with `auth.audience_mismatch`
+| The token's `aud` does not contain the configured audience.
+
+| 401 with `auth.token_expired`
+| The token's `exp` has passed.
+
+| 403 with `llm.no_route`
+| No `llm:` route selects the requested model.
+
+| 403 with `llm.model_missing`
+| The request body has no usable top-level `model`.
+
+| An OpenAI answer for a model that the policy denies
+| The running gateway does not run this policy.
+Check that it started with `-c /etc/praxis/policy-gateway.yaml` and that its last reload did not fail.
+|===
+
+== Where next
+
+* xref:architecture/policy-evaluation.adoc[Policy evaluation] explains the evaluation order, the data controls, and the audit records of the policy engine.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] applies a validated policy change to a running gateway.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a failing request to the layer that answered.
+
+Further pages of the Gateway configuration guide build on this policy:
+
+* Authorize models and tools writes rules over the inference request and MCP tools, with Cedar, CEL, and OPA.
+* Identity and delegation resolves several identities and obtains upstream credentials for them.
+* Data controls, audit, and testing covers session taint, approval, audit sinks, and testing a policy.

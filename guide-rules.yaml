@@ -272,3 +272,14 @@ rules:
       - '--features'
       - 'ai_guardrails'
       - 'identity_header_guard'
+
+  # Task 31: configurer/policy-model
+  - glob: content/modules/ROOT/pages/configurer/policy-model.adoc
+    require:
+      - '^Check:'
+      - 'config_path'
+      - 'filter: policy'
+      - '\{ai-ppe-version\}'
+    forbid:
+      - '^\s*header: Authorization'
+      - 'kind: file'
