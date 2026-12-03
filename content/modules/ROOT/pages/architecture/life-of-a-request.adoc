@@ -37,7 +37,7 @@
 // ai:docs/developing/release.md:135-142
 // ai:Containerfile:9-11
 // ai:docs/operations/store/schema-migration.md:3-5,12
-// ai:docs/guides/managed-responses.md:39-41
+// ai:docs/guides/managed-responses.md:39-42
 
 An HTTP request through Praxis moves through a sequence of stages.
 A listener accepts the connection, the filter pipeline handles the request, and Praxis forwards it to an upstream.
@@ -98,7 +98,7 @@ The pipeline also moves the admission from the head hook into the request phase 
 
 == Reading the body (stage 4)
 
-Praxis reads the request body only when a filter in the pipeline declares body access.
+Praxis runs the request-body hooks only when a filter in the pipeline declares body access.
 It works this out when it builds the pipeline, and when no filter declares access, the handler skips the body hooks entirely.
 Each filter also declares a body mode, and Praxis merges the modes of the top-level filters into one mode per direction.
 
@@ -211,7 +211,7 @@ Exchanges that the filter does not persist release their chunks, so pass-through
 
 [WARNING]
 ====
-The Praxis AI schema upgrade guide calls response and conversation state disposable by design: an upgrade recreates the store instead of migrating it.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: upgrades are recreate-only, and Praxis does not migrate a store in place.
 The upstream managed Responses recipe is a single-owner loopback lab without ingress authentication, and it warns against exposing it as a multi-tenant service without authenticated owner scoping.
 ====
 
