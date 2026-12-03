@@ -15,14 +15,15 @@
 // praxis:docs/developing/getting-started.md:213,215
 // praxis:docs/filters/http/observability/request_id.md:6
 // praxis:docs/filters/http/observability/access_log.md:6
-// praxis:docs/filters/http/traffic_management/router.md:6,12
+// praxis:docs/filters/http/traffic_management/router.md:6,12,24,26-27
 // praxis:docs/filters/http/traffic_management/load_balancer.md:6,16-17,26,59
 // praxis:examples/configs/operations/container-default.yaml:3-7,13-18,25-33
 // praxis:examples/configs/observability/logging.yaml:11
-// praxis:crates/filter/src/builtins/http/observability/request_id.rs:105-121,167-186,189-200,239-249
+// praxis:crates/filter/src/builtins/http/observability/request_id.rs:24,105-121,167-186,189-200,239-249
 // praxis:crates/filter/src/builtins/http/observability/access_log/mod.rs:1482-1498
 // praxis:crates/filter/src/context.rs:972-977
 // praxis:crates/core/src/connectivity/trusted_private.rs:48-52
+// praxis:crates/core/src/connectivity/network.rs:65
 // ai:README.md:9-10,162-163
 // ai:docs/developing/release.md:105-108,124-128
 // url:https://docs.podman.io/en/latest/markdown/podman-network.1.html
