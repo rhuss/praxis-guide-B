@@ -3,7 +3,7 @@
 // Sources:
 // grid:README.md:3-10,17-27,37-41,44-49,51-55,71-72,107-118,134-139,141-146
 // grid:docs/technical-preview-scope.md:21-28,52-62,64-66,78-79
-// grid:docs/architecture/overview.md:3-6,8-17,28-37,185-187,259-269,271-281,354-368,376-385,387-396,403-407,411-413,431-433,488-500,516-518,521-536,538-547,565-576
+// grid:docs/architecture/overview.md:3-6,8-17,28-37,49,185-187,259-269,271-281,354-368,376-385,387-396,403-407,411-413,431-434,488-500,516-518,521-536,538-547,565-576
 // grid:docs/architecture/routing.md:304-306,312-317,324-329
 // grid:docs/architecture/crds.md:210-215,1136-1137,1164-1166
 // grid:docs/architecture/consumer-config.md:442
@@ -21,12 +21,21 @@
 // grid:charts/grid-operator/Chart.yaml:7
 // grid:charts/grid-site/values.yaml:1-2,13-18,27-30
 // grid:charts/grid-site/templates/gridnetwork.yaml:34-56
+// grid:charts/grid-enrollment/templates/_helpers.tpl:298-302
+// grid:charts/grid-enrollment/values.yaml:245-256
+// grid:charts/grid-enrollment/README.md:143-148
 // grid:examples/helm/existing-clusters/inventory.example.yaml:1-47
-// grid:examples/helm/existing-clusters/scripts/preflight.sh:20-43,300-327,343-348
-// grid:examples/helm/existing-clusters/scripts/install.sh:132-141,246-249,349-356
+// grid:examples/helm/existing-clusters/combined-site/values/east-a-operator.yaml:10-12
+// grid:examples/helm/existing-clusters/combined-site/values/east-a-consumer-gateway.yaml:11-13
+// grid:examples/helm/existing-clusters/combined-site/values/east-a-provider-gateway.yaml:13-21
+// grid:examples/helm/existing-clusters/combined-site/values/east-a-grid-site.yaml:11-12,29
+// grid:examples/helm/existing-clusters/dedicated-edge/values/east-consumer-gateway.yaml:11-13
+// grid:examples/helm/existing-clusters/scripts/preflight.sh:20-43,148-157,159-163,235-237,300-327,343-348
+// grid:examples/helm/existing-clusters/scripts/install.sh:64-75,132-141,246-249,264,291,310,349-356
 // grid:examples/helm/existing-clusters/scripts/verify.sh:43-64,78-117,125-198,206-211
 // grid:examples/helm/existing-clusters/scripts/uninstall.sh:32,38,55,61,67
 // ai:docs/filters/routing/intelligent_route.md:100-117,572-590,609-618,624-628,687-690,727-728
+// ai:server/src/server.rs:317-351
 // praxis-ai-core:docs/operating/configuration.md:140-143
 // url:https://git-scm.com/docs/git-clone
 // url:https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_namespace/
@@ -61,17 +70,17 @@ It also does not parse OpenAI requests, inject provider credentials, terminate d
 The diagram follows the state of one site to its consumer gateway.
 Dashed arrows carry state, and solid arrows carry requests.
 
-image::agn-control-plane.svg["AGN control plane in three bands. Control plane: the AGN operator watches the Grid custom resources in this site's Kubernetes API, takes in local health from probes and metrics scrapes of providers, exchanges SWIM membership and CRDT state with a peer AGN operator in another site, and scores candidates. Handoff: the operator writes a versioned routing overlay with revision and digest into the ConfigMap grid-overlay-<network>-<gateway>, and the grid-overlay-sync sidecar in the gateway Pod watches that ConfigMap through the Kubernetes API and delivers it as a local file. Data plane: a client sends requests to the Praxis AI consumer gateway, which validates the envelope and keeps the last-known-good, then calls a provider gateway with the grid-gateway image in this or a peer site over mTLS, which forwards to a private inference backend, or calls an external API directly",role=expand]
+image::agn-control-plane.svg["AGN control plane in three bands. Control plane: the AGN operator watches the Grid custom resources in this site's Kubernetes API, takes in local health from probes and metrics scrapes of providers, exchanges SWIM membership and CRDT state with a peer AGN operator in another site, and scores candidates. Handoff: the operator writes a versioned routing overlay with revision and digest into the ConfigMap grid-overlay-<network>-<gateway>, and the grid-overlay-sync sidecar in the gateway Pod watches that ConfigMap through the Kubernetes API and delivers it as a local file. Data plane: a client sends requests to the Praxis AI consumer gateway, which validates the envelope and keeps the last-known-good, then calls a provider gateway in this or a peer site over mTLS, which forwards to a private inference backend, or calls an external API directly",role=expand]
 
 Each site's operator builds its own routing view from three inputs.
 The first is the Grid custom resources in its cluster.
 The second is local health: the operator probes provider endpoints for health, and its scrapes of provider metrics set the provider's `Ready` condition.
 The third is the provider and site state that peer operators advertise over SWIM and CRDT.
-Sites converge but can differ at any instant, and rendering is reconcile-driven, not request-driven.
+Sites should converge, but their views can differ at any instant, and rendering is reconcile-driven, not request-driven.
 
 From that view, the operator scores candidates.
 For each gateway reference of a `GridNetwork`, it writes a ConfigMap named `grid-overlay-<network>-<gateway>`.
-`<network>` is the name of the `GridNetwork`.
+`<network>` is the name of the `GridNetwork`, which `gridNetwork.name` sets in the site's `grid-site` values, and the commands on this page use the same placeholder.
 `<gateway>` is the Service name of the consumer gateway, which `fullnameOverride` in the gateway values sets, or which derives from the Helm release name.
 The ConfigMap key `routing-overlay.json` holds the versioned envelope: a schema version, a content-addressed revision with a matching SHA-256 digest, the scope, the provenance, and the routing payload.
 A ConfigMap annotation repeats the schema, revision, and digest.
@@ -106,7 +115,7 @@ Requests already in flight keep the snapshot that they started with.
 By design, a request does not call Kubernetes, SWIM or CRDT state, or the AGN operator to decide where to go.
 The request path reads the accepted snapshot from memory, and the consumer gateway makes the final provider choice there.
 The request itself travels on: the consumer gateway calls a provider gateway in this or a peer site over gateway-to-gateway mTLS, or an external API directly.
-The diagram labels the provider gateway with the `grid-gateway` image, AGN's own gateway build, and <<gateway-images>> explains which roles need it.
+<<gateway-images>> explains which image each gateway role runs.
 
 AGN does not restart gateway Pods, and an applied ConfigMap alone does not prove that the gateway accepted its newest revision.
 Direct projection of the ConfigMap into the Pod remains an opt-out mode, without the sidecar's validation, last-known-good file, or delivery metrics.
@@ -126,7 +135,8 @@ For the existing-cluster installation, prepare these tools and clusters:
 * Mike Farah `yq` 4.18.0 or later.
 The preflight rejects other `yq` implementations and older versions.
 * `git`, to check out the AGN release.
-* Kubernetes 1.26 or later, the `kubeVersion` constraint of the `grid-operator` and `praxis-gateway` charts.
+* Kubernetes 1.27 or later for the existing-cluster installation.
+The `grid-operator` and `praxis-gateway` charts declare 1.26 or later, but the installer's preflight fails below 1.27.
 * Connectivity between the SWIM ports of the clusters, and routable paths, DNS, firewall rules, and network policy for the control-plane and gateway-to-gateway connections.
 
 Each cluster needs these resources in its `grid-system` namespace:
@@ -201,17 +211,24 @@ The inventory names the topology, `dedicated-edge` or `combined-site`.
 For every site, it lists the kubectl context, the roles, the reachable address of the gateway, and the reachable address of the SWIM service.
 Keep `inventory.yaml` out of version control, because it holds environment-specific details.
 +
-The optional `images` block overrides the chart images: the installer applies `images.operator` to the operator release and `images.gateway` to the gateway releases, with `--set`, after all values files.
+The installer finds the values files of a site by its inventory key, such as `<site>-operator.yaml` and `<site>-grid-site.yaml`.
+It reads them from the `values` directory of the topology, or from the directory that `valuesDir` in the inventory names.
+The example values files carry `REPLACE_*` placeholders, such as `REPLACE_NETWORK_NAME` for the network name, so replace them in your override files.
++
+The optional `images` block overrides the images: the installer applies `images.operator` to the operator release and `images.gateway` to the gateway releases, with `--set`, after all values files.
 The example inventory names its own, older image tags.
-Set the images that you select, or remove the block to use the chart defaults.
+Without the block, the images in the example values files apply over the chart defaults, and they pin older releases as well.
+Set the images that you select in the block or in your override files.
 
 . Create the namespace and the Secrets on each cluster.
+The preflight fails when the `grid-system` namespace does not exist yet.
 Set `CONTEXT` to the kubectl context of the cluster, and repeat the step for every cluster.
 +
 [source,bash]
 ----
 CONTEXT=<kube-context>
-kubectl create namespace grid-system --context "$CONTEXT"
+kubectl --context "$CONTEXT" create namespace grid-system --dry-run=client -o yaml \
+  | kubectl --context "$CONTEXT" apply -f -
 kubectl create secret generic provider-tls \
   --from-file=tls.crt=provider.crt \
   --from-file=tls.key=provider.key \
@@ -240,8 +257,9 @@ printf '%s' "$(cat <token-file>)" \
 `credential_inject` trims whitespace, but other readers of the Secret, such as mock backends that read the token from an environment variable, see the raw bytes.
 
 . Run the preflight.
-It checks the required tools and the `yq` version, renders the gateway charts with the site values, and checks that a `GridSite` carries the `grid.praxis.fast/provider-site` label.
-It also prints the SANs of the TLS Secrets for you to verify.
+It checks the required tools, the `yq` version, the Kubernetes version (1.27 or later), and the `grid-system` namespace, and it renders the gateway charts with the site values.
+For a provider site without a `grid-site` values file, it also checks that a `GridSite` carries the `grid.praxis.fast/provider-site` label, which the `grid-site` chart otherwise creates.
+It prints the SANs of the TLS Secrets for you to verify.
 +
 Check: the preflight reports that it passed.
 +
@@ -294,14 +312,14 @@ Create the prerequisite resources on the new clusters: the namespace, the TLS Se
 Then run `install.sh` and `verify.sh` again.
 Do not recreate the original site: its operator joins the new peers through SWIM discovery.
 
-`uninstall.sh inventory.yaml` uninstalls the Helm releases but keeps the namespace and the custom resource definitions.
+`examples/helm/existing-clusters/scripts/uninstall.sh inventory.yaml` uninstalls the Helm releases but keeps the namespace and the custom resource definitions.
 Helm does not remove custom resource definitions on uninstall.
 
 == Enroll sites (optional)
 
 Enrollment gives a site a certificate with a grid-assigned identity.
 The site redeems a one-time token at an enrollment service on a hub cluster to get it.
-The AGN README calls enrollment an optional site-identity bootstrap, and the basic routing path does not need it.
+The AGN README calls enrollment an optional site-identity bootstrap.
 Enrollment does not provision the mesh: the `GridNetwork` still carries the SWIM key and the seed peers.
 
 The default enrollment install has its own prerequisites:
@@ -339,15 +357,18 @@ helm upgrade --install grid-enrollment ./charts/grid-enrollment --namespace grid
   --set invites.east2.network=my-grid --set invites.east2.expiresInSecs=86400
 ----
 +
-A Job mints a token into the Secret `grid-invite-east2` in the release namespace.
+A Job mints a token into the Secret `grid-invite-east2` in the invite namespace.
+That namespace is `grid-enrollment-invites`, the release namespace with the suffix `-invites`, unless `enrollment.inviteSecrets.namespace` names another.
+The chart refuses the release namespace for invites, because the release namespace holds the Grid CA signing key.
 `expiresInSecs` allows at most 604800 seconds (seven days).
 
-. Copy the Secret `grid-invite-east2` and the grid CA bundle, the Secret `grid-ca-bundle`, to the operator namespace of the site, by hand or with a policy engine.
+. Copy the Secret `grid-invite-east2` from the invite namespace to the operator namespace of the site, by hand or with a policy engine.
+Copy the grid CA bundle, the Secret `grid-ca-bundle`, the same way.
 +
 [CAUTION]
 ====
 Treat invite Secrets as credentials.
-Anyone who can read Secrets in the release namespace can read them.
+Anyone who can read Secrets in the invite namespace can read them.
 Removing an invite entry or deleting its Secret does not revoke the token: revoke it with `DELETE /v1alpha1/enrollmenttokens/<id>`, using the id in the Secret's `grid.praxis.fast/token-id` annotation.
 ====
 
@@ -377,14 +398,13 @@ With the existing-cluster installer, put these values in the site's operator ove
 . Create the `GridNetwork` with `spec.gridId` naming the grid, through the `grid-site` chart's `gridNetwork.gridId` or the operator chart's `grid.id`.
 Without `spec.gridId`, the grid runtime waits, and the `Accepted` condition reads `False` with the reason `GridIdUnset`.
 
-. Check the `Enrolled` condition of the `GridNetwork`.
-`grid` is the default `GridNetwork` name of the `grid-site` chart.
+. Check the `Enrolled` condition of the `GridNetwork`, with `<network>` set to its name.
 +
 Check: the condition status is `True`.
 +
 [source,bash]
 ----
-kubectl get gridnetwork grid --context "$CONTEXT" \
+kubectl get gridnetwork <network> --context "$CONTEXT" \
   -o jsonpath='{.status.conditions[?(@.type=="Enrolled")].status}'
 ----
 // expect: contains "True"
@@ -408,11 +428,23 @@ The steps below follow its in-cluster example.
 . For an in-cluster mock backend only, add the provider to `providers` in the site's `grid-mock-providers` values.
 Skip this step for existing services and external APIs.
 
-. Add an entry to `inferenceProviders` in the site's `grid-site` values.
+. Add an entry to `inferenceProviders` in the site's `grid-site` values, next to the existing entries.
 +
 [source,yaml]
 ----
 inferenceProviders:
+  - name: existing-mock-provider
+    gridNetworkRef: my-grid
+    providerKind: self_hosted
+    backendKind: local
+    endpoint: "http://mock-inference-existing.grid-system.svc.cluster.local:8080"
+    siteSelector:
+      matchLabels:
+        grid.praxis.fast/provider-site: east1
+    models:
+      - name: sim-model-v1
+        capabilities: [text_generation]
+
   - name: my-new-provider
     gridNetworkRef: my-grid
     providerKind: self_hosted
@@ -572,11 +604,13 @@ The operator reports the rendered and the distributed revision in `GridNetwork.s
 Publication to a ConfigMap does not prove that the gateway loaded it.
 The Praxis AI filter documentation therefore asks you to correlate the producer status with the revision that the gateway accepted and serves.
 
+Run the check with `CONTEXT` set to the cluster from the installation steps.
+
 Check: the status lists the rendered and the distributed revision.
 
 [source,bash]
 ----
-kubectl get gridnetwork grid --context "$CONTEXT" \
+kubectl get gridnetwork <network> --context "$CONTEXT" \
   -o jsonpath='{.status.routingMapStatus}'
 ----
 // expect: contains "distributedRevision"
@@ -603,6 +637,8 @@ The chart builds the image reference from `image.repository` and `image.digest`,
 It declares which build the image is: `ai`, the default, for the Praxis AI image, or `grid-gateway` for AGN's own gateway build.
 A repository that ends in `/grid-gateway` sets the flavor to `grid-gateway`.
 
+In the AGN architecture, the consumer gateway on the overlay path is a Praxis AI gateway.
+A provider gateway with its own configuration (BYO `praxis.yaml`) may run the Praxis AI image as well, as the provider gateway in the existing-cluster example values does.
 A provider gateway that the chart renders (`praxisConfig.render.role: provider`) needs `image.flavor: grid-gateway`, and so does the chart's cross-site serving configuration.
 The chart refuses to render either one with another flavor.
 The `grid-gateway` operand is versioned with AGN, must be built from the same tagged AGN source, and is distinct from the Praxis AI image.
