@@ -292,3 +292,12 @@ rules:
     forbid:
       - '\bplugin\('
       - 'ratelimit/limitador'
+  # Task 33: configurer/policy-identity
+  - glob: content/modules/ROOT/pages/configurer/policy-identity.adoc
+    require:
+      - '^Check:'
+      - 'caller_workload'
+      - 'RFC 8693'
+      - '(?i)impersonation'
+    forbid:
+      - 'X-Agent-Token'

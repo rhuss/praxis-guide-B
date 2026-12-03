@@ -1,0 +1,659 @@
+= Identity and delegation
+
+// Sources:
+// policy:docs/content/apl/identity.md:15-19,39-41,43-46,48-63,70-85,87-125,127-136
+// policy:docs/content/identity-delegation.md:18-28,32-42,52-61,67-77,81-106,144-157,184-226,278-289,291-306,308-313,352-355,360-367,380-381,403-414,416-419,421-424,432-440,442-465,972-973,1006-1010,1028-1079,1081-1100,1291-1313,1319-1341,1343-1352,1369-1393
+// policy:docs/content/apl/delegation.md:3-7,17-34,38-59,61-68,70-84,86-115,117-129,131-162,186-206,208-223
+// policy:docs/content/assertions.md:8-12,28-39,41-76,84-91,131-137,166-175,186-200,211-216,223-242,252-253,255-264
+// policy:docs/content/configuration.md:100,124-126,128-163,165-170
+// policy:docs/content/pipeline.md:105-107
+// policy:docs/content/testing.md:275-278
+// policy:crates/builtins/src/plugins/identity_jwt/config.rs:30-31,46-64,123-124
+// policy:crates/builtins/src/plugins/identity_jwt/presets/standard.json:4-71
+// policy:crates/builtins/src/plugins/identity_jwt/resolver.rs:849-851
+// policy:crates/builtins/src/plugins/delegator_oauth/config.rs:57-72,124-154,176-178
+// praxis-ai-core:docs/filters/http/security/policy.md:22,38,40,42,48,58,60,62,64,68,70,94,113,121
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:1827-1840,2666-2669,3483-3497,3517-3527,3617-3636,3641-3660,3702-3706
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:70-80,203-221
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/tests.rs:80-89,546-604,2533-2557
+// praxis-ai-core:tests/integration/fixtures/assertions-policy.yaml:8-14,42-79
+// praxis-ai-core:examples/configs/security/policy-assertions.yaml:6-11
+// praxis-ai-core:tests/integration/tests/suite/examples/policy_assertions.rs:26-43,70-116,118-150,152-183,185-220,232-275
+// praxis-ai-core:tests/integration/tests/suite/examples/policy_llm.rs:431-468
+// praxis-ai-core:tests/integration/tests/suite/examples/policy_llm/fallback.rs:87-148
+// ai:server/src/reload.rs:133-143,187
+// ai:server/src/watcher.rs:205-212,221-245
+// url:https://docs.podman.io/en/latest/markdown/podman-logs.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+
+The first policy on xref:configurer/policy-model.adoc[Policy model and a first policy] verifies one token, the caller's JWT in `Authorization`.
+A request often carries more than one identity: the end user, the calling application, and the calling workload.
+This page resolves several identities per request, maps claims into the attributes that rules read, and shows where the gateway draws its trust boundaries.
+It then covers delegation, which obtains a separate credential for each upstream, and header assertions, which project the verified identity onto the upstream request and strip inbound credentials.
+The procedure adds the calling agent as a second identity to the policy document `praxis-ai-config/llm-policy.yaml` of the first policy.
+
+[NOTE]
+====
+The policy pages describe the Praxis AI {ai-version} image, which embeds Praxis Policy Engine {ai-ppe-version}.
+====
+
+== Identity slots
+
+An identity plugin verifies an inbound token and fills the attributes that rules read.
+The claims of a token become attributes only after verification, so an unverified or expired token yields no identity.
+In the gateway, authentication uses `identity/jwt` for verified JWTs, including OIDC tokens and SPIFFE JWT-SVIDs, or `identity/api-key` for opaque keys that a file or HTTP directory resolves.
+
+Each `identity/jwt` instance reads one credential and fills one slot, which its `role` names.
+Several instances fill the slots independently, so one request can carry a user token and a workload token, and the gateway verifies both:
+
+[cols="1,1,2"]
+|===
+| `role` | Namespace | Typical credential in the upstream documentation
+
+| `user`
+| `subject.*`
+| The end user's OIDC token.
+The upstream examples read it from `X-User-Token`.
+
+| `client`
+| `client.*`
+| The token of the calling application, an OAuth client.
+The upstream examples read it from `Authorization`.
+
+| `caller_workload`
+| `caller_workload.*`
+| The SPIFFE JWT-SVID of the calling workload.
+The upstream examples read it from `X-Workload-Token`.
+|===
+
+The header names are configuration.
+The `credential:` block of each plugin names the header, cookie, or query parameter that holds its token, and without it the plugin reads `Authorization`.
+`role` defaults to `user`, which is why the `jwt-user` plugin of the first policy fills `subject.*` from `Authorization`.
+
+An agent identifies itself in one of two slots, depending on how it authenticates.
+An agent that authenticated to the IdP as a registered OAuth client presents a bearer token, which a `role: client` resolver verifies.
+An agent that presents its SPIFFE JWT-SVID is a workload, which a `role: caller_workload` resolver verifies.
+
+Each slot fills its own attributes:
+
+`subject.*`:: `subject.id`, `subject.roles`, `subject.permissions`, `subject.teams`, and `authenticated`, plus the aliases `role.<r>` and `perm.<p>` for names without a dot, and `claim.<k>` for the token's claims.
+`client.*`:: `client.client_id`, `client.authorized_scopes`, `client.roles`, and `client.permissions`, plus aliases under `client.role.<r>` and `client.perm.<p>`.
+`caller_workload.*`:: `caller_workload.spiffe_id` and `caller_workload.trust_domain`.
+
+A rule can then require several identities at once, as in the policy engine's example `require(authenticated) & client.authorized_scopes contains "tools:invoke"`.
+xref:configurer/policy-authorization.adoc[Authorize models and tools] describes the predicate forms.
+
+=== Workload identity
+
+A `role: caller_workload` resolver reads the SPIFFE ID from the `sub` claim of the SVID and derives the trust domain from it.
+It rejects a token whose `sub` is not a SPIFFE ID, so a value in the workload slot always comes from an attested workload.
+A `caller_workload` resolver carries no claims bag, and it reports a `claims:` setting at load instead of ignoring it.
+
+The policy engine distinguishes two machine identities:
+
+`caller_workload`:: The attested workload on the inbound side, the agent that calls the gateway.
+Many agents can call through one gateway.
+`this_workload`:: The gateway's own identity for outbound calls, a single principal.
+It has no inbound credential.
+
+Delegation depends on that distinction, because confusing the two lets a token minted for one agent reach another.
+
+=== Where identity applies
+
+Identity rides the same layers as policy, and narrower layers add to broader ones.
+`global.authentication` runs its resolvers for every request, a group adds an `authentication:` list for the routes that join it, and a route adds its own.
+A route that must stand alone drops the inherited resolvers with `replace_inherited`, as in this upstream example that authenticates one tool by the SVID alone:
+
+[source,yaml]
+----
+routes:
+  - tool: get_directory
+    authentication:
+      replace_inherited: true           # ignore global + group layers
+      steps: [jwt-workload]             # authenticate by the SVID alone
+----
+
+== Map claims into attributes
+
+IdPs put roles and permissions into different claims, so the `identity/jwt` plugin maps claims through configuration.
+The first policy names the preset `standard`, which reads roles from a `roles` array, permissions from a `permissions` array or a `scope` string, and teams from `teams` or `groups`.
+For a client token, it reads `client.client_id` from `client_id` or `azp`, and `client.authorized_scopes` from an `authorized_scopes` array or a `scope` string.
+
+The plugin ships five presets for `claim_mapper`: `standard`, `keycloak`, `auth0`, `cognito`, and `ibmverify`.
+Naming no mapper selects `standard`.
+Each preset leaves a field empty rather than fill it with the wrong concept.
+The `keycloak` preset maps `realm_access.roles`, for example, but client roles under `resource_access.<client-id>.roles` need an inline map, because the client ID differs per deployment.
+
+An inline `claim_map` lists candidate paths for each field and tries them in order.
+This upstream example reads Keycloak realm and client roles together and refuses a token without permissions:
+
+[source,yaml]
+----
+claim_map:
+  subject:
+    roles:
+      paths:
+        - realm_access.roles
+        - resource_access.my-api.roles
+      merge: union             # first_match (default) | union
+    permissions:
+      paths:
+        - { path: permissions, array_only: true }
+        - scope
+      split: whitespace        # break a delimited string into elements
+      on_missing: deny         # ignore (default) | deny
+----
+
+A `.` separates path segments, and `\` escapes one.
+When every candidate path of a field misses, the plugin leaves the field empty and logs every path it tried.
+`on_missing: deny` turns that miss into a refusal.
+
+The plugin drops registered claims such as `iss` from the attributes by default.
+A gateway that trusts several issuers can keep one with `claims:`, a sibling of `claim_mapper` and `claim_map`:
+
+[source,yaml]
+----
+claim_mapper: keycloak
+claims:
+  include: [iss]               # keep one the inference drops
+  exclude: [internal_debug]    # drop an otherwise-visible claim
+----
+
+A rule can then read `claim.iss` and gate on the issuer that signed the token.
+
+== Trust boundaries
+
+A request crosses two identity boundaries in the gateway.
+At the inbound boundary, the identity plugins verify credentials and fill the slots.
+At the outbound boundary, delegation mints the credential for the upstream, and assertions decide which identity headers the upstream receives.
+Between the two, the gateway follows these rules:
+
+* Identity comes only from a verified token.
+A header that looks like identity is not identity, as xref:configurer/credentials.adoc[Provider credentials] explains for `identity_header_guard`, which captures prefixed headers and authenticates nothing.
+* Every hook of the `policy` filter sees the request as the filter first received it.
+The filter reference says to place `policy` before path, URL, and header rewriting filters, so that the request it authorizes is the one that the client sent.
+* `http.client_address` is the TCP peer, unless `trusted_proxies` lists the peer's range.
+Then it is the rightmost `X-Forwarded-For` hop outside those ranges.
+The scheme is `https` only when the downstream connection uses TLS, because the filter never trusts `X-Forwarded-Proto`.
+* `context_headers` fills the `agent.*` and `framework.*` context only from headers with a reserved prefix: `x-praxis-*`, `x-ext-agent-*`, or `x-ext-protocol-*`.
+Praxis ingress rejects client requests that carry such headers with HTTP 400, so a value there was set by a trusted gateway filter.
+* A JWT issuer with `DPoP` proofs must set `dpop.external_base_url`, so that the filter never checks a proof against the `Host` header that the client sent.
+* A credential in a query parameter reaches the upstream, because the filter does not rewrite the URL.
+Access logs, CDN logs, and browser history outside the policy engine can record it.
+
+== Delegation
+
+Forwarding the caller's own token to a backend is usually wrong.
+The token is not scoped for the backend, and it carries more privilege than one operation needs.
+Delegation mints a separate credential for each downstream call, scoped to the backend's audience and to the permissions that the operation needs.
+In the gateway, a `delegate(...)` step obtains it through OAuth token exchange, or the `delegator/vault` plugin retrieves an existing token or API key from Vault KV v2.
+
+Delegation needs a backend that expects a token from your IdP, as the HR backend of the upstream examples does.
+The examples in this section use placeholder IdP endpoints, and the procedure on this page does not add them to the OpenAI chain.
+
+=== A delegator and a delegate step
+
+The `delegator/oauth` plugin runs the exchange at the token endpoint of the IdP.
+This plugin entry follows the upstream recipes:
+
+[source,yaml]
+----
+plugins:
+  - name: workday-oauth
+    kind: delegator/oauth
+    hooks: [token.delegate]
+    capabilities: [perform_http, read_inbound_credentials, write_delegated_tokens]
+    config:
+      token_endpoint: "<token-endpoint>"
+      client_id: "<client-id>"
+      client_secret_source: { kind: env_var, name: IDP_CLIENT_SECRET }
+----
+
+Replace the placeholders with the values of your IdP:
+
+`<token-endpoint>`:: The token endpoint of the IdP.
+The plugin refuses an `http://` URL unless `insecure_http: true` is set, which the plugin reserves for local development.
+`<client-id>`:: The OAuth client that the gateway authenticates as at the IdP.
+
+The plugin reads the client secret from the environment variable `IDP_CLIENT_SECRET` when it builds.
+Set the variable in the gateway container, for example with a Podman secret and `--secret <secret-name>,type=env,target=IDP_CLIENT_SECRET`, as xref:configurer/credentials.adoc[Provider credentials] does for the OpenAI key.
+The plugin reaches outside the process, so it declares `perform_http`, and an IdP at a private address needs `trusted_private_endpoints`, as xref:configurer/policy-model.adoc#verify-tokens-from-your-identity-provider[Verify tokens from your identity provider] describes.
+
+A `delegate(...)` step in `authorization.pre_invocation` names the delegator, the target, the audience, and the permissions:
+
+[source,yaml]
+----
+routes:
+  - tool: get_compensation
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "delegate(workday-oauth, target: workday-api, audience: workday-api, permissions: [read_compensation])"
+        - "delegation.granted.permissions contains 'read_compensation': allow"
+----
+
+The order matters.
+The `require` gate runs first, so the gateway mints a credential only for a caller that passed authorization.
+The post-check after the exchange verifies that the minted token carries the requested scope.
+According to the policy engine documentation, it denies the operation when the IdP returned less.
+A `delegate` step is not limited to one route: a group or a catch-all route can carry it for many routes.
+
+After a `delegate` step, rules can read the outcome:
+
+`delegation.granted.permissions`:: The scopes that the IdP granted on the minted token.
+`delegation.depth`:: How many delegations deep the request is, as in `require(delegation.depth <= 1)`.
+`delegated`:: True when the request acts under a delegated credential.
+`delegation.origin_subject_id`, `delegation.actor_subject_id`:: The original subject at the head of the chain, and the acting subject of this hop.
+
+=== Who the minted token speaks for
+
+The step's `subject:` key decides whose identity the minted token carries, and with it the OAuth mechanism:
+
+[cols="1,2,2"]
+|===
+| `subject:` | The minted token speaks for | Mechanism
+
+| `user` (default)
+| The end user, on whose behalf the agent acts.
+| RFC 8693 token exchange.
+The user's token is the `subject_token`.
+
+| `client`
+| The brokering application, such as an agent that already holds a token from the IdP.
+| RFC 8693 token exchange on the client's token.
+
+| `caller_workload`
+| The calling agent, as itself.
+| Two legs.
+The SVID authenticates the agent as an RFC 7523 client assertion, and a second leg exchanges that for the scoped token.
+
+| `this_workload`
+| The gateway itself, with no inbound credential.
+| An RFC 6749 `client_credentials` grant with the delegator's own `client_id` and secret.
+|===
+
+The trigger is what the agent presents.
+An agent that presents its SVID fills `caller_workload` and needs `subject: caller_workload`.
+An agent that presents a token that the IdP minted from its SVID fills `client` and needs `subject: client`, because `subject: caller_workload` would send that token down the two-leg path.
+A token that is already right for the backend needs no `delegate` step, and the route forwards it after the inbound resolver verifies it.
+
+`subject: caller_workload` needs an IdP that accepts SVIDs as client credentials.
+The upstream recipe was tested on Keycloak 26.6 with the feature `spiffe:v1`.
+Where the IdP does not support SPIFFE, the gateway can still verify the SVID, fill `caller_workload`, and mint the downstream token with `subject: this_workload`.
+The backend then sees only the gateway, so the gateway is the only enforcement point, and the minted token cannot name the calling agent.
+
+=== What the gateway does with the minted token
+
+On allow, the `policy` filter attaches each minted token to the upstream request as a header.
+The delegator's `default_outbound_header` names the header, and it defaults to `Authorization`.
+The filter also removes the headers that carried the verified inbound credentials, unless a minted token now occupies the same header.
+For a credential in a cookie, it removes the whole `Cookie` header.
+
+The filter never forwards a minted token beside a credential that it cannot remove:
+
+* A policy that reads a credential from a query parameter and has a `delegate(...)` step fails to load.
+* At request time, a minted token with an inbound credential in a location that the filter cannot strip gets HTTP 500 with `policy.unstrippable_credential`.
+* A delegation that yields no token with a valid header name and value gets HTTP 500 with `policy.delegation_failed`, instead of forwarding the inbound credential in its place.
+
+The delegator checks each token exchange response by default.
+The response must name an access token or JWT `issued_token_type`.
+A granted scope that the step did not request is refused unless the delegator lists it in `allowed_extra_scopes`, and a step that requests no scopes accepts the IdP's defaults.
+When the minted token is a JWT, its `aud` must contain the step's `audience`, and on a token exchange its `sub` must match the caller.
+`strict_response_validation: false` turns these checks off, which the policy engine documentation reserves for an IdP whose responses cannot satisfy them.
+
+A token exchange is a network call on the request path.
+The delegator's optional `cache:` block keeps a minted token until it expires.
+Its default subjects are `this_workload` and `client`, whose number of entries stays bounded.
+`user` and `caller_workload` need an explicit entry in `cache.subjects`.
+`ttl_ceiling_seconds` bounds how long a cached token outlives a revocation at the IdP.
+
+A route can reach a delegator with a credential that the gateway never verified, because `authentication:` is optional per route.
+The policy engine reports such a route at load with `alarm = "delegation_without_identity_resolution"`, naming the route and its delegators.
+
+[WARNING]
+====
+Request assertions run after delegation, so their `strip:` entries also govern the delegated headers.
+A `strip:` entry for `authorization` removes a minted token in `Authorization` as well, and the upstream then receives no token.
+The filter already removes the inbound credential that a minted token replaces, so the minted token's header needs no `strip:` entry.
+====
+
+== Delegation and impersonation
+
+RFC 8693 knows two kinds of exchange.
+Impersonation returns a token that speaks only for the subject, with no `act` claim, as if the subject had fetched it directly.
+Delegation also records the acting party in a nested `act` claim, so the backend sees who authorized the action and who performed it.
+
+The `actor:` key of a `delegate` step asks for delegation.
+It sends a second inbound credential as the RFC 8693 `actor_token`, in the same exchange call:
+
+[source,yaml]
+----
+- "delegate(workday-oauth, target: workday-api, audience: workday-api,
+            permissions: [read_compensation],
+            subject: user, actor: caller_workload)"
+----
+
+`actor:` accepts `user`, `client`, or `caller_workload`, and it pairs with `subject: user` or `subject: client`.
+The policy engine refuses it with `subject: caller_workload` or `subject: this_workload` at load.
+Match the actor to how the agent authenticated: `actor: caller_workload` for an agent with an SVID, and `actor: client` for an agent with an OAuth client token.
+
+Whether `act` lands in the minted token is the token service's decision.
+The policy engine sends the delegation request, but only a token service that implements the delegation path emits `act`:
+
+* Keycloak's Standard Token Exchange (v2) implements impersonation only.
+It silently ignores `actor_token` and returns a token for the subject alone.
+* Keycloak 26.8 adds delegation as the preview feature `token-exchange-delegation`.
+It takes over every exchange that carries an `actor_token`.
+The subject token must name the actor in a `may_act` claim, and the actor token must be an access token from the same realm.
+A raw SVID is not a realm token, so with that feature on, an exchange with `actor: caller_workload` is refused instead of losing the actor.
+
+The policy engine's side of `actor:` is tested against a mock IdP.
+Its live tests against Keycloak assert no `act` claim, because Keycloak ignores `actor_token`.
+
+In practice, the subject decides whose authority the minted token carries, and scoping follows the subject.
+The `act` claim records the agent and grants it nothing.
+When the token service does not record `act`, capture the acting agent at the gateway instead: in an audit record, or in a header assertion built from its verified identity.
+
+The policy engine derives the attribution of each exchange from `subject:`, and a step has no key to declare it:
+
+[cols="1,1,2"]
+|===
+| `subject:` | Attribution | Speaks for
+
+| `user`
+| `on_behalf_of_user`
+| The end user.
+
+| `client`
+| `on_behalf_of_user`
+| The brokering application.
+
+| `caller_workload`
+| `as_caller_workload`
+| The calling agent.
+
+| `this_workload`
+| `as_this_workload`
+| The gateway itself.
+|===
+
+The delegator caches minted tokens per subject, workload, delegator, target, audience, scopes, and attribution, so a token minted for one calling agent never replaces another agent's token.
+
+== Header assertions
+
+Verified identity does not reach the upstream on its own.
+The `assertions:` block states which identity headers the upstream receives, which inbound headers it does not receive, and which upstream response headers reach the client.
+The upstream assertion fixture of the gateway shows both directions:
+
+[source,yaml]
+----
+global:
+  assertions:
+    request:
+      headers:
+        # An admitted request must have a subject.
+        - name: x-auth-user-id
+          from: subject.id
+          on_missing: deny
+
+        - name: x-auth-tenant
+          from: claim.tenant
+
+        # Collections require an explicit wire encoding.
+        - name: x-auth-roles
+          from: subject.roles
+          encode: csv
+
+        - name: x-auth-context
+          members:
+            teams: subject.teams
+
+      # Withhold the caller's credential and internal hints from the upstream.
+      strip:
+        - authorization
+        - x-internal-hint
+
+    response:
+      headers:
+        # Replace an upstream value with the gateway's decision.
+        - name: x-decided-for
+          from: subject.id
+      # Withhold upstream implementation details from the client.
+      strip:
+        - server
+        - x-upstream-internal
+----
+
+The excerpt works like this:
+
+* Each entry under `headers:` sets one header from one source with `from:`, or from several sources as one JSON object with `members:`.
+In the upstream tests, a token for `alice` with the roles `writer` and `admin` arrives upstream as `x-auth-user-id: alice` and `x-auth-roles: admin,writer`, because collections render sorted.
+* `on_missing: deny` refuses a request whose source is absent, and the default `omit` sends no header.
+A collection source such as `subject.roles` needs an `encode:` value, `csv` or `json`.
+* The filter removes every header that an entry targets from the client's request before it sets the asserted value, even when the source resolved to nothing.
+A client that sends its own `X-Auth-User-Id` therefore cannot forge the header, which the upstream tests check.
+* `strip:` removes further header names or trailing-glob patterns, matched without regard to case.
+Here it withholds the caller's own `Authorization` header from the upstream.
+* The response direction sets `x-decided-for` over any value that the upstream sent, and it removes the upstream's `Server` banner.
+A response header that no entry names reaches the client unchanged.
+
+The sources are `subject.*`, `claim.<name>`, `client.*`, and `secret.<name>`.
+A `secret.<name>` source renders a value declared under `secrets.values`, only in the request direction, and in the gateway only from the `env` secret provider.
+The fixture asserts an API key from an environment variable this way, and in the upstream tests the declared value replaces an `X-Api-Key` that the client sent.
+The client's own request headers and the raw inbound tokens are never sources.
+
+A `strip:` entry cannot remove the request headers `host`, `content-type`, `content-length`, and `transfer-encoding`, and `strip: ["*"]` fails to load.
+`authorization` stays removable on purpose.
+
+Contracts stack over the levels `global`, `global.defaults.<entity>`, groups, and routes.
+In the gateway, a response contract must sit at `global`, at `global.defaults.http`, or on an `http:` route, and other placements fail to load.
+
+[CAUTION]
+====
+Asserted headers are unsigned.
+An upstream that reads `x-auth-user-id` trusts that nothing between the gateway and itself can set that header.
+Use assertions only over a network path where that holds.
+====
+
+== Add the calling agent's identity
+
+The first policy knows the user but not the agent that sends the request on the user's behalf.
+The procedure adds a second resolver for the agent's OAuth client token, which arrives in its own header, and reserves `gpt-4o` and `o3` for agents that hold the scope `reserved-models`.
+A header assertion keeps the agent's token away from OpenAI.
+Without a `delegate` step, the `policy` filter removes no inbound credential, and the `headers` filter in `policy-gateway.yaml` removes only `authorization` and `x-api-key`.
+
+The steps continue from xref:configurer/policy-model.adoc#write-a-first-policy[Write a first policy] or from xref:configurer/policy-authorization.adoc[Authorize models and tools].
+The container `praxis-ai` runs `policy-gateway.yaml`, and `$RESEARCH_TOKEN` holds the token of the caller with the role `research`.
+When a request gets HTTP 401 with `auth.token_expired`, create a new token as described on the policy model page.
+
+. In `praxis-ai-config/llm-policy.yaml`, add this plugin to the `plugins:` list, after `jwt-user`:
++
+--
+[source,yaml]
+----
+  - name: jwt-client
+    kind: identity/jwt
+    hooks: [identity.resolve]
+    on_error: fail
+    config:
+      role: client
+      credential:
+        kind: header
+        name: X-Client-Token
+      trusted_issuers:
+        - issuer: "https://idp.example.com"
+          audiences: ["praxis-policy-example"]
+          algorithms: ["HS256"]
+          decoding_key:
+            kind: secret
+            secret: "<shared-secret>"
+          leeway_seconds: 60
+      claim_mapper: standard
+----
+
+Replace `<shared-secret>` with the secret of `jwt-user`.
+The plugin fills the `client` slot from the header `X-Client-Token`, a name chosen for this procedure.
+Like the upstream test with a user and an agent token, both resolvers trust the same issuer, audience, and secret.
+Each resolver carries its own `trusted_issuers`, so with an IdP you can trust a different issuer per slot.
+--
+
+. In the `global:` block, add `jwt-client` to `authentication:`, and add an `assertions:` block.
+Keep the other keys of `global:` as they are:
++
+--
+[source,yaml]
+----
+global:
+  authentication:
+    - jwt-user
+    - jwt-client
+  # Withhold the agent's token from the upstream.
+  assertions:
+    request:
+      strip:
+        - x-client-token
+----
+
+`global.authentication` runs its resolvers for every request, so every request now needs both tokens, including `GET /v1/models`.
+--
+
+. Replace the route of `gpt-4o` and `o3`, with its comment, by this route:
++
+--
+[source,yaml]
+----
+  # Reserved for the research role and for agents with the scope.
+  - llm: [gpt-4o, o3]
+    authorization:
+      pre_invocation:
+        - "require(role.research)"
+        - "require(client.authorized_scopes contains 'reserved-models')"
+----
+--
+
+. Save the file, and check that the running gateway reloaded it.
+The command shows only the log lines of the last two minutes, so run it soon after you save the file.
++
+Check: the log shows that the reload completed.
+Repeat the check if it runs before the reload finishes.
++
+[source,bash]
+----
+podman logs --since 2m praxis-ai 2>&1 | grep 'config reload'
+----
+// expect: contains "config reload complete"
++
+A line with `config reload failed` names the error, and the gateway keeps the previous policy.
+
+. Create two client tokens, one for an agent with the scope `reserved-models` and one for an agent without it.
+Sign each token with HS256 and your shared secret, like the tokens of the first policy.
+Each token needs these claims:
++
+--
+`iss`:: `https://idp.example.com`
+`aud`:: `praxis-policy-example`
+`sub` and `client_id`:: `research-agent` for the first token, `support-agent` for the second.
+The `standard` claim mapper reads `client.client_id` from `client_id`.
+`scope`:: `reserved-models` for the first token.
+Leave the claim out of the second token.
+The `standard` claim mapper splits a `scope` string at whitespace into `client.authorized_scopes`.
+`exp`:: An expiry time in the future, in seconds since the epoch.
+
+Store the tokens in place of `<scoped-client-token>` and `<plain-client-token>`:
+
+[source,bash]
+----
+export CLIENT_TOKEN='<scoped-client-token>'
+export PLAIN_CLIENT_TOKEN='<plain-client-token>'
+----
+--
+
+. Request a reserved model with the user token alone.
++
+Check: the gateway answers with HTTP status 401 and the code `auth.missing_credential`.
++
+[source,bash]
+----
+curl -s -i http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $RESEARCH_TOKEN" \
+  -d '{"model": "gpt-4o", "input": "Hello"}'
+----
+// expect: contains "401" and contains "auth.missing_credential"
++
+The `jwt-client` resolver found no token in `X-Client-Token`, so identity resolution failed before any rule ran.
+
+. Request the same model with the client token without the scope.
++
+Check: the gateway answers with HTTP status 403 and an error body of type `policy_violation`.
++
+[source,bash]
+----
+curl -s -w '\n%{http_code}\n' http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $RESEARCH_TOKEN" \
+  -H "X-Client-Token: Bearer $PLAIN_CLIENT_TOKEN" \
+  -d '{"model": "gpt-4o", "input": "Hello"}'
+----
+// expect: contains "403" and contains "policy_violation"
++
+Both identities resolved, and the user holds the role `research`, but the agent's `client.authorized_scopes` lacks `reserved-models`.
+
+. Request the same model with the scoped client token.
++
+Check: OpenAI answers with HTTP status 200, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $RESEARCH_TOKEN" \
+  -H "X-Client-Token: Bearer $CLIENT_TOKEN" \
+  -d '{"model": "gpt-4o", "input": "Hello"}'
+----
+// expect: exit 0
++
+The `strip:` entry removed `X-Client-Token` before the request left the gateway, so OpenAI received neither the user's nor the agent's token.
+
+== When a check fails
+
+[cols="1,2"]
+|===
+| What you see | Cause
+
+| 401 with `auth.missing_credential` on every request after adding a resolver
+| A resolver under `global.authentication` found no token at its configured location.
+Every request needs a token for each resolver there.
+
+| 403 for a reserved model although the agent's token carries the scope
+| The claim mapper did not read the scope.
+The `standard` preset reads `scope` only as a string and `authorized_scopes` only as an array.
+
+| The load reports a `claims:` setting
+| The setting sits on a `role: caller_workload` resolver, which carries no claims bag.
+
+| The policy fails to load with a query credential
+| A resolver reads its token from a query parameter, and the policy has a `delegate(...)` step.
+
+| 500 with `policy.unstrippable_credential`
+| A minted token would travel beside an inbound credential in a location that the filter cannot strip.
+
+| 500 with `policy.delegation_failed`
+| No minted token formed a valid upstream header.
+
+| The upstream receives no delegated token
+| A `strip:` entry names the delegator's outbound header.
+
+| The minted token has no `act` claim
+| The token service implements impersonation only, as Keycloak's Standard Token Exchange (v2) does.
+|===
+
+== Where next
+
+* xref:architecture/policy-evaluation.adoc[Policy evaluation] lists where identity, delegation, and assertions run in the evaluation order.
+* xref:configurer/credentials.adoc[Provider credentials] covers the gateway's own provider keys and the identity headers that other filters read.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a failing request to the layer that answered.
+
+The next page of the Gateway configuration guide builds on this policy:
+
+* Data controls, audit, and testing covers session taint, approval, audit sinks, and testing a policy.
