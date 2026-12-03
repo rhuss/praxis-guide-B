@@ -74,7 +74,7 @@ It can also list `headers`, which must all be present with the given values, com
 After `path_rewrite` or `url_rewrite`, the router matches the rewritten path.
 For headers, it sees the changes that earlier filters made in the same phase.
 A header that such a filter set or added matches by its new value, and a header that it removed no longer matches.
-Headers written in an earlier phase are a different case.
+Headers written in the request-head phase are a different case.
 The Praxis AI `ai_operation` classifier writes its headers in the request-head phase as pending mutations, and its documentation states that the `router` does not see them during request-phase matching.
 The `host` is always read from the request as the client sent it.
 
