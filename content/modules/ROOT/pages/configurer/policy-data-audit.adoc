@@ -160,7 +160,7 @@ result:
   employee_id: "str | mask(4)"
 ----
 
-The stages fall into three groups:
+The stage table also lists scans and dispatch stages; these three groups matter here:
 
 Type validators:: `str`, `int`, `bool`, `float`, `email`, `url`, and `uuid`.
 Constraint validators:: `enum(a, b, c)`, `regex("...")`, `len(1..100)`, and ranges such as `0..100`.
@@ -637,7 +637,7 @@ Delete the rows if you skipped that page.
 
 | A provider receives text that a field pipeline should redact
 | Field mutators do not rewrite inference bodies.
-The log shows a warning that request-body rewriting is not supported on the inference path.
+With `body_access: read_write`, the log shows a warning that request-body rewriting is not supported on the inference path; with the default `read_only`, the filter discards the change without a warning.
 
 | An approval gets `-32122`
 | The Valkey store of the CIBA plugin is unreachable, or it refuses the credentials.
