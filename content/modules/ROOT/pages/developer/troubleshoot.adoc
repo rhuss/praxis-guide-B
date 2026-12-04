@@ -1,0 +1,349 @@
+= Troubleshoot a failing request
+
+// Sources:
+// ai:docs/getting-started/quickstart.md:112-116
+// ai:docs/getting-started/build-from-source.md:121-123,177-189
+// ai:docs/anthropic-messages.md:399-402
+// ai:docs/features.md:78-83,123-125
+// ai:docs/developing/release.md:135-142
+// ai:docs/operations/README.md:22-23,28-29,56,59-60,65-67
+// ai:docs/filters/README.md:35-38
+// ai:docs/developing/cli-vllm-through-praxis.md:386-393,1084,1095-1101
+// ai:docs/conformance/translation-matrix.md:11-19,87
+// ai:docs/filters/agents/openai_agentic_loop.md:20-21
+// ai:AGENTS.md:296-301
+// ai:apis/src/openai/error_response_formatter.rs:4-10
+// ai:apis/src/openai/responses/agentic_loop/controller.rs:587-602,997-1010
+// ai:apis/src/openai/responses/stream_events/mod.rs:2684-2700
+// ai:apis/src/openai/responses/rehydrate/mod.rs:1336-1344,1364-1369,1819-1826
+// ai:server/src/store_provision.rs:1103-1109,1138-1143
+// ai:server/src/server.rs:715-724
+// ai:store-backends/src/sqlite.rs:113-116
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:252-264
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:15-30,55-80,200-221
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2715-2718,2742-2745
+// praxis-ai-core:docs/filters/http/security/policy.md:50
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:37-42,92-111,323-342,429-447
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:632-635
+// praxis-ai-core:crates/filter/src/actions.rs:328-340
+// praxis-ai-core:crates/protocol/src/http/pingora/convert.rs:178-198
+// praxis-ai-core:docs/filters/http/security/basic_auth.md:16
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:10
+// praxis-ai-core:docs/filters/http/traffic_management/rate_limit.md:6,10
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:394-400
+// praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:46
+// praxis-ai-core:docs/operating/observability.md:73-94,106-130,134-138,229-244
+// praxis-ai-core:crates/filter/src/builtins/http/observability/access_log/mod.rs:1509-1525
+// praxis-ai-core:crates/filter/src/builtins/http/observability/request_id.rs:23-24,171-190
+// url:https://curl.se/docs/manpage.html
+
+A request through the Praxis AI gateway can fail at your client, at a filter of the gateway, at the `policy` filter, in the state that the gateway keeps, or at the provider.
+Several of them answer with the same status code, and the gateway can write its own errors in the envelope that your API uses.
+This page takes a failing request through a fixed order of checks from your side of the connection.
+Each check names the layer that answered and links to the page that explains that layer.
+The page ends with the cases that belong to the gateway configurer or the platform administrator, and with what to send them.
+
+The examples use the gateway of xref:admin/deploy-gateway.adoc[Deploy the AI gateway], which publishes its proxy port on `127.0.0.1:8080`, and the Responses request of xref:developer/first-request.adoc[Send your first AI request].
+
+== Before you start
+
+You need:
+
+* The failing request, as a command or a client call that you can repeat.
+* The address of the gateway.
+* `curl`.
+
+The logs and metrics of the gateway stay on the host that runs it, and the Praxis AI operations checklist tells operators to keep the admin and metrics endpoints private.
+If you do not run the gateway yourself, the platform administrator reads them for you, with the request ID that you send in <<capture-the-answer>>.
+
+[#capture-the-answer]
+== Capture the answer
+
+The status code alone does not tell you who answered.
+The headers, the body, and the record that the gateway keeps for the request do.
+These steps capture the answer once in a file, which the following sections read and which you can hand on when you escalate.
+
+. Set your key and a model that your account can use, in place of `<your-openai-api-key>` and `<model-available-to-your-account>`:
++
+[source,bash]
+----
+export OPENAI_API_KEY='<your-openai-api-key>'
+export OPENAI_MODEL='<model-available-to-your-account>'
+----
+
+. Send the failing request again with an ID of your own in `X-Request-ID`, and write the answer with its headers to a file.
+Replace the path, the headers, and the body with those of your failing request.
++
+[source,bash]
+----
+curl -sS -i http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -H "X-Request-ID: troubleshoot-1" \
+  -d "{\"model\": \"$OPENAI_MODEL\", \"input\": \"Hello\"}" \
+  > troubleshoot-1.txt
+----
++
+`-i` writes the response headers in front of the body.
+`-s` hides the progress meter, and `-S` still prints an error when `curl` fails, for example when it cannot connect.
+When the chain contains the `request_id` filter, it takes the ID from `X-Request-ID`, its default header, and the `access_log` filter writes it into the record of the request.
+xref:developer/first-request.adoc#send-the-request[Send the request] lists the IDs that the filter accepts.
+
+. Check that an HTTP answer arrived.
++
+Check: the first line of the file is an HTTP status line.
++
+[source,bash]
+----
+head -n 1 troubleshoot-1.txt
+----
+// expect: matches /^HTTP\/[0-9.]+ [1-5][0-9][0-9]/
++
+If `curl` printed an error and the file is empty, no HTTP answer arrived, and the first row of <<who-answered>> applies.
+
+. Print the headers that tell the layers apart.
++
+[source,bash]
+----
+grep -iE '^(content-type|x-policy-violation|www-authenticate|retry-after|x-ratelimit-limit):' troubleshoot-1.txt
+----
+
+For a streamed request, the file also holds the events of the stream, and <<streams-and-tool-loops>> reads its end.
+
+[#who-answered]
+== Who answered
+
+Match the captured answer against these rows, from the top, and stop at the first row that matches.
+The order matters, because the `policy` filter and the gateway itself can both answer in the OpenAI error envelope that the provider uses.
+
+[cols="3,2,3"]
+|===
+| What you see | Who answered | What to read next
+
+| `curl` cannot connect, and the file is empty
+| Nobody.
+The gateway does not run, or it stopped during startup.
+| Check whether Praxis AI runs and whether its startup log shows a configuration error, as the upstream getting-started guide advises.
+A configuration that names a filter the image lacks fails at startup with an unknown filter type error.
+Both checks need the platform administrator, as <<when-to-escalate>> describes.
+
+| An `X-Policy-Violation` header, with any status
+| The `policy` filter.
+| The code in the header, which names the rule that fired.
+An inference denial carries an OpenAI-compatible body with the `type` `policy_violation`, so the body alone reads like a provider error.
+xref:developer/authenticate.adoc#who-refused-the-call[Tell a gateway refusal from a provider refusal] explains the codes.
+
+| `Content-Type: application/problem+json`
+| The gateway, on a chain without an error formatter for your API.
+| The gateway raised a proxy error, and no filter of the chain installed the formatter for your API, so the error took the RFC 9457 default.
+For an OpenAI client, upstream names the missing `ai_operation` filter as the cause.
+The `detail` field carries the message of the proxy error.
+
+| An error envelope whose `code` is `internal_proxy_error`, `proxy_status_error`, or `downstream_request_error`, or starts with `upstream_`
+| The gateway, on its way to the provider or inside the proxy.
+| xref:developer/first-request.adoc#read-the-response[Read the response] maps these codes to their causes.
+
+| `404` with an empty body
+| The `router` filter, when no route matches the path.
+| <<check-the-path-and-the-model>>.
+
+| `413` with the body `{"error":"request body too large"}`
+| A body limit of the gateway.
+| The size of your request body.
+This rejection bypasses the error formatter, so its body has no OpenAI shape.
+
+| `401` with `WWW-Authenticate: Basic`
+| The `basic_auth` filter.
+| xref:developer/authenticate.adoc[Authenticate to the gateway], which shows the header that this filter expects.
+
+| `429` with `Retry-After` and `X-RateLimit-Limit`
+| The `rate_limit` filter.
+| xref:developer/streaming-errors.adoc#retries[Retries], which lists the headers that tell your client how long to wait.
+
+| `503` with `Retry-After`
+| The gateway, which shed the request.
+| Overload protection sheds requests before any filter runs.
+A cluster at its `max_connections` ceiling answers with `Retry-After: 1`.
+
+| `508 Loop Detected`
+| The agentic loop of a managed Responses request.
+| The loop reached `max_infer_iters`.
+<<streams-and-tool-loops>> lists the other answers of the loop.
+
+| On a managed Responses request, an error envelope with the `type` `invalid_request_error` or `server_error`, such as `400` with `conversation '<id>' not found` or `500` with `response store is not available`
+| The store of the gateway.
+| xref:developer/conversation-state.adoc#when-stored-state-is-gone[When stored state is gone], which lists the answers of the store.
+
+| An error envelope that matches none of the rows above, for example `401` for a bad key
+| The provider.
+| Your key, the model access, and the quota, checked without printing the key.
+The upstream quickstart reads such an error as proof that the gateway reached the provider, which holds once the rows above are ruled out.
+|===
+
+The rows follow the OpenAI path of the examples.
+xref:developer/streaming-errors.adoc#before-the-stream-starts[Before the stream starts] describes the error shapes on the other paths.
+
+[#check-the-path-and-the-model]
+== Check the path and the model
+
+When the answer is a `404`, a `400`, or a model error, check what your client sends before you look further:
+
+* *The base URL.*
+An OpenAI client's base URL includes `/v1`, as in `http://127.0.0.1:8080/v1`.
+The Anthropic SDK example of the Praxis AI Anthropic guide sets its base URL to `http://127.0.0.1:8080`, without `/v1`.
+When the chain routes with the `router` filter, a path that no route matches gets `404` without a body.
+At log level `debug`, the router logs `no route matched` with the path.
+* *The API path.*
+The route must serve the path that your client takes: native, translated, or managed.
+On a translated path, the upstream translation matrix marks a feature `rejected` when the gateway answers it with an explicit error in the shape of your API.
+xref:developer/choose-api-path.adoc#read-the-translation-matrix[Read the translation matrix for your path] shows how to look up your path.
+Of the published images, only the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` contains managed Responses, Conversations, and the agentic loop.
+* *The model name.*
+The provider decides whether your account can use the model.
+A `policy` filter with `llm:` routes checks the model before that, and it fails closed by default.
+A body without a usable top-level `model` gets the violation code `llm.model_missing`, and a model that no route permits gets `llm.no_route`, both in `X-Policy-Violation`.
+For a vLLM backend, the model name is the exact served name without a slash, as xref:developer/coding-harnesses.adoc#when-a-harness-fails[When a harness fails] shows.
+* *The headers.*
+xref:developer/authenticate.adoc#identity-headers[Identity headers] lists the header prefixes that your client must not send.
+
+[#streams-and-tool-loops]
+== Streams and tool loops
+
+A stream sends its status line before its events, so a `200` at the top of the file does not show that the stream succeeded.
+The Praxis AI operations checklist says the same about a truncated or failed stream: an HTTP 200 alone is insufficient.
+Read the last event in the file.
+xref:developer/streaming-errors.adoc#what-ends-a-stream[What ends a stream] lists how a complete stream ends on each path, and the translation gaps that make a truncated stream look complete.
+
+On a managed Responses request, the agentic loop answers some failures itself.
+A buffered request gets the status, and a streamed request gets an SSE `error` event instead:
+
+* `508 Loop Detected`, with the message `agentic loop iteration limit exceeded`, when the loop reaches `max_infer_iters`.
+* `502` with the message `model response mixed server-owned and client-owned tool calls in one round`, when the model calls a tool that the gateway runs and a function of your client in the same round.
+* `413` or `502` when the exchange exceeds the retained-payload budget of the loop.
+
+xref:developer/tools-and-agents.adoc#limits-of-the-loop-that-reach-your-client[Limits of the loop that reach your client] gives the defaults, and xref:developer/tools-and-agents.adoc#who-executes-a-tool[Who executes a tool] explains the mixed round.
+
+[#find-the-record-of-the-request]
+== Find the record of the request
+
+The gateway keeps two traces of a failed request: a record in its log and a count in its metrics.
+Both stay on the gateway host, so the platform administrator reads them for you.
+Give them the request ID that you sent.
+
+When the chain contains `access_log`, the record of your request carries its status, its duration, and its request ID.
+Its `cluster` and `upstream` fields name the cluster and the upstream address of the request, or `-` where it has none.
+For a proxy error, such as an unreachable upstream, the gateway also logs an `upstream error` line with the error code and the upstream address.
+It logs that line as well when the response headers had already gone out, and your client then gets no error body.
+
+The log holds metadata, not content.
+The Praxis AI contributor guide requires log fields to carry sizes, counts, IDs, and the `type` and `code` classification.
+It keeps request, response, tool-argument, and provider error `message` text out of the logs, because providers echo user input in errors.
+The message of a provider error therefore reaches only your client, so keep the captured file.
+
+The counter `praxis_errors_total` counts each failed request once, labeled by its cause in `type`: `filter_reject`, `timeout`, `upstream_unavailable`, `upstream_protocol`, `downstream`, or `internal`.
+`downstream` means that the client connection failed, which points to your side.
+Requests that overload protection sheds count only in `praxis_overload_rejects_total`.
+`praxis_upstream_requests_total` counts only requests that reached an upstream endpoint, so its difference to `praxis_http_requests_total` is the number of answers that the gateway generated itself.
+xref:admin/diagnose.adoc[Diagnose a failing gateway] maps each `type` to a layer.
+
+[#when-to-escalate]
+== When to escalate
+
+This guide splits the work on a gateway between two roles.
+The gateway configurer decides what the configuration says: its routes, providers, credentials, controls, and policies.
+The platform administrator runs the gateway: how a configuration reaches a running instance, restarts, certificates, capacity, and the logs and metrics.
+The xref:configurer/index.adoc[Gateway configuration guide] and the xref:admin/index.adoc[Platform administration guide] describe each role.
+
+[cols="3,2,3"]
+|===
+| What you found | Ask | Where they start
+
+| No HTTP answer, or a gateway that stops during startup
+| The platform administrator.
+| xref:admin/diagnose.adoc#find-the-failing-layer[Find the failing layer], which validates the configuration with the image that runs it and checks the health listener.
+
+| A code that starts with `upstream_`, or `internal_proxy_error`
+| The platform administrator.
+| xref:admin/diagnose.adoc#symptoms-by-layer[Symptoms by layer].
+The upstream troubleshooting list checks DNS, outbound HTTPS, CA trust, and the cluster, `Host` header, and TLS SNI of the route.
+
+| A `503` with `Retry-After` that persists, or a `413` for a request body that your application must send
+| The platform administrator.
+| xref:admin/capacity.adoc[Capacity planning], which covers overload protection and the body limits of the process.
+
+| A `500` with `server_error` from the store on a managed request
+| The platform administrator.
+| xref:admin/persistence.adoc[Persistence and recovery].
+
+| A stream that ends without its terminal event, on a path without a known gap
+| The platform administrator.
+| The `upstream error` line with your request ID, as <<find-the-record-of-the-request>> describes.
+
+| An `X-Policy-Violation` code that denies a request you need
+| The gateway configurer.
+| xref:configurer/policy-model.adoc[Policy model and a first policy] and the policy pages after it.
+
+| `application/problem+json` where your client expects the error envelope of its API
+| The gateway configurer.
+| The filter chain of your route.
+`ai_operation` installs the error formatter for every OpenAI and Anthropic protocol.
+
+| A `404` without a body for a path that your deployment should serve
+| The gateway configurer.
+| xref:configurer/route-ai.adoc[Route model traffic].
+
+| A `508` or another bound of the agentic loop
+| The gateway configurer.
+| xref:configurer/state-tools.adoc#bounds-in-the-managed-pipeline[Bounds in the managed pipeline].
+
+| A provider error on a deployment that owns the provider key
+| The gateway configurer.
+| xref:configurer/credentials.adoc[Provider credentials].
+The provider checked the key that the gateway set, not yours.
+
+| A provider error with your own key
+| Your provider account.
+| Your key, the model access, and the quota.
+|===
+
+An unwritable SQLite store path is one reason for a gateway that stops during startup.
+The gateway opens its store before it serves, and a failure there ends the process with `fatal: initial response-store provisioning failed:` and the cause.
+Your client then sees no answer at all, not a `500`.
+Upstream's harness guide describes HTTP 500 with `unable to open database file` on the first request for this case, but the server code of this release stops at startup.
+
+A configuration that passes `praxis-ai --validate` can still fail your request.
+Validation proves registration and static constraints, not backend compatibility, credentials, or tool execution, and it does not test provider connectivity or permissions.
+
+=== What to send
+
+The Praxis AI operations checklist names what a reproducible report includes.
+From your side, send:
+
+* The request ID that you sent, `troubleshoot-1` in the example.
+* The shape of the request: method, path, headers, and body fields, without the key.
+* The captured answer in `troubleshoot-1.txt`: status, headers, and body.
+* For a stream, how it ended.
+
+The platform administrator adds the image digest, the enabled features, the redacted configuration, the log lines with your request ID, and the backend that the request reached.
+xref:admin/diagnose.adoc#what-a-report-needs[What a report needs] lists the complete report.
+
+== Clean up
+
+Once you have sent the report, remove the file and clear the variables from your shell:
+
+[source,bash]
+----
+rm troubleshoot-1.txt
+unset OPENAI_API_KEY OPENAI_MODEL
+----
+
+== Where next
+
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works through the same failures from the gateway side, layer by layer.
+* xref:developer/first-request.adoc#read-the-response[Read the response] maps the error codes that the gateway writes itself.
+* xref:developer/authenticate.adoc#who-refused-the-call[Tell a gateway refusal from a provider refusal] lists the identity and policy codes.
+* xref:developer/streaming-errors.adoc[Streaming and errors] shows how errors reach your client before and during a stream.
+
+Further pages continue from here:
+
+* API paths, a page of the Reference, lists the client API paths with the image that serves each.

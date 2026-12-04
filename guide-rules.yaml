@@ -393,3 +393,12 @@ rules:
       - '55e32ba'
       - '\{ai-experimental-image\}'
       - '(?i)vllm'
+
+  # Task 45: developer/troubleshoot
+  - glob: content/modules/ROOT/pages/developer/troubleshoot.adoc
+    require:
+      - 'X-Policy-Violation'
+      - 'problem\+json'
+      - 'xref:admin/diagnose\.adoc'
+    forbid:
+      - '(^|\s)praxis --(validate|dump|version)'

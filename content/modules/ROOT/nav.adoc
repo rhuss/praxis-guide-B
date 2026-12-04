@@ -18,6 +18,7 @@
 ** xref:developer/tools-and-agents.adoc[Tools and agents]
 ** xref:developer/conversation-state.adoc[Conversation state]
 ** xref:developer/coding-harnesses.adoc[Coding harnesses]
+** xref:developer/troubleshoot.adoc[Troubleshoot a failing request]
 * xref:configurer/index.adoc[Gateway configuration guide]
 ** xref:configurer/configuration-model.adoc[The configuration model]
 ** xref:configurer/route-http.adoc[Route HTTP traffic]
