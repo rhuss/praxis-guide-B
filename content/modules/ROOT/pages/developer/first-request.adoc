@@ -13,7 +13,9 @@
 // ai:docs/developing/release.md:135-142
 // ai:server/src/watcher.rs:4-7,172-213
 // ai:server/src/reload.rs:133-144,184-188
-// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:323-342,429-447
+// ai:server/src/main.rs:82
+// ai:server/src/lib.rs:24
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:198-218,257-282,323-342,429-447
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:25-30,55-79,200-219,336-360
 // praxis-ai-core:docs/operating/observability.md:459-487,517-520
 // praxis-ai-core:crates/filter/src/builtins/http/observability/access_log/mod.rs:1509-1525
@@ -44,6 +46,7 @@ On other hosts, your container runtime needs AMD64 emulation, and every command 
 * `curl`.
 * Outbound DNS and HTTPS from the container to `api.openai.com`.
 * An OpenAI API key and access to the model that you request.
+* `uv`, for the Python client in the last section.
 
 == What the gateway does with your request
 
@@ -58,7 +61,7 @@ The same route forwards `/v1/chat/completions` unchanged.
 The standard image compiles the default `full` feature set, which leaves out the experimental managed Responses, agentic loops, and stores.
 
 One more effect of `ai_operation` matters when a request fails.
-For an OpenAI request, the filter installs the OpenAI error formatter, so the gateway returns its own failures in the same `{"error": {...}}` envelope that OpenAI uses.
+For an OpenAI request, the filter installs the OpenAI error formatter, so the gateway returns its own failures in the same `+{"error": {...}}+` envelope that OpenAI uses.
 <<read-the-response>> shows how to tell the two apart.
 
 == Log each request at the gateway
@@ -89,6 +92,7 @@ chmod u+w praxis-ai-candidate.yaml
 ----
 
 . Write the new configuration into the candidate file.
+If your configuration differs from the one of the deploy page, add the two filter lines at the start of your own chain instead.
 +
 [source,bash]
 ----
@@ -126,7 +130,6 @@ EOF
 ----
 +
 This is the configuration of the deploy page with `request_id` and `access_log` added at the start of the chain.
-If your configuration differs, add the two filter lines at the start of your own chain instead.
 
 . Validate the candidate with the image that the gateway runs.
 The mount option `z` gives the file a shared SELinux label, so that the running gateway can read it after the rename.
@@ -204,8 +207,8 @@ In that object, `object` is always `response`, and `id` identifies the response.
 `output` is the array of content items that the model generated.
 The OpenAI Python and JavaScript SDKs add the property `output_text`, which joins the text of all `output_text` items in `output`.
 
-An error in the `{"error": {...}}` envelope does not prove that the request reached OpenAI, because the gateway formats its own failures the same way on this chain.
-Repeat a failed request with `-i`, which adds the status line and the response headers to the output:
+An error in the `+{"error": {...}}+` envelope does not prove that the request reached OpenAI, because the gateway formats its own failures the same way on this chain.
+Repeat a failed request with `-i`, which adds the response headers to the output:
 
 [source,bash]
 ----
@@ -236,6 +239,12 @@ It failed on the way to OpenAI or inside the proxy, and answers with status 500,
 | DNS, outbound HTTPS, CA trust, and the cluster, `Host` header, and TLS SNI of the route.
 Do not turn off TLS verification to get around a configuration error.
 
+| An error whose `code` is `downstream_request_error` or `proxy_status_error`
+| The gateway.
+`downstream_request_error` answers a failure on the client side of the request, such as a body read timeout, with status `400` and the `type` `invalid_request_error`.
+`proxy_status_error` carries the status of the error that ended the request.
+| The access record of the request in the gateway log.
+
 | Status `413` with the body `{"error":"request body too large"}`
 | The body size limit of the gateway.
 This rejection bypasses the error formatter.
@@ -246,7 +255,7 @@ This rejection bypasses the error formatter.
 | The chain of your route.
 On the deploy page's chain, `ai_operation` installs the formatter for OpenAI requests.
 
-| Another error in the `{"error": {...}}` envelope, for example `401` for a bad key
+| An error in the `+{"error": {...}}+` envelope whose `code` is none of the gateway codes above, for example `401` for a bad key
 | OpenAI.
 The request reached the provider.
 | Your key, the model access, and the quota.
@@ -256,7 +265,7 @@ When the connection to port 8080 is refused, no HTTP response arrives.
 Check that the gateway runs and that its startup log shows no configuration error.
 
 On the managed Responses paths of the experimental image, the agentic loop adds errors of its own.
-An exhausted payload budget can end in a Responses-formatted `413` or `502` from the gateway.
+An exhausted payload budget can end in a Responses-formatted `413` or `502`, which comes from the gateway, not from OpenAI.
 
 == Read the record of the request
 

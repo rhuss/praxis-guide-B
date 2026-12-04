@@ -19,6 +19,10 @@
 // ai:docs/operations/README.md:15-19,22-23,28-29,54
 // ai:docs/operations/fips.md:9-11,16-20,25-31,34,38-39,66-77,100-118,220-225,234-238
 // ai:examples/configs/provider-route.yaml:86-87
+// ai:apis/src/operation_classifier/mod.rs:232-256
+// ai:apis/src/openai/error_response_formatter.rs:4-56
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:198-218,257-282,323-342,429-447
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:25-30,336-360
 // praxis-ai-core:docs/operating/configuration.md:135-146
 // praxis-ai-core:docs/operating/diagnostics.md:17-18,95-100
 // praxis-ai-core:docs/operating/observability.md:557-558
@@ -27,6 +31,7 @@
 // url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
 // url:https://docs.podman.io/en/latest/markdown/podman-pull.1.html
 // url:https://docs.podman.io/en/latest/markdown/podman-image-inspect.1.html
+// url:https://curl.se/docs/manpage.html
 
 The Praxis AI gateway runs as a container from the image that the Praxis AI release publishes.
 This page deploys that image with a configuration directory that you own.
@@ -283,7 +288,13 @@ curl --fail-with-body http://127.0.0.1:8080/v1/responses \
 ----
 // expect: exit 0
 +
-An HTTP error with an OpenAI error body, for example `401` for a bad key, still means that the gateway reached the provider.
+An error in the OpenAI shape does not prove by itself that the gateway reached the provider.
+The `ai_operation` filter of this chain makes the gateway return its own failures in the same `+{"error": {...}}+` envelope.
+Read the response headers and the error `code`, for example with `curl -i`, in this order.
+An `X-Policy-Violation` header comes from a `policy` filter of the gateway, which this chain does not contain.
+A `code` of `internal_proxy_error`, `downstream_request_error`, or `proxy_status_error`, or one that starts with `upstream_`, comes from the gateway itself.
+An error with any other `code`, for example `401` for a bad key, means that the gateway reached the provider.
+xref:developer/first-request.adoc[Send your first AI request] explains each of these errors.
 
 The first failing check points to one stage:
 
@@ -308,7 +319,7 @@ Either the gateway has not finished starting, or the configuration does not set 
 | The proxy listener or the published port.
 Check that the gateway runs, that its startup log shows no configuration error, and that it loaded your file through `-c`.
 
-| The request returns an OpenAI error body
+| The request returns an OpenAI error body with a `code` that the gateway does not generate itself
 | The provider account.
 Check the key, the model access, and the quota.
 
