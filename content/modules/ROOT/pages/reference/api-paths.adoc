@@ -80,7 +80,8 @@ The Mode column uses the terms of xref:developer/choose-api-path.adoc#native-tra
 
 * Native: the backend serves the client API, and the gateway passes the request on without protocol conversion.
 * Translated: the gateway converts the request to the backend's API and the response back.
-* Adapted: the gateway changes the request for the provider without converting the protocol, and the translation matrix rates the adaptation like a translation.
+* Adapted: the gateway changes the request for the provider without converting the protocol.
+The translation matrix rates the Azure AI adaptation like a translation and has no row for the Vertex Anthropic adaptation.
 * Managed: the gateway implements part of the API itself and keeps its state.
 
 Statuses in code format, such as `translated`, `lossy`, `gap`, and `passthrough`, are cell values of the upstream {ai-blob}/docs/conformance/translation-matrix.md[translation matrix].
