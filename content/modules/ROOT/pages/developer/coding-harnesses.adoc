@@ -4,6 +4,7 @@
 // ai:docs/conformance/coding-harness-compatibility.md:3,5-8,10,14,18-28,32,36-45,49-59,63,65-71
 // ai:docs/developing/cli-vllm-through-praxis.md:3-18,34-35,51-66,68-98,100,102-117,127-132,143-144,184-185,189,194-208,262-270,286-288,295-300,306-307,319-326,328-330,365-366,388-393,401-405,446-466,476-501,505-531,538-562,564-571,589-597,599-606,610-611,613-617,629-639,643,645-693,696-721,725-746,779,783-785,815-817,881-893,895-900,905-941,945-1008,1012-1029,1041-1084,1105-1120,1136-1138
 // ai:docs/developing/gpu-nightly-suite.md:24-30,46-53,62-79,343-353
+// ai:docs/developing/openshell-cli-vllm-through-praxis.md:246-247
 // ai:docs/getting-started/choose-client-and-provider.md:20,27,57-58
 // ai:docs/getting-started/quickstart.md:13-15
 // ai:docs/filters/apis/openai_client_tool_compat.md:6,10
@@ -13,17 +14,21 @@
 // ai:docs/guides/managed-responses.md:39-42
 // ai:docs/operations/store/schema-migration.md:12
 // ai:examples/configs/openshell/sandboxed-coding-clients.yaml:1-34,36-46,53-58,64-67,76-100,111-116,137-149,153-183
-// ai:examples/configs/openai/responses/client-tool-compat.yaml:2
-// ai:examples/configs/openai/responses/client-tool-compat-chat-completions.yaml:2,44
+// ai:examples/configs/openai/responses/client-tool-compat.yaml:2,70-72
+// ai:examples/configs/openai/responses/client-tool-compat-chat-completions.yaml:2,44,77-79
 // ai:examples/configs/openai/responses/codex-http-chat-translation.yaml:2
 // ai:examples/configs/anthropic/messages-to-openai-vllm.yaml:71
 // ai:Containerfile:126-136,150-152
 // ai:store-backends/src/sqlite.rs:113-114
 // ai:server/src/store_provision.rs:1129-1131,1138-1143
 // ai:server/src/server.rs:721-723
+// ai:server/src/main.rs:36-45,64-69
+// ai:server/src/commands.rs:24-38
 // ai:tests/integration/fixtures/claude-code-cli/pin.toml:56-96,102-105
 // ai:tests/integration/tests/suite/claude_code_vllm.rs:236-247,410-429,1994-2001,2010-2015
+// ai:tests/integration/tests/suite/codex_http.rs:108,2602-2607
 // praxis-ai-core:docs/filters/http/security/basic_auth.md:12,14,16
+// praxis-ai-core:crates/core/src/logging.rs:807-809
 // url:https://curl.se/docs/manpage.html
 // url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
 
@@ -77,6 +82,8 @@ It turns rich client tool declarations into private `function` tools and restore
 The Codex chains need the experimental features `openai-agentic-loop` and `store-sqlite`.
 They run on the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`, or on a source build with `--no-default-features --features standard,openai-all,store-sqlite`.
 The standard image rejects their filters at startup.
+In the terms of xref:developer/choose-api-path.adoc[Choose an API path], both Codex chains are managed paths, because they keep Responses state at the gateway.
+This page keeps upstream's words native and translated for the API that vLLM serves, as the note on that page describes.
 For a container, upstream's harness guide runs every one of its examples on the experimental image, including the chains of the other three harnesses.
 
 == What upstream verified
@@ -151,7 +158,7 @@ Not validated means that the evidence leaves the outcome open.
 | Not validated.
 |===
 
-Hosted web search from Codex is Supported on both routes, from a separate GPU run on November 26, 2026, with authenticated Tavily searches.
+Hosted web search from Codex is Supported on both routes, from a separate GPU run on November 26, with authenticated Tavily searches.
 For its search cases, the GPU suite adds the Tavily dispatcher and an agentic loop transition to the client-tool compatibility examples.
 
 === Claude Code
@@ -209,7 +216,7 @@ The compatibility report covers only Codex and Claude Code, and it points to the
 Upstream's harness guide states that its OpenCode steps are verified against OpenCode 1.19.3 for 1.x and 2.1.2 for 2.x.
 It states the same for its pi steps and pi 1.5.2.
 The GPU nightly suite runs acceptance jobs for pinned OpenCode 1.x and 2.x clients and a pinned pi client over native Chat Completions.
-Each job runs one text turn and one tool-call round trip.
+The jobs run one text turn and one tool-call round trip for each pinned client.
 
 === Hosted OpenAI and Anthropic backends
 
@@ -231,7 +238,7 @@ Upstream's evidence comes from one NVIDIA A10G with 24 GiB, as <<what-upstream-v
 The gateway image is built for `linux/amd64`.
 * vLLM installed on that host.
 The report used vLLM 0.32.0.
-* Podman, `curl`, and `openssl`.
+* Podman, `curl`, `openssl`, and `jq`.
 * The harnesses that you connect.
 Upstream names the versions that it verified in <<what-upstream-verified>>.
 * A working directory that you are willing to let the model change.
@@ -309,9 +316,11 @@ vllm serve Qwen/Qwen3-8B \
 The gateway configuration below reaches vLLM at `127.0.0.1:8000`.
 The command keeps running, so continue in a second terminal on the same host, and set `VLLM_API_KEY` and `VLLM_MODEL` there to the same values.
 +
-To run vLLM in a container instead, upstream's harness guide uses the `vllm/vllm-openai` image with the same flags, as {ai-blob}/docs/developing/cli-vllm-through-praxis.md#existing-or-local-vllm[Existing or local vLLM] shows.
-With Podman, it replaces `--gpus all` with `--device nvidia.com/gpu=all`.
-For reproducible behavior, it pins a released tag instead of `latest`, such as `v0.32.0`, the image of upstream's on-demand endpoint, and it avoids the `-cu129` variant.
+To run vLLM in a container instead, upstream's harness guide runs the `vllm/vllm-openai` image, as {ai-blob}/docs/developing/cli-vllm-through-praxis.md#existing-or-local-vllm[Existing or local vLLM] shows.
+Its entrypoint takes the same `vllm serve` flags, and it reads the key from `VLLM_API_KEY` in the container environment instead of `--api-key`.
+With Podman, the guide replaces `--gpus all` with `--device nvidia.com/gpu=all`.
+Its command uses the `latest` tag, and the guide advises pinning a released tag for reproducible behavior, such as `v0.32.0`, the image of upstream's on-demand endpoint.
+It also advises against the `-cu129` variant.
 
 . Check that vLLM answers with your key.
 Repeat the command if it runs before vLLM is ready.
@@ -401,6 +410,8 @@ export VLLM_MODEL=qwen3-8b
 ----
 
 . Validate the file with the experimental image.
+`--validate` builds the filter pipelines with the filters that the image registers, and it exits without starting the gateway.
+On an error, it prints `invalid configuration:` and exits with code 1.
 +
 Check: the command exits with code 0.
 +
@@ -516,7 +527,8 @@ A Codex upgrade does not restart the daemon either.
 +
 [source,bash]
 ----
-export CODEX_HOME="$(mktemp -d)"
+export PRAXIS_CODEX_HOME="$(mktemp -d)"
+export CODEX_HOME="$PRAXIS_CODEX_HOME"
 cat > "$CODEX_HOME/config.toml" <<EOF
 model = "$VLLM_MODEL"
 model_provider = "praxis"
@@ -535,12 +547,19 @@ EOF
 * The isolated `CODEX_HOME` matters, because a logged-in Codex home would supply ambient credentials to this provider.
 
 . Ask Codex to create a file, and check that it exists.
+`--sandbox danger-full-access` is the full-access sandbox mode of upstream's edit scenarios, and upstream's Codex acceptance test passes it to `codex exec` for its edit runs.
+It turns off the bubblewrap sandbox of Codex.
++
+[CAUTION]
+====
+Without its own sandbox, Codex runs the commands of the model unconfined, so run this step only in a directory that you are willing to let the model change.
+====
 +
 Check: the file `praxis-vllm-check.txt` exists.
 +
 [source,bash]
 ----
-codex exec --skip-git-repo-check \
+codex exec --skip-git-repo-check --sandbox danger-full-access \
   "Inspect this directory, create praxis-vllm-check.txt, then summarize the change."
 test -f praxis-vllm-check.txt
 ----
@@ -840,13 +859,14 @@ Serve Qwen3 with `--reasoning-parser qwen3` and thinking off, and restart vLLM.
 
 == Clean up
 
-Remove the gateway container, which also removes its SQLite store, and the files of the checks.
+Remove the gateway container, which also removes its SQLite store, the temporary Codex home, and the files of the checks.
+`PRAXIS_CODEX_HOME` holds only the temporary directory of <<connect-codex>>, so the command does not touch a Codex home of your own.
 Then stop vLLM in its terminal.
 
 [source,bash]
 ----
 podman rm -f praxis-harness
-rm -rf "$CODEX_HOME"
+rm -rf "$PRAXIS_CODEX_HOME"
 rm -f praxis-harness.yaml praxis-vllm-check.txt
 ----
 
