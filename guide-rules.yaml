@@ -420,3 +420,10 @@ rules:
       - 'metrics_address'
     forbid:
       - '--reload\b'
+
+  # Task 48: reference/filters
+  - glob: content/modules/ROOT/pages/reference/filters.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '(?i)source build'
+      - 'xref:configurer/filter-catalog\.adoc'

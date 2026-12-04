@@ -45,3 +45,4 @@
 ** xref:admin/diagnose.adoc[Diagnose a failing gateway]
 * Reference
 ** xref:reference/configuration.adoc[Configuration quick reference]
+** xref:reference/filters.adoc[Filters]
