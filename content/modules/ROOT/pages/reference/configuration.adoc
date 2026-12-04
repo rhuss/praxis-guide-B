@@ -11,6 +11,7 @@
 // praxis:crates/core/src/config/listener.rs:41-45,55-61,76-87,125-129,169-171
 // praxis:crates/core/src/config/filters.rs:17-25,31-43,69-82,159-160,214-249
 // praxis:crates/core/src/config/telemetry.rs:85-89,104-108
+// praxis:crates/core/src/config/runtime.rs:393
 // praxis:crates/core/src/config/validate/cluster.rs:127-157
 // praxis:crates/core/src/connectivity/trusted_private.rs:48-52
 // praxis:crates/server/src/main.rs:35-58,74-83
@@ -26,13 +27,18 @@
 // praxis-ai-core:crates/core/src/config.rs:112-113,154-157
 // praxis-ai-core:crates/core/src/config/admin.rs:12-21,73-74
 // praxis-ai-core:crates/core/src/config/filters.rs:18-25
+// praxis-ai-core:crates/core/src/config/runtime.rs:389
+// praxis-ai-core:crates/core/src/server/pingora.rs:68-86,121-125
 // praxis-ai-core:crates/core/src/config/validate/cluster.rs:127-157
 // praxis-ai-core:crates/core/Cargo.toml:27,64
 // praxis-ai-core:crates/protocol/src/http/pingora/health/pingora_glue.rs:231-246
 // praxis-ai-core:crates/protocol/src/http/pingora/health/service.rs:204-234
 // praxis-ai-core:crates/core/src/logging.rs:100-103,846-848,1429-1434
 // ai:server/src/main.rs:32-46,61-78,82
-// ai:server/src/server.rs:37-43,103,111,121,324-337,343-350
+// ai:server/src/server.rs:37-43,103,111,119,121,145,226-227,324-337,343-350
+// ai:server/src/commands.rs:34-66
+// ai:server/src/dump.rs:17-39
+// ai:server/src/default.yaml:16-18
 // ai:server/src/lib.rs:62-76
 // ai:server/src/reload.rs:64-67,147,164-179,197-211,239-247
 // ai:server/src/watcher.rs:111,126-152,172-214,221-245
@@ -44,6 +50,8 @@
 // ai:Containerfile.fips:38
 // ai:.github/workflows/release.yaml:174
 // ai:docs/architecture/opentelemetry.md:10-12
+// ai:docs/filters/agents/mcp.md:20
+// ai:docs/architecture/outbound-callouts.md:38,62-66
 // ai:docs/operations/capacity-planning.md:45
 
 This page lists the configuration blocks and keys that this guide uses, with their defaults and the guide page that explains each one in context.
@@ -74,7 +82,8 @@ Both servers reject a top-level key that they do not know.
 
 | `clusters`
 | Cluster declarations for active health checks and startup key-permission checks, and on the standalone proxy for the `/api/stats` view of the admin API.
-Proxied traffic never uses them.
+A listener's data path builds its upstreams from the inline clusters of its `load_balancer` filter, never from these.
+On the gateway, some filters also reach top-level clusters by name, through outbound chains that the gateway generates, such as the MCP broker with `backend_sessions`.
 | Empty
 | xref:configurer/configuration-model.adoc#clusters[The configuration model]
 
@@ -245,8 +254,8 @@ Security filters reject `open` unless `insecure_options.allow_open_security_filt
 [#clusters]
 == Clusters
 
-Proxied traffic goes to the clusters that the `load_balancer` filter defines inline.
-The top-level `clusters` section never carries proxied traffic.
+A listener's proxied traffic goes to the clusters that its `load_balancer` filter defines inline, never to the top-level `clusters` section.
+On the gateway, the outbound chains that some filters generate dial top-level clusters by name.
 
 [cols="2,4,2,2"]
 |===
@@ -266,11 +275,12 @@ Validation rejects a `health_check` on an inline cluster.
 | Not set
 | xref:configurer/tune-traffic.adoc#endpoint-health[Tune traffic]
 
-| `trusted_private_endpoints` (inline cluster)
+| `trusted_private_endpoints` (cluster)
 | Host names of the cluster's endpoints that may resolve to private addresses.
 It relaxes only the listed hosts, and only to RFC 1918 and IPv6 unique-local addresses.
 Each entry must be a host name that matches one of the cluster's endpoint hosts, and validation rejects an IP address.
-On a top-level cluster, it does not configure proxied traffic.
+For a listener's data path, it takes effect on the inline cluster, not on a top-level cluster.
+On the gateway, the top-level cluster of an MCP server that the broker dials for `backend_sessions` applies its own `trusted_private_endpoints` to that handshake.
 | Empty
 | xref:configurer/route-http.adoc#private-backends[Route HTTP traffic]
 |===
@@ -373,7 +383,7 @@ On the gateway, startup, validation, and reload reject a pipeline that staticall
 == Runtime
 
 These are the `runtime` keys that this guide uses.
-A change to any of them except `log_overrides` takes effect only after a restart.
+A change to any of them takes effect only after a restart, except `log_overrides` on the standalone proxy.
 
 [cols="2,4,2,2"]
 |===
@@ -414,7 +424,7 @@ A value above the hard limit is clamped to it.
 
 | `runtime.subrequest_max_connections`
 | Caps concurrent callouts on the shared sub-request client.
-| Unbounded, per the Praxis AI capacity guide
+| Not set, no limit
 | xref:admin/capacity.adoc#callouts-and-tool-execution[Capacity planning]
 
 | `runtime.upstream_ca_file`
