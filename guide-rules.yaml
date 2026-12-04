@@ -356,3 +356,10 @@ rules:
       - 'ghcr\.io/praxis-proxy/ai:\{ai-version\}'
       - 'access_log'
       - '/v1/responses'
+
+  # Task 40: developer/authenticate
+  - glob: content/modules/ROOT/pages/developer/authenticate.adoc
+    require:
+      - 'X-Policy-Violation'
+      - 'Authorization: Bearer'
+      - 'identity_header_guard'

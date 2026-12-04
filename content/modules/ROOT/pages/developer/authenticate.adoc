@@ -1,0 +1,281 @@
+= Authenticate to the gateway
+
+// Sources:
+// ai:docs/getting-started/quickstart.md:100-108,112-120
+// ai:docs/getting-started/build-from-source.md:120-133,145-157,184-186
+// ai:docs/guides/README.md:30-52
+// ai:docs/anthropic-messages.md:356-359,371-413
+// ai:examples/configs/anthropic/messages-native-vllm.yaml:24-45,61-62,77-82,104-106
+// ai:docs/conformance/coding-harness-compatibility.md:30,34,44
+// ai:docs/filters/control/identity_header_guard.md:6,10,16-25
+// ai:docs/filters/control/external_metering.md:10
+// ai:docs/filters/core/state_owner.md:6,10
+// ai:docs/filters/README.md:19
+// praxis-ai-core:docs/filters/http/security/credential_injection.md:10
+// praxis-ai-core:docs/filters/http/security/basic_auth.md:12,14,16,23
+// praxis-ai-core:docs/filters/http/security/policy.md:38,50,68
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:252-264
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:15-30,55-80,203-221,336-361
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2715-2718,2742-2753
+// praxis-ai-core:tests/integration/fixtures/llm-policy.yaml:4-10,21-23
+// praxis-ai-core:docs/architecture/pingora-handler-lifecycle.md:113-115
+// praxis-ai-core:docs/operating/security-hardening.md:45-47
+// policy:docs/content/apl/identity.md:3-6,17-19,31-41,70-82,127-136,164-167
+// policy:docs/content/configuration.md:128-131,162-171
+// policy:crates/builtins/src/plugins/identity_jwt/config.rs:60-65
+// policy:crates/builtins/src/plugins/identity_jwt/resolver.rs:849-852,1498-1510
+// url:https://curl.se/docs/manpage.html
+
+Your application can send two kinds of credentials through a Praxis AI gateway.
+The model provider checks a provider credential, such as an OpenAI API key.
+The gateway checks a gateway credential before it lets your request through.
+Which of the two a deployment expects, and in which header, is a decision of the gateway configurer.
+This page shows the header set for each case, what the gateway does with each header, and how to tell whether the gateway or the provider refused your call.
+
+== Before you start
+
+You need:
+
+* The address of the gateway.
+The examples use `http://127.0.0.1:8080`, where xref:admin/deploy-gateway.adoc[Deploy the AI gateway] publishes the proxy port.
+Replace it with the address of your deployment.
+* The credential that your deployment expects, from the table in <<what-the-gateway-expects>>.
+* `curl`.
+
+[#what-the-gateway-expects]
+== What the gateway expects
+
+The upstream Praxis AI guides keep three credential boundaries apart: caller to gateway, gateway to inference, and gateway to tools or policy services.
+The first two decide what your application sends.
+The third covers calls that the gateway makes on its own, and xref:configurer/credentials.adoc[Provider credentials] describes it.
+
+[cols="2,2,3"]
+|===
+| Deployment | What you send | What the gateway does
+
+| Forwards your provider key, like the upstream quickstart and the deploy page
+| Your provider key.
+On the OpenAI path, you send it as `Authorization: Bearer <provider-key>`.
+| Forwards your `Authorization` header to the provider.
+It holds no credentials of its own here and adds no client authentication.
+
+| Owns the provider key
+| No provider key.
+| Sets its own key on the way to the provider, with `credential_injection` or `credential_inject`.
+`credential_injection` replaces any value that you sent for its header.
+The upstream guides also remove `x-api-key` and `authorization` from your request, because SDK versions use different headers.
+
+| Authenticates you with the `policy` filter
+| A token from your identity provider.
+Without other configuration, the filter reads it from `Authorization`, where the value may use the `Bearer` scheme.
+| Verifies the token against an issuer that the policy trusts, before any policy rule runs.
+Only a verified token yields an identity.
+
+| Authenticates you with `basic_auth`
+| A gateway credential as `Authorization: Basic <credentials>`.
+| Verifies the credential and, with `strip_authorization: true`, removes the header before the request goes on.
+|===
+
+The upstream guides tell operators to authenticate callers before callers can use a provider key that the gateway owns.
+
+== Identity headers
+
+A header that looks internal is not identity, as the upstream credential guide puts it.
+Some deployments read a tenant or a user from request headers, for example to attribute usage to a tenant.
+The `identity_header_guard` filter copies the request headers with a configured prefix, such as `x-tenant-`, into filter metadata and removes them from the upstream request.
+It captures whatever arrives with the prefix, including a header that you set, so the capture authenticates nothing.
+The upstream filter guide therefore puts caller authentication, or a step that deletes and then sets such headers, at a trusted ingress in front of the gateway.
+The `state_owner` filter, which establishes a normalized state owner from trusted identity sources, makes the same assumption.
+It validates and removes the headers that it consumes, and it does not authenticate whoever set them.
+
+For your application, this means:
+
+* An identity header that you send does not prove who you are.
+The identity that the `policy` filter uses comes only from a verified token.
+* Do not send headers with the prefixes `x-praxis-`, `x-ext-protocol-`, or `x-ext-agent-`.
+The gateway reserves them and rejects a client request that carries one with HTTP 400.
+
+== Send the minimal header set on the OpenAI path
+
+On a gateway that forwards your provider key, a request needs two headers: `Content-Type: application/json` and your key in `Authorization: Bearer`.
+The gateway forwards your `Authorization` header to OpenAI and adds no client authentication of its own.
+The route of the deploy page forwards `/v1/responses` and `/v1/chat/completions` with the same headers.
+xref:developer/first-request.adoc[Send your first AI request] sends a Responses request, and these steps send a Chat Completions request.
+
+. Set `OPENAI_API_KEY` and `OPENAI_MODEL` as in xref:developer/first-request.adoc#send-the-request[Send the request].
+
+. Send the request with the two headers.
++
+Check: OpenAI answers with a Chat Completions object, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+----
+// expect: exit 0 and contains "choices"
+
+An OpenAI SDK client keeps the provider key as its `api_key` when you point its base URL at the gateway.
+The Python example of the first request page does that.
+The upstream guides say not to commit keys or capture them in shared debug logs.
+
+== Present a token to the policy filter
+
+When a deployment authenticates callers with the `policy` filter, you send a token that proves who you are.
+The filter accepts verified JWTs, including OIDC tokens and SPIFFE JWT-SVIDs, and opaque API keys that it looks up in a file or an HTTP directory.
+Each identity resolver of the policy reads one credential from one location, which is a header, a cookie, or a query parameter.
+
+A request can carry several identities, each in its own location: the end user, the calling application, and the calling workload.
+The header names are configuration.
+The upstream inference policy fixture reads the user token from `Authorization`, while the policy engine documentation puts the user token in `X-User-Token` and the client token in `Authorization`.
+A request with a user token and a client token in two headers looks like this, with the names that your configurer gives you:
+
+[source,text]
+----
+Authorization: Bearer <user-token>
+<client-token-header>: Bearer <client-token>
+----
+
+xref:configurer/policy-model.adoc[Policy model and a first policy] sets up a policy that verifies the user token, and xref:configurer/policy-identity.adoc[Identity and delegation] adds a token for the calling application.
+
+[CAUTION]
+====
+A policy can read the token from a query parameter.
+The gateway does not rewrite the URL, so the parameter reaches the upstream, and access logs, CDN logs, and browser history outside the policy engine can record the token.
+====
+
+These steps assume a deployment like the one of the first policy in the configuration guide.
+It owns the provider key, and its policy authenticates every request with a token in `Authorization`.
+
+. Store your token in place of `<token-from-your-identity-provider>`.
+The token must come from an issuer that the policy trusts and name an audience that the policy accepts.
++
+[source,bash]
+----
+export GATEWAY_TOKEN='<token-from-your-identity-provider>'
+----
+
+. Send the request with the token in place of the provider key.
+`OPENAI_MODEL` holds a model that the policy permits for you.
++
+Check: OpenAI answers with a Chat Completions object, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GATEWAY_TOKEN" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+----
+// expect: exit 0 and contains "choices"
++
+A response with the header `X-Policy-Violation` means that the policy refused the request, and <<who-refused-the-call>> explains how to read it.
+
+. Send the same request without the token, to see how the gateway answers a missing credential.
+`-i` prints the response headers.
++
+Check: the gateway answers with HTTP status 401 and the violation code `auth.missing_credential`.
++
+[source,bash]
+----
+curl -s -i http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d "{\"model\":\"$OPENAI_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+----
+// expect: contains "401" and contains "auth.missing_credential"
++
+The `policy` filter answers an identity failure itself, so the request never reaches the provider.
+The answer carries `WWW-Authenticate: Bearer` and the violation code in `X-Policy-Violation`.
+Its body is a short diagnostic, and the filter source expects clients to react to the status and the headers instead of parsing the body.
+
+== Anthropic SDK clients
+
+Anthropic SDK v1 sends the key as `x-api-key`, and SDK v2 sends it as `authorization: Bearer`.
+What the gateway expects depends on who owns the Anthropic credential:
+
+* When each client brings its own key, a pure passthrough forwards either header unchanged.
+* When the gateway owns the key, the upstream guide removes both headers and adds the gateway's key with `credential_injection`.
+* On the Messages to Chat Completions path, the translator removes both forms itself, because a Chat Completions backend cannot tell an Anthropic key from its own token.
+* When the gateway authenticates callers with `basic_auth`, as the upstream vLLM examples do, it accepts only `Basic`.
+An SDK v2 Bearer key then gets HTTP 401 with `WWW-Authenticate: Basic` before routing and never reaches the backend.
+
+The core filter reference marks `basic_auth` as deprecated and intended for development and testing, and it names the authentication of the policy engine as its replacement.
+To use SDK v2 with such a gateway, send the gateway credential as the `Authorization` header.
+SDK v2 then sends it instead of its Bearer key, as in this upstream example:
+
+[source,python]
+----
+import base64
+import os
+
+from anthropic import Anthropic
+
+token = base64.b64encode(f"gateway:{os.environ['GATEWAY_AUTH_PASSWORD']}".encode()).decode()
+client = Anthropic(
+    base_url="http://127.0.0.1:8080",
+    api_key="unused-by-gateway",
+    default_headers={"Authorization": f"Basic {token}"},
+)
+----
+
+`gateway` is the user name, and `GATEWAY_AUTH_PASSWORD` holds the password of the upstream examples.
+SDK v1 sends the `Authorization` header next to `x-api-key`, which the `headers` filter of those examples removes.
+The upstream guide adds that Claude Code supplies the same header through `ANTHROPIC_CUSTOM_HEADERS`.
+The upstream coding harness report leaves Claude Code authentication with bearer and `x-api-key` credentials not validated, on both of its Messages routes.
+
+[#who-refused-the-call]
+== Tell a gateway refusal from a provider refusal
+
+Repeat a failed request with `curl -i`, and match the answer against these rows, from the top.
+xref:developer/first-request.adoc#read-the-response[Read the response] covers the failures of the gateway itself, such as an unreachable provider, which this table leaves out.
+
+[cols="2,2,3"]
+|===
+| What you see | Who refused | What to check
+
+| Status `401` with `WWW-Authenticate: Bearer` and an `X-Policy-Violation` header
+| The `policy` filter of the gateway.
+It could not verify a token.
+| The code in `X-Policy-Violation`.
+`auth.missing_credential` means that the token is not where the policy looks for it.
+`auth.token_expired` means that the token has expired.
+`auth.audience_mismatch` and `auth.untrusted_issuer` mean that the token names another audience or comes from another issuer.
+
+| An `X-Policy-Violation` header with another status
+| The `policy` filter of the gateway.
+A rule or one of its fail-closed defaults refused the request.
+| The code in `X-Policy-Violation`, which names the rule that fired.
+An inference denial carries an OpenAI-compatible body with the `type` `policy_violation`, and its status is `403` unless the policy sets another.
+`llm.model_missing` means that the body has no usable top-level `model`.
+`llm.no_route` means that no route of the policy permits the model.
+`llm.ambiguous_entity` means that the body carries both a JSON-RPC envelope and a top-level `model`.
+
+| Status `401` with `WWW-Authenticate: Basic`
+| The `basic_auth` filter of the gateway.
+| The gateway credential, which goes in `Authorization: Basic`.
+A client that sends its key as `Authorization: Bearer` gets this answer.
+
+| Status `400` for a request with an `x-praxis-`, `x-ext-protocol-`, or `x-ext-agent-` header
+| The gateway.
+| The reserved header, which your client must not send.
+
+| A provider error with none of these signs, for example `401` for a bad key
+| The provider.
+The request passed the gateway.
+| The key, the model access, and the quota, without printing the key.
+On a deployment that owns the provider key, the provider checked the key that the gateway set, not yours.
+|===
+
+== Where next
+
+* xref:developer/first-request.adoc[Send your first AI request] reads the whole response, including the failure codes of the gateway itself.
+* xref:configurer/credentials.adoc[Provider credentials] sets up a gateway-owned provider key and the filters that read identity headers.
+* xref:configurer/policy-model.adoc[Policy model and a first policy] and xref:configurer/policy-identity.adoc[Identity and delegation] set up token authentication with the `policy` filter.
+* xref:architecture/policy-evaluation.adoc[Policy evaluation] lists every kind of denial of the `policy` filter and how it looks on the wire.
+
+Further pages continue from here:
+
+* Coding harnesses runs Codex, Claude Code, OpenCode, and pi through the gateway.
+* Troubleshoot a failing request works from a status code to the failing layer.
