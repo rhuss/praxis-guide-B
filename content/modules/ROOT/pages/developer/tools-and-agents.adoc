@@ -2,7 +2,7 @@
 
 // Sources:
 // ai:docs/guides/managed-responses.md:3-7,15-17,39-42,122-127,151-172,195-207,226-231,235-243
-// ai:docs/getting-started/choose-client-and-provider.md:13,27,41-42,94-96
+// ai:docs/getting-started/choose-client-and-provider.md:13,27,41-43,94-96
 // ai:docs/developing/release.md:138-142
 // ai:server/Cargo.toml:56-57,69-70
 // ai:docs/features.md:103,111
@@ -23,14 +23,19 @@
 // ai:docs/filters/agents/a2a.md:10,30,32-34
 // ai:docs/developing/getting-started.md:120-127
 // ai:tests/integration/sdk/openai/test_openai_agents_sdk.py:97
+// ai:tests/integration/sdk/openai/test_openai_responses_vllm.py:74,1956-1961,5207-5279
+// ai:tests/integration/sdk/openai/conftest.py:21
+// ai:examples/configs/openai/responses/full-flow-agentic.yaml:645,654,809,872
 // ai:examples/configs/openai/responses/agentic-loop.yaml:8-14,29-30,121-129
 // ai:examples/configs/openai/responses/mcp-tool-admission.yaml:12-16,20-24,47-48,67-70
 // ai:examples/configs/anthropic/messages-native-vllm.yaml:47-54
-// ai:examples/configs/mcp-stateless-broker.yaml:3-13
+// ai:examples/configs/mcp-stateless-broker.yaml:3-13,35
 // ai:examples/configs/a2a-task-routing.yaml:8-10,12-27,66-70,78-80
 // ai:apis/src/openai/responses/agentic_loop/mod.rs:28-31,37-50,57-61
 // ai:apis/src/openai/responses/agentic_loop/controller.rs:587-603,996-1010,1050-1078
-// ai:apis/src/openai/responses/error.rs:78-80
+// ai:apis/src/openai/responses/error.rs:52-65,78-80
+// ai:apis/src/openai/responses/stream_events/mod.rs:2684-2700,2813-2817
+// ai:apis/src/mcp_core/execute.rs:179-183
 // ai:apis/src/mcp_client/subrequest_transport.rs:358-366
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:30,86-125
 
@@ -69,7 +74,7 @@ xref:configurer/state-tools.adoc#pick-the-image[Pick the image] lists the filter
 
 [WARNING]
 ====
-The tools that the gateway runs belong to managed Responses, which keeps history and state at the gateway.
+The tools that the gateway runs for a Responses request belong to managed Responses, which keeps history and state at the gateway.
 The upstream {ai-blob}/docs/guides/managed-responses.md[managed Responses recipe] describes the pipeline that composes this state as a single-owner loopback lab.
 It has no ingress authentication, and the recipe warns against exposing it as a multi-tenant service without authenticated owner scoping.
 The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
@@ -107,12 +112,14 @@ A round with only client function calls ends the loop, and the response returns 
 |===
 
 A tool declaration that the gateway recognizes does not mean that the gateway has an executor for it.
+The managed path also rejects `background: true` and a non-null `prompt` with HTTP 400, because the gateway does not implement them either.
 The web and file search dispatchers also need their own services, such as a vector store for file search, which the gateway configurer provides.
 
 The loop cannot split one round between the gateway and your client.
-When the model calls a tool that the gateway runs and a function of your client in the same round, the loop fails the request before any tool runs.
+When the model calls a tool that the gateway runs and a function of your client in the same round, the loop fails the request before it runs any call from that round.
+Calls that the gateway ran in earlier rounds of the request have already run.
 A buffered request gets HTTP 502 with the type and code `server_error` and the message `model response mixed server-owned and client-owned tool calls in one round`.
-A streamed request ends with an SSE error instead.
+A streamed request ends with an SSE `error` event instead, which carries the same code and message.
 
 Two request fields behave differently across rounds:
 
@@ -125,7 +132,7 @@ It lowers your richer client tool declarations to private function tools and res
 [#return-a-function-result]
 == Return a function result
 
-On the managed path, the gateway stores each response, so your client continues an exchange by naming the earlier response instead of sending the history again.
+On the managed path, the gateway stores each response unless the request sets `store: false`, so your client continues an exchange by naming the earlier response instead of sending the history again.
 These steps declare a function tool, take the call that the model makes, and return a fixed result for it, as your application would after it ran the function.
 
 You need the managed gateway of xref:configurer/state-tools.adoc#compose-the-managed-pipeline[Compose the managed pipeline], which publishes its listener on `127.0.0.1:8080`, and `MODEL` set to a model that its backend serves.
@@ -162,8 +169,10 @@ No dispatcher in the gateway can run `get_weather`, so the loop ends after this 
 
 . Set `RESPONSE_ID` to the `id` of the response and `CALL_ID` to the `call_id` of the `function_call` item.
 Then send the result of the function with the earlier response and the same tools declaration.
+The user message after the result asks the model to report it.
+Upstream adds such a message in its own test, because a small model may otherwise resume with an empty assistant message.
 +
-Check: the gateway answers with a completed Responses object that contains the model's answer.
+Check: the gateway answers with a completed Responses object.
 +
 [source,bash]
 ----
@@ -183,11 +192,18 @@ cat > function-result.json <<EOF
       "required": ["city"]
     }
   }],
-  "input": [{
-    "type": "function_call_output",
-    "call_id": "$CALL_ID",
-    "output": "{\"city\": \"Paris\", \"temperature_c\": 18, \"conditions\": \"cloudy\"}"
-  }]
+  "input": [
+    {
+      "type": "function_call_output",
+      "call_id": "$CALL_ID",
+      "output": "{\"city\": \"Paris\", \"temperature_c\": 18, \"conditions\": \"cloudy\"}"
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": "Tell me the weather in Paris using the tool result."
+    }
+  ]
 }
 EOF
 curl --fail-with-body http://127.0.0.1:8080/v1/responses \
@@ -195,7 +211,7 @@ curl --fail-with-body http://127.0.0.1:8080/v1/responses \
 ----
 // expect: exit 0 and contains "completed"
 +
-The gateway looks up the earlier response in its store, puts its history in front of your `function_call_output` item, and strips `previous_response_id` from the body that the backend receives.
+The gateway looks up the earlier response in its store, puts its history in front of your new input items, and strips `previous_response_id` from the body that the backend receives.
 
 . Remove the request files and the variables:
 +
@@ -220,9 +236,10 @@ The gateway rejects a `previous_input_messages` value other than `null` or `[]` 
 
 [NOTE]
 ====
-Upstream tests the function-calling loop of the OpenAI Agents SDK through the Responses API.
-In that test, the SDK runs a local Python tool once, and its continuation request carries the matching `function_call_output`.
-The test runs on a Responses proxy route, not on the managed pipeline, and the OpenAI Agents API itself is not implemented.
+Upstream's live vLLM suite runs this exchange on its full-flow managed example, a pipeline with the response store, rehydration, the MCP connector, and the agentic loop.
+In that test, which upstream requires on pull requests, a `function_call_output` with `previous_response_id` resumes inference, and the response completes.
+The test does not run the pipeline of xref:configurer/state-tools.adoc#compose-the-managed-pipeline[Compose the managed pipeline].
+The OpenAI Agents API itself is not implemented, and upstream tests the function-calling loop of the OpenAI Agents SDK through the Responses API instead.
 ====
 
 [#mcp-tools-that-the-gateway-runs]
@@ -277,7 +294,7 @@ Upstream advises checking the records of the MCP server and the number of infere
 == Limits of the loop that reach your client
 
 The rounds of the loop run inside your one request, and the gateway configurer sets their bounds.
-xref:configurer/state-tools.adoc#bounds-in-the-managed-pipeline[Bounds in the managed pipeline] lists all of them, and these reach your client:
+xref:configurer/state-tools.adoc#bounds-in-the-managed-pipeline[Bounds in the managed pipeline] lists the bounds of that pipeline, and these reach your client:
 
 [cols="2,2,4"]
 |===
@@ -287,7 +304,7 @@ xref:configurer/state-tools.adoc#bounds-in-the-managed-pipeline[Bounds in the ma
 | 10 rounds.
 The maximum is 100.
 | A buffered request gets HTTP 508 Loop Detected with the message `agentic loop iteration limit exceeded`.
-A streamed request ends with an SSE error with the same message.
+A streamed request ends with an SSE `error` event with the same message.
 
 | `max_retained_bytes` of `openai_agentic_loop`
 | 64 MiB.
@@ -383,7 +400,7 @@ When your application is an MCP client itself, it sends MCP JSON-RPC requests to
 The `mcp` filter reads the method and the tool, resource, or prompt name from the body.
 With a `servers` configuration, it acts as a broker with a static tool catalog.
 `tools/list` then returns the tools of all configured servers as one catalog, and `tools/call` goes to the server that owns the tool.
-The broker runs no model and executes no model tools.
+The broker executes no model tools.
 The gateway configurer sets it up as in xref:configurer/state-tools.adoc#broker-mcp-tools[Broker MCP tools].
 
 The broker runs one of two protocol profiles, and they ask different things of your client:
