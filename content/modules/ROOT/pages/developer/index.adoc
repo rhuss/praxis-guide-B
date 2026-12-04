@@ -18,6 +18,7 @@
 // ai:docs/operations/store/schema-migration.md:12
 // ai:docs/developing/cli-vllm-through-praxis.md:3-4,18-19,297-300
 // ai:docs/conformance/coding-harness-compatibility.md:3
+// ai:docs/conformance/translation-matrix.md:37-39
 
 Your application calls models from its own code, through an SDK that speaks one provider API, such as OpenAI Responses, OpenAI Chat Completions, or Anthropic Messages.
 The model that it needs may be served through another API, and an application that calls its provider directly holds its own provider key.
@@ -26,12 +27,13 @@ Your client keeps its API shape, while the gateway selects the backend and appli
 You choose the API path that fits your client, send a first request, authenticate, handle streams and errors, and use tools and conversation state through the gateway.
 At the end, you know which behavior the gateway answers for on your path and which behavior stays with the backend.
 That knowledge pays off when a request fails.
-For an OpenAI request, the gateway writes its own failures in the error envelope that OpenAI SDKs expect, so a gateway error and a provider error reach your code in the same shape.
+The gateway can write its own proxy failures in the same `+{"error": {...}}+` envelope that OpenAI SDKs expect, so the shape of an error alone does not tell you whether the gateway or the provider answered.
 
 The pages assume that a gateway already runs and that your application can reach it.
 xref:admin/deploy-gateway.adoc[Deploy the AI gateway] in the xref:admin/index.adoc[Platform administration guide] starts one, and the xref:configurer/index.adoc[Gateway configuration guide] sets up the routes, credentials, and policies that your requests meet.
-The examples use the gateway of the deploy page, which publishes its proxy port on `127.0.0.1:8080` of the host that runs it.
-Replace that address with the address of your deployment.
+The pages that run on the standard image use the gateway of the deploy page, which publishes its proxy port on `127.0.0.1:8080` of the host that runs it.
+Conversation state and Tools and agents use the managed gateway of xref:configurer/state-tools.adoc#compose-the-managed-pipeline[Compose the managed pipeline] on the experimental image instead, and Coding harnesses starts a gateway of its own.
+Replace the address in the examples with the address of your deployment.
 
 Start with xref:developer/choose-api-path.adoc[Choose an API path], which tells you whether the gateway forwards or translates your requests and which gateway image your path needs.
 Then send a request with xref:developer/first-request.adoc[Send your first AI request].
@@ -46,6 +48,7 @@ A filter is one step of the pipeline that each request passes through, such as r
 For model calls, the gateway classifies three client APIs: OpenAI Responses, OpenAI Chat Completions, and Anthropic Messages.
 It selects a backend by API format, by model, or by Model Context Protocol (MCP) tool name.
 It forwards native provider traffic to a backend that serves the same API, or it translates Anthropic Messages and OpenAI Responses requests for a backend that serves Chat Completions, streamed responses included.
+The Responses translation needs the experimental image, as <<which-image>> shows.
 For agent traffic, it classifies and routes MCP and Agent-to-Agent (A2A) requests.
 
 Without a gateway, each application speaks the API of its provider and holds that provider's key.
@@ -75,11 +78,12 @@ xref:developer/coding-harnesses.adoc[Coding harnesses]:: Run the coding clients 
 The page runs its gateway on the experimental image, as upstream's harness guide does.
 xref:developer/troubleshoot.adoc[Troubleshoot a failing request]:: Take a failing request through a fixed order of checks from your side of the connection, find the layer that answered, and learn which cases belong to the gateway configurer or the platform administrator and what to send them.
 
+[#which-image]
 == Which image a page needs
 
 The build features of a gateway binary decide which filters it contains.
 A configuration that names a filter the binary was built without fails at startup with an unknown filter type error.
-Your API path therefore decides which image the deployment runs, and each page names the image that its examples need.
+Your API path therefore decides which image the deployment runs, and the pages name the image wherever a path needs more than the standard one.
 
 [cols="2,3,3"]
 |===
@@ -102,14 +106,14 @@ MCP and A2A classification and routing.
 
 The standard image builds the default `full` feature set, which currently contains `standard`, and leaves out the experimental Responses, Conversations, stores, and agentic loop.
 The experimental image adds the experimental OpenAI groups and both store backends, and no other experimental filters.
-The filters of the source-build row are therefore in neither published image.
+The filters of the source-build row are therefore in no published image.
 xref:developer/choose-api-path.adoc[Choose an API path] gives the image for every pair of client API and backend.
 
 == What the other guides own
 
 This section owns the code that calls the gateway: the API that your client speaks, the headers that it sends, and how it reads streams, errors, tool calls, and stored state.
 The gateway configurer decides what the gateway's configuration says, including the route for your API path, the provider credentials, and the policies that can refuse your call.
-The platform administrator runs the gateway and picks its image.
+The platform administrator runs the gateway on the image that its configuration needs.
 xref:developer/troubleshoot.adoc[Troubleshoot a failing request] ends with the cases that belong to the configurer or the administrator, and with what to send them.
 
 == Support status
