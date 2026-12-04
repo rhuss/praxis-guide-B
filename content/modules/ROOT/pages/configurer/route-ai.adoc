@@ -640,7 +640,7 @@ Merge them into one entry that lists all paths.
 | `resolves to a sensitive address; set insecure_options.allow_private_endpoints: true to allow`
 | An endpoint is a loopback, link-local, or cloud metadata address, or a name such as `localhost`.
 Use the backend's routable address.
-The upstream examples set the flag because their backends listen on loopback.
+Upstream examples such as `model-to-provider.yaml` set the flag because their backends listen on loopback.
 |===
 
 == Where next

@@ -168,7 +168,7 @@ At the inbound boundary, the identity plugins verify credentials and fill the sl
 At the outbound boundary, delegation mints the credential for the upstream, and assertions decide which identity headers the upstream receives.
 Between the two, the gateway follows these rules:
 
-* Identity comes only from a verified token.
+* Identity comes only from a verified credential.
 A header that looks like identity is not identity, as xref:configurer/credentials.adoc[Provider credentials] explains for `identity_header_guard`, which captures prefixed headers and authenticates nothing.
 * Every hook of the `policy` filter sees the request as the filter first received it.
 The filter reference says to place `policy` before path, URL, and header rewriting filters, so that the request it authorizes is the one that the client sent.
@@ -352,7 +352,7 @@ None of its live tests against Keycloak asserts an `act` claim, because Keycloak
 
 In practice, the subject decides whose authority the minted token carries, and scoping follows the subject.
 The `act` claim records the agent and grants it nothing.
-When the token service does not record `act`, capture the acting agent at the gateway instead: in an audit record, or in a header assertion built from its verified identity.
+When the token service does not record `act`, capture the acting agent at the gateway instead: in an audit record, or, for an agent with an OAuth client token, in a header assertion built from `client.*`.
 
 The policy engine derives the attribution of each exchange from `subject:`, and a step has no key to declare it:
 
@@ -495,6 +495,8 @@ Replace `<shared-secret>` with the secret of `jwt-user`.
 The plugin fills the `client` slot from the header `X-Client-Token`, a name chosen for this procedure.
 Like the upstream test with a user and an agent token, both resolvers trust the same issuer, audience, and secret.
 Each resolver carries its own `trusted_issuers`, so with an IdP you can trust a different issuer per slot.
+
+Make the edits of steps 1 to 3 before you save the file: until `jwt-client` is listed under `global.authentication`, no policy reaches it, and the reload fails.
 --
 
 . In the `global:` block, add `jwt-client` to `authentication:`, and add an `assertions:` block.
@@ -522,7 +524,7 @@ global:
 --
 [source,yaml]
 ----
-  # Reserved for the research role and for agents with the scope.
+  # Reserved for research users whose agent holds the scope.
   - llm: [gpt-4o, o3]
     authorization:
       pre_invocation:

@@ -5,16 +5,16 @@
 // praxis:docs/filters/http/traffic_management/load_balancer.md:6,10,26-28,44,59
 // praxis:docs/filters/http/traffic_management/static_response.md:6,10,16-20
 // praxis:docs/filters/http/transformation/headers.md:6,10-25
-// praxis:docs/filters/README.md:549-550,559
+// praxis:docs/filters/README.md:549-553,559
 // praxis:docs/developing/getting-started.md:186-192,213,215
 // praxis:docs/operating/security-hardening.md:37-71
-// praxis:docs/operating/configuration.md:26-42,82-87,95,169-175,301-302,1005-1009,1035-1037
+// praxis:docs/operating/configuration.md:26-42,63-70,82-87,95,169-175,301-302,1005-1009,1035-1037
 // praxis:docs/quickstart.md:63-68,89-93
 // praxis:examples/configs/traffic-management/path-based-routing.yaml:1-14,23-79
 // praxis:examples/configs/traffic-management/trusted-private-endpoints.yaml:11-15,29-35
 // praxis:examples/configs/transformation/header-manipulation.yaml:9-15,31-46
 // praxis:examples/configs/operations/container-default.yaml:1-7,13-18,22-40
-// praxis:Containerfile:83-90
+// praxis:Containerfile:75-77,83-90
 // praxis:crates/filter/src/path_match.rs:4-7,14-23,25-31
 // praxis:crates/filter/src/builtins/http/traffic_management/router/matching.rs:91-96,111-126,128-154
 // praxis:crates/filter/src/condition/request.rs:229-239
@@ -39,7 +39,7 @@ Then you validate it with the image that you deploy, start the proxy, and send a
 
 The configuration starts from the upstream example {praxis-blob}/examples/configs/traffic-management/path-based-routing.yaml[`path-based-routing.yaml`].
 It targets the image `ghcr.io/praxis-proxy/praxis:{praxis-version}` and continues from xref:admin/deploy-proxy.adoc[Deploy the standalone proxy], where the proxy reads `praxis-config/config.yaml`.
-xref:overview/first-run.adoc[First run] shows the smallest chain with a router and a load balancer.
+xref:overview/first-run.adoc[First run] shows a first chain with a router and a load balancer.
 xref:architecture/routing-and-backends.adoc[Routing and backends] explains how the two filters pick a backend, and xref:configurer/configuration-model.adoc[The configuration model] covers the blocks of the file.
 
 == The four filters
@@ -50,7 +50,7 @@ It sets the cluster but picks no endpoint.
 `static_response`:: Returns a fixed response without contacting any upstream.
 `headers`:: Adds, sets, or removes headers on the request to the upstream and on the response to the client.
 
-Every filter entry can carry `conditions`, which decide per request whether the filter runs.
+Every HTTP filter entry can carry `conditions`, which decide per request whether the filter runs.
 xref:configurer/configuration-model.adoc#conditions[Conditions] lists their fields.
 
 == Match paths
@@ -178,7 +178,7 @@ The Praxis {praxis-blob}/docs/developing/getting-started.md#insecure-options[dev
 The server logs a warning at startup for every active flag.
 ====
 
-The upstream examples, `path-based-routing.yaml` among them, set `allow_private_endpoints: true` because their backends listen on loopback.
+Upstream examples such as `path-based-routing.yaml` set `allow_private_endpoints: true` because their backends listen on loopback.
 The upstream {praxis-blob}/docs/quickstart.md[quickstart] calls that opt-in appropriate for local development, not for configurations that point at real backends.
 Leave the `insecure_options` block out when you adapt an example to your backends.
 
@@ -198,6 +198,8 @@ Validation with the image that you deploy catches an unknown cluster, an unreach
 
 . Write the file `praxis-config/config.yaml` with this content.
 If the directory does not exist yet, create it with `mkdir praxis-config`, and run the remaining commands from the directory that contains it.
+If the container `praxis` from the deploy page still runs, remove it first with `podman rm -f praxis`, because it reloads `config.yaml` as soon as the file changes, before the next step validates it.
+To change a running proxy without a restart instead, follow xref:admin/config-lifecycle.adoc#apply-a-change-to-the-standalone-proxy[Apply a change to the standalone proxy].
 +
 [source,yaml]
 ----
@@ -292,8 +294,6 @@ podman run --rm \
 // expect: exit 0
 
 . Start the proxy with the new file.
-If the container `praxis` from the deploy page still runs, remove it first with `podman rm -f praxis`.
-To apply the file to the running container without a restart instead, follow xref:admin/config-lifecycle.adoc#apply-a-change-to-the-standalone-proxy[Apply a change to the standalone proxy].
 A reload applies routes and load balancer endpoints and weights, while a new listener address needs a restart.
 +
 [source,bash,subs="attributes+"]
@@ -361,6 +361,7 @@ A refused connection shows up in the proxy log, which `podman logs praxis` print
 | `resolves to a sensitive address; set insecure_options.allow_private_endpoints: true to allow`
 | An endpoint is a loopback, link-local, or cloud metadata address, or a name such as `localhost` or one that ends in `.local` or `.internal`.
 For a `.local` or `.internal` name that you trust, list it in the cluster's `trusted_private_endpoints` instead of setting the flag.
+For a loopback, link-local, or metadata address, use the backend's routable address instead.
 
 | `unconditional static_response at position <n> makes subsequent filters unreachable`
 | Give the `static_response` `conditions`, or move it to the end of the chain.
@@ -370,7 +371,7 @@ For a `.local` or `.internal` name that you trust, list it in the cluster's `tru
 
 | `resolved to private/reserved IP address <ip>; set insecure_options.allow_private_upstreams to allow`
 | A host-name endpoint resolved into private space.
-List the host name in the `trusted_private_endpoints` of its cluster.
+List the host name in the `trusted_private_endpoints` of its cluster when it resolves to RFC 1918 or IPv6 unique-local addresses.
 
 | `is in trusted_private_endpoints but resolved to <ip>, outside the ranges a trusted host may reach`
 | The listed name resolved to an address that no trusted host may reach, such as loopback or a metadata address.

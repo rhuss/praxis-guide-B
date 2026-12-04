@@ -30,22 +30,26 @@
 // ai:filters/src/identity.rs:15,19
 // ai:filters/src/identity_guard/config.rs:27-32
 // ai:docs/filters/control/external_metering.md:10,14,18,20,29,34,36-37,40,42
-// ai:filters/src/metering/mod.rs:663-686,1091-1142
+// ai:filters/src/metering/mod.rs:127,663-686,1091-1142,1276-1282
 // ai:examples/configs/external-metering-file-key.yaml:8-15,26-29
 // ai:server/src/server.rs:317-322,343-351
 // ai:server/src/pipelines.rs:258-262,318-322
 // ai:server/src/commands.rs:14-19,34-38
+// ai:server/src/lib.rs:98-106
 // praxis-ai-core:docs/filters/http/security/credential_injection.md:12,22-26
 // praxis-ai-core:crates/core/src/config/insecure_options.rs:183-185,196-210
 // praxis-ai-core:crates/filter/src/pipeline/mod.rs:878-895
 // praxis-ai-core:crates/filter/src/pipeline/checks.rs:200-208
 // praxis-ai-core:crates/filter/src/registry.rs:418,604
-// praxis-ai-core:crates/protocol/src/http/pingora/handler/request_filter/pipeline.rs:525-536
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/request_filter/pipeline.rs:219-240,525-536
+// praxis-ai-core:crates/filter/src/builtins/http/security/credential_injection/filter.rs:189-190
+// praxis-ai-core:docs/filters/http/observability/request_id.md:6
 // praxis-ai-core:docs/filters/http/security/guardrails.md:6
 // url:https://docs.podman.io/en/latest/markdown/podman-build.1.html
 // url:https://docs.podman.io/en/latest/markdown/podman-image-exists.1.html
 // url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
 // url:https://git-scm.com/docs/git-clone
+// url:https://git-scm.com/docs/git-describe
 
 Request controls decide which requests the gateway forwards to a provider and record what the accepted ones use.
 This page configures them on the Praxis AI gateway: content screening with `ai_guardrails`, identity capture with `identity_header_guard`, usage metering with `external_metering`, and token limits with `token_ceiling` and `token_rate_limit`.
@@ -137,7 +141,7 @@ With response screening on, non-2xx responses and responses to requests without 
 Response metadata, such as annotations and log probabilities, which NeMo does not screen.
 
 | `external_metering`
-| A request without a tenant identity, when `default_username` is unset.
+| A request without a tenant identity, when `default_username` is unset and `model_policy_check` is off.
 A request whose budget verdict is unavailable, when `fail_open` is `true`, the default.
 
 | `token_ceiling`
@@ -373,6 +377,7 @@ It takes the tenant identity from the most trusted source available, and a highe
 . Raw `<prefix>*` request headers.
 
 A request without a username is not metered, unless `default_username` sets a fallback name.
+With `model_policy_check: true`, the filter rejects such a request with 403 instead.
 
 The filter also removes `Authorization`, `x-api-key`, and `Accept-Encoding` from the upstream request.
 The provider therefore never receives the caller's key, and the gateway must own the provider key.
@@ -580,6 +585,14 @@ To give callers their own budgets, scope the rule with `match` conditions or key
 ----
 git clone --depth 1 --branch v{ai-version} {ai-repo}.git praxis-ai-src
 ----
++
+Check: the checkout is at a release tag.
++
+[source,bash]
+----
+git -C praxis-ai-src describe --tags --exact-match
+----
+// expect: exit 0
 
 . Build the image with the two token features.
 +
@@ -792,5 +805,6 @@ Check that the gateway reaches `metering_url`, and `allow_private_endpoint` for 
 
 Further pages continue from here:
 
+* xref:configurer/policy-model.adoc[Policy model and a first policy] explains how a policy document leads to a decision and writes a first policy.
 * xref:configurer/filter-catalog.adoc[Filter catalog] states which image includes each filter.
 * xref:reference/build-features.adoc#praxis-ai-features[Build features] lists the Cargo features of the gateway.

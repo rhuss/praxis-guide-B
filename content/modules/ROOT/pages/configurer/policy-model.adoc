@@ -18,7 +18,7 @@
 // ai:server/src/main.rs:43-45,64-69
 // ai:server/src/commands.rs:14-38
 // ai:server/src/lib.rs:98-110
-// ai:server/src/watcher.rs:30-32,221-245,252-257
+// ai:server/src/watcher.rs:30-32,172-181,221-245,252-257
 // ai:server/src/reload.rs:62,133-143,183-188
 // ai:Cargo.toml:122-132
 // praxis:Cargo.toml:77
@@ -31,8 +31,9 @@
 // policy:docs/content/identity-delegation.md:1030-1032,1036-1039
 // policy:crates/builtins/src/plugins/identity_jwt/presets/standard.json:4-11
 // policy:crates/builtins/src/plugins/identity_jwt/config.rs:145-174,334-349,373-393,519-522
-// policy:crates/builtins/src/plugins/identity_jwt/resolver.rs:33,102,502-518,849-871,906,989-998,1463-1488,1497-1510
+// policy:crates/builtins/src/plugins/identity_jwt/resolver.rs:33,102,502-518,849-871,906,928-935,989-998,1463-1488,1497-1510
 // url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://docs.podman.io/en/latest/markdown/podman-logs.1.html
 
 The `policy` filter of the Praxis AI gateway authorizes requests against a policy document that you write.
 This page explains how a policy document is built and how the gateway reaches a decision with it.
@@ -61,7 +62,7 @@ A listener's filter chain runs the filter only when it lists a `policy` entry, a
 
 The filter's options sit directly under the entry, without a `config:` key.
 `config_path` is the only required option.
-`llm.provider` records an operator-supplied provider name on `llm.provider`.
+`llm.provider` records an operator-supplied provider name as the `llm.provider` attribute.
 
 The filter reads the policy document once, when the gateway builds the filter.
 A document that does not load stops the gateway at startup instead of failing the first request.
@@ -98,7 +99,7 @@ The `policy` filter registers only the `env` provider, so a `secrets:` block tha
 
 Every key below the top level is known to the policy engine as well.
 A key that its scope does not accept fails the load, and where a key was renamed, the error names the replacement.
-In the words of the policy engine documentation, a configuration that loads is one where every key does something.
+In the words of the policy engine documentation: "A configuration that loads is one where every key does something."
 
 `engine_settings.dispatch` defaults to `policy`.
 In that mode, the policy decides which plugins run, and a declared plugin that no policy reaches fails the load by name.
@@ -111,7 +112,7 @@ Each entry under `plugins` declares one plugin instance:
 `kind`:: The implementation, such as `identity/jwt`.
 The build decides which kinds exist, and a policy that names a kind the build did not compile in fails to load.
 `hooks`:: The hook points that the plugin registers on, such as `identity.resolve` for an identity plugin.
-`on_error`:: What an error of the plugin does: `fail`, the default, `ignore`, or `disable`.
+`on_error`:: What an error of the plugin does: `fail` (the default), `ignore`, or `disable`.
 `capabilities`:: The access that the plugin declares.
 A plugin that reaches outside the process must declare `perform_http`.
 `config`:: The settings of the plugin kind.
@@ -175,7 +176,7 @@ For the policy engine, a model that no route matches is not governed by any rout
 A catch-all `llm: "*"` route selects every model that no other route names, so with one in place, `llm.no_route` never fires, and the catch-all decides how an unlisted model is denied.
 
 A bodyless request carries no model and skips both model checks.
-With neither an `http:` route nor `global` rules that match it, it passes on identity alone.
+With neither an `http:` route, `global` rules, nor request assertions that apply to it, it passes on identity alone.
 
 [#write-a-first-policy]
 == Write a first policy
@@ -196,7 +197,7 @@ If your OpenAI account cannot use one of them, replace the name in the policy an
 ====
 Like the upstream fixture, this policy verifies tokens with a shared HS256 secret that is written into the policy document.
 The plugin documentation does not recommend an HMAC secret for production, because every verifier needs the same secret that signs the tokens.
-The fixture's own comment says to replace the shared secret with RS256 and JWKS for production, and <<verify-tokens-from-your-identity-provider>> shows that change.
+The fixture's own comment says to replace the shared secret with RS256 and a JSON Web Key Set (JWKS) for production, and <<verify-tokens-from-your-identity-provider>> shows that change.
 ====
 
 . Write the policy document `praxis-ai-config/llm-policy.yaml` with this content:
@@ -287,7 +288,7 @@ The `standard` claim mapper reads the caller's roles from the `roles` claim.
 * `global.authentication` runs `jwt-user` for every request.
 It also makes the plugin reachable, which the default `policy` dispatch requires.
 * `global.authorization` requires an authenticated caller for every request, including bodyless ones.
-* `global.defaults.llm` refuses streaming for every model, because response policy cannot evaluate SSE frames, as the fixture's comment says.
+* `global.defaults.llm` refuses streaming for every model, because response policy cannot evaluate server-sent events (SSE) frames, as the fixture's comment says.
 `custom.llm.stream` is the request's top-level `stream` field.
 The filter promotes `stream`, `max_tokens`, `max_completion_tokens`, `temperature`, `top_p`, and `n` to `custom.llm.<name>` by default.
 * The `http:` route admits any authenticated caller to `/v1/models`.
@@ -529,18 +530,20 @@ Save the file.
 
 . Check that the gateway reloaded the configuration.
 The watcher waits 500 milliseconds for further changes before it reloads.
+The command shows only the log lines of the last two minutes, so run it soon after you save the file.
 +
 Check: the log shows that the reload completed.
 Repeat the check if it runs before the reload finishes.
 +
 [source,bash]
 ----
-podman logs praxis-ai 2>&1 | grep 'config reload'
+podman logs --since 2m praxis-ai 2>&1 | grep -E 'config reload|config file for reload'
 ----
 // expect: contains "config reload complete"
 +
 A line with `config reload failed` names the error, and the previous policy still applies.
-When no `config reload` line appears, the gateway has not seen the change.
+A line with `failed to read config file for reload` means that the gateway saw the change but could not read the file.
+When the command prints no line, the gateway has not seen the change.
 xref:admin/config-lifecycle.adoc[Configuration lifecycle] has a note on file changes with Podman on macOS.
 
 . Request the unlisted model again.
@@ -612,6 +615,7 @@ The plugin and the filter treat a JWKS source like this:
 Without it, the filter refuses the plugin when it builds.
 * The filter refuses a JWKS URL with `http://`, unless the decoding key sets `insecure_http: true`, which the plugin documentation reserves for local development.
 * The policy engine fetches the key set when it initializes the plugin, and `init_timeout_secs` (default 30) bounds that initialization.
+On expiry, the filter build fails, and the server fails fast.
 `praxis-ai --validate` runs the same initialization, because the gateway builds its filters for validation without the validation-only mode of the Praxis filter registry.
 * When the IdP cannot be reached at that time, the plugin still loads with no keys, and requests get 401 with `auth.jwks_unavailable` until a later verification fetches the keys.
 A passing validation therefore does not prove that the gateway reaches the IdP.
@@ -634,7 +638,7 @@ The `X-Policy-Violation` header of a denial names the cause.
 | The policy document has a key that its scope does not accept.
 A `pre_invocation:` directly on a route is one such case.
 
-| `--validate` fails and names a plugin
+| `--validate` fails and names a plugin or a plugin kind
 | The document declares a plugin that no policy reaches, or a plugin kind that the build does not register.
 
 | 401 with `auth.signature_invalid`

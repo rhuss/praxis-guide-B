@@ -79,7 +79,7 @@ xref:admin/diagnose.adoc[Diagnose a failing gateway]:: Work from a symptom to th
 == What this section owns
 
 The gateway configurer decides what a configuration says: its routes, providers, credentials, and policies.
-This section owns how that configuration reaches a running instance, and every change that needs a restart, a rollout, or a certificate.
+This section owns how that configuration reaches a running instance: reloads, restarts, rollouts, and certificates.
 
 Both servers watch their configuration file and reload their filter pipelines when it changes, without a restart.
 Adding or rebinding a listener and turning TLS on or off take effect only after a restart.

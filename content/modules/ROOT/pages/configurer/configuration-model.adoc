@@ -39,7 +39,7 @@
 // ai:server/Cargo.toml:24-27,57-59,60-82
 // ai:filters/src/register.rs:960-962,968-970
 // ai:server/src/main.rs:31-46,61-78
-// ai:server/src/server.rs:343-347
+// ai:server/src/server.rs:324-336,343-347
 // ai:server/src/lib.rs:56,62-76
 // ai:server/src/commands.rs:14-38,58-66,79-95
 // ai:server/src/dump.rs:15-27,68-71,94-111
@@ -285,7 +285,7 @@ xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and fi
 
 Proxied traffic goes to the clusters that the `load_balancer` filter defines inline, or the `tcp_load_balancer` filter for TCP.
 The top-level `clusters` section never carries proxied traffic.
-It feeds active health checks, the `/api/stats` view of the admin API, and startup key-permission checks.
+It feeds active health checks and startup key-permission checks, and on the standalone proxy also the `/api/stats` view of the admin API.
 Data-path settings, such as `retry_policy`, connection timeouts, and `load_balancer_strategy`, therefore belong on the inline cluster.
 On the gateway, some filters also reach top-level clusters by name, through outbound chains that the gateway generates.
 The MCP broker with `backend_sessions`, for example, needs its server clusters declared in `clusters`.
@@ -490,7 +490,6 @@ Neither gateway image contains the other experimental filters, such as `token_ce
 A configuration that uses one of them needs a source build with the Cargo feature of that filter, such as `token-ceiling-filter`.
 The `-fips` tags of both images have no `policy` filter, as the deploy pages describe.
 Record the image and its features with each configuration, and validate with that image.
-xref:configurer/filter-catalog.adoc#which-image[Filter catalog] states which image includes each filter.
 
 == Where next
 

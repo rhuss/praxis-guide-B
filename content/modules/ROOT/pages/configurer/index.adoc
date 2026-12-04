@@ -34,7 +34,7 @@
 Your applications send requests to your own services and to model providers.
 On the way, each request needs decisions: which backend serves it, which provider key it carries, and whether its caller may use the model or tool that it asks for.
 When every application makes these decisions itself, each one holds its own provider key and may need a policy sidecar for its model and tool calls.
-In this section, you move the decisions into one gateway between your applications and their backends, and you write them in its YAML configuration file instead of in Rust code.
+In this section, you move the decisions into one gateway between your applications and their backends, and you write them in its YAML configuration file instead of in code.
 At the end, your clients keep their API shape while the gateway selects the backend, injects the provider key, and decides which caller may use which model or tool.
 The gateway then holds the keys, and the rules live in one configuration that you validate with the image that runs it, instead of in every application.
 
@@ -52,7 +52,7 @@ The standalone proxy server, `praxis`, reads one YAML file that lists its listen
 You can write new filters in Rust against the same interface as the built-in ones, but a provided build runs as it is, so in this section you write configuration, not code.
 
 Praxis AI is an AI gateway built on Praxis.
-It routes model requests to providers by API format or model, translates between provider APIs, and carries agent traffic.
+It routes model requests to providers by API format or model, translates between provider APIs, and carries agent traffic: MCP tool calls and A2A task follow-ups.
 Praxis supplies its runtime, listeners, TLS, load balancing, and filter framework, and Praxis AI adds the AI filters and its own server, `praxis-ai`.
 The gateway reads the same YAML format through the Praxis code that it embeds, and it adds its AI filters to the built-in Praxis filters.
 That code is not the Praxis {praxis-version} release: the gateway image is built from a snapshot of the Praxis `main` branch at commit `{praxis-ai-core-commit-short}`.
@@ -66,7 +66,7 @@ They describe the engine that the gateway image embeds, Praxis Policy Engine {ai
 
 The pages follow the order in which the request path grows.
 You start on the standalone proxy, because Praxis supplies the listeners, load balancing, and filter framework that the AI gateway runs on.
-The `router` of an HTTP route picks a cluster and leaves the endpoint to `load_balancer`, and a model route on the gateway ends in the same `load_balancer` filter.
+The `router` of an HTTP route picks a cluster and leaves the endpoint to `load_balancer`, and a model route on the gateway also ends in a `load_balancer` filter.
 The AI gateway pages come second: model routes, provider credentials, gateway-managed state, and request controls.
 The four policy pages follow and build one policy document, from a first rule to a test plan that you run before rollout.
 Traffic tuning comes last, because it changes what happens to a request after a route has picked its cluster.
@@ -85,7 +85,7 @@ xref:configurer/policy-model.adoc[Policy model and a first policy]:: Learn how a
 xref:configurer/policy-authorization.adoc[Authorize models and tools]:: Add rules over the tools that a request offers to a model and over the MCP tools, prompts, and resources that an agent calls, and hand larger decisions to Cedar, CEL, or OPA.
 xref:configurer/policy-identity.adoc[Identity and delegation]:: Resolve several identities per request, map token claims into attributes, obtain a separate credential for each upstream, and pass the verified identity on in headers.
 xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing]:: Taint a session, redact fields, require out-of-band approval, and learn what the audit records hold, then test a policy change before rollout.
-Audit records need a sink, a plugin that the process embedding the policy engine registers, so the page also shows the source build that adds one.
+Audit records need a sink, a plugin that the process embedding the policy engine registers, so the page also explains what a source build that adds one must do.
 xref:configurer/tune-traffic.adoc[Tune traffic]:: Set timeouts, circuit breaking, rate limits, endpoint health, and the load-balancing strategy, then add a circuit breaker, timeouts, and a rate limit to the standalone proxy with a reload.
 xref:configurer/filter-catalog.adoc[Filter catalog]:: Look up a filter by the task that it serves, the image that includes it, and the page that configures it.
 
@@ -126,7 +126,7 @@ xref:configurer/filter-catalog.adoc#which-image[Which image includes a filter] g
 == What this section owns
 
 This section decides what a configuration says: its routes, providers, credentials, controls, and policies.
-The xref:admin/index.adoc[Platform administration guide] owns how that configuration reaches a running instance, and every change that needs a restart, a rollout, or a certificate.
+The xref:admin/index.adoc[Platform administration guide] owns how that configuration reaches a running instance: reloads, restarts, rollouts, and certificates.
 
 Both servers watch their configuration file and reload their filter pipelines when it changes, without a restart.
 Adding or rebinding a listener and turning TLS on or off take effect only after a restart.
