@@ -15,12 +15,13 @@
 // ai:apis/src/openai/error_response_formatter.rs:4-10
 // ai:apis/src/openai/responses/agentic_loop/controller.rs:365-373,587-602,997-1010
 // ai:apis/src/openai/responses/stream_events/mod.rs:2684-2700
-// ai:apis/src/openai/responses/rehydrate/mod.rs:1336-1344,1364-1369,1665-1667,1819-1826
+// ai:apis/src/openai/responses/rehydrate/mod.rs:1336-1344,1359-1369,1655-1667,1819-1826
 // ai:apis/src/openai/responses/responses_to_chat_completions/error.rs:61-78
 // ai:apis/src/openai/responses/responses_to_chat_completions/mod.rs:1041-1056
 // ai:apis/src/openai/responses/error.rs:17-21
-// ai:apis/src/openai/responses/store/filter.rs:729-736,1104-1108,1637-1652
+// ai:apis/src/openai/responses/store/filter.rs:729-736,1104-1108,1333-1337,1355-1359,1404-1408,1637-1652
 // ai:docs/filters/agents/openai_conversations.md:10,12
+// ai:apis/src/openai/conversations/filter.rs:207-215
 // ai:apis/src/openai/conversations/rate_limit.rs:22-34
 // ai:docs/architecture/response-store.md:104-106
 // ai:server/src/store_provision.rs:1103-1109,1138-1143
@@ -40,7 +41,7 @@
 // praxis-ai-core:docs/filters/http/security/basic_auth.md:16
 // praxis-ai-core:docs/filters/http/security/credential_injection.md:10
 // praxis-ai-core:docs/filters/http/traffic_management/rate_limit.md:6,10
-// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:394-400
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:394-404
 // praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:46
 // praxis-ai-core:docs/operating/observability.md:73-94,106-130,134-138,229-244
 // praxis-ai-core:crates/filter/src/builtins/http/observability/access_log/mod.rs:1509-1525
@@ -174,7 +175,7 @@ This rejection bypasses the error formatter, so its body has no OpenAI shape.
 | The `basic_auth` filter.
 | xref:developer/authenticate.adoc[Authenticate to the gateway], which shows the header that this filter expects.
 
-| `429` with `Retry-After` and `X-RateLimit-Limit`
+| `429` with `Retry-After`, `X-RateLimit-Limit`, and an empty body
 | The `rate_limit` filter.
 | xref:developer/streaming-errors.adoc#retries[Retries], which lists the headers that tell your client how long to wait.
 
@@ -200,13 +201,15 @@ This rejection bypasses the error formatter, so its body has no OpenAI shape.
 | The store of the gateway.
 | xref:developer/conversation-state.adoc#when-stored-state-is-gone[When stored state is gone], which lists the answers of the store.
 
-| On a managed Responses request, `500` with the message `response store is not available` or `Internal server error.`
-| The store of the gateway, which is not provisioned.
+| On a managed Responses request, `500` with the message `response store is not available`, `failed to fetch conversation`, `failed to fetch previous response`, or `Internal server error.`
+| The store of the gateway.
+It is not provisioned, or a read from it failed.
 | xref:developer/conversation-state.adoc#when-stored-state-is-gone[When stored state is gone], which lists the answers of the store.
 
 | An error envelope from a `/v1/conversations` endpoint, including `429` with the `code` `rate_limit_exceeded`
 | The `openai_conversations` filter.
 It serves these endpoints from the gateway store and never forwards them to a provider.
+Its `429` keeps the `Retry-After` and rate-limit headers of its limiter and adds the error envelope.
 | xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Endpoints the gateway serves from its store].
 
 | An error envelope that matches none of the rows above, for example `401` for a bad key
@@ -214,12 +217,13 @@ It serves these endpoints from the gateway store and never forwards them to a pr
 | Your key, the model access, and the quota, checked without printing the key.
 The upstream quickstart reads such an error as proof that the gateway reached the provider, which holds once the rows above are ruled out.
 On the OpenAI Responses to Chat Completions path, the translation keeps the provider's status but sets `type` and `code` to one value.
-That value is `server_error` for a provider `401`, `403`, or `5xx`.
+A provider code that is a valid Responses error code stays.
+Otherwise the value is `server_error` for a provider `401`, `403`, or `5xx`.
 |===
 
 On a managed Responses request, the `type` of an error envelope does not tell the layers apart.
 The loop and the store answer with `invalid_request_error` or `server_error`.
-The Responses to Chat Completions translation gives a provider `401`, `403`, or `5xx` the `type` `server_error` as well.
+The Responses to Chat Completions translation gives a provider `401`, `403`, or `5xx` the `type` `server_error` as well, unless the provider sent a valid Responses error code.
 The rows therefore match on the message and the status instead.
 An answer without an error envelope that matches no row goes to the platform administrator, together with the captured file.
 
