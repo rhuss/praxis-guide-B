@@ -319,8 +319,8 @@ The Praxis build documentation marks `basic_auth` deprecated, for development an
 
 The crate `praxis-proxy` builds the standalone `praxis` binary.
 Its defaults are `pingora`, `config-reload`, `admin-api`, and `policy-builtins`.
-`policy-builtins` turns on `policy-engine` and the experimental `policy-experimental-ratelimit`, so the standalone image contains both, and its startup warning names `policy-experimental-ratelimit`.
-Every other feature is off by default, and both standalone images leave it out.
+`policy-builtins` turns on `policy-engine`, the builtin policy plugins with the `policy-crypto-default` backend, and the experimental `policy-experimental-ratelimit`, so the standalone image contains them, and its startup warning names `policy-experimental-ratelimit`.
+Every other feature, such as `otel` or `policy-crypto-fips`, is off by default, and both standalone images leave it out.
 
 [cols="3,2,5,3"]
 |===
