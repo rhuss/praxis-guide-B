@@ -83,7 +83,7 @@ Both servers reject a top-level key that they do not know.
 | `clusters`
 | Cluster declarations for active health checks and startup key-permission checks, and on the standalone proxy for the `/api/stats` view of the admin API.
 A listener's data path builds its upstreams from the inline clusters of its `load_balancer` filter, never from these.
-On the gateway, some filters also reach top-level clusters by name, through outbound chains that the gateway generates, such as the MCP broker with `backend_sessions`.
+On the gateway, some filters, such as the MCP broker with `backend_sessions`, also reach top-level clusters by name, through outbound chains that the gateway generates.
 | Empty
 | xref:configurer/configuration-model.adoc#clusters[The configuration model]
 
