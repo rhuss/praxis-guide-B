@@ -385,3 +385,11 @@ rules:
       - '^\[WARNING\]'
       - '(?i)disposable by design'
       - 'previous_response_id'
+
+  # Task 44: developer/coding-harnesses
+  - glob: content/modules/ROOT/pages/developer/coding-harnesses.adoc
+    require:
+      - 'A10G'
+      - '55e32ba'
+      - '\{ai-experimental-image\}'
+      - '(?i)vllm'

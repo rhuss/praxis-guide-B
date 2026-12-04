@@ -1,0 +1,865 @@
+= Coding harnesses
+
+// Sources:
+// ai:docs/conformance/coding-harness-compatibility.md:3,5-8,10,14,18-28,32,36-45,49-59,63,65-71
+// ai:docs/developing/cli-vllm-through-praxis.md:3-18,34-35,51-66,68-98,100,102-117,127-132,143-144,184-185,189,194-208,262-270,286-288,295-300,306-307,319-326,328-330,365-366,388-393,401-405,446-466,476-501,505-531,538-562,564-571,589-597,599-606,610-611,613-617,629-639,643,645-693,696-721,725-746,779,783-785,815-817,881-893,895-900,905-941,945-1008,1012-1029,1041-1084,1105-1120,1136-1138
+// ai:docs/developing/gpu-nightly-suite.md:24-30,46-53,62-79,343-353
+// ai:docs/getting-started/choose-client-and-provider.md:20,27,57-58
+// ai:docs/getting-started/quickstart.md:13-15
+// ai:docs/filters/apis/openai_client_tool_compat.md:6,10
+// ai:docs/developing/release.md:138-142,247-249
+// ai:docs/features.md:123-125
+// ai:docs/architecture/response-store.md:95-96,104-106
+// ai:docs/guides/managed-responses.md:39-42
+// ai:docs/operations/store/schema-migration.md:12
+// ai:examples/configs/openshell/sandboxed-coding-clients.yaml:1-34,36-46,53-58,64-67,76-100,111-116,137-149,153-183
+// ai:examples/configs/openai/responses/client-tool-compat.yaml:2
+// ai:examples/configs/openai/responses/client-tool-compat-chat-completions.yaml:2,44
+// ai:examples/configs/openai/responses/codex-http-chat-translation.yaml:2
+// ai:examples/configs/anthropic/messages-to-openai-vllm.yaml:71
+// ai:Containerfile:126-136,150-152
+// ai:store-backends/src/sqlite.rs:113-114
+// ai:server/src/store_provision.rs:1129-1131,1138-1143
+// ai:server/src/server.rs:721-723
+// ai:tests/integration/fixtures/claude-code-cli/pin.toml:56-96,102-105
+// ai:tests/integration/tests/suite/claude_code_vllm.rs:236-247,410-429,1994-2001,2010-2015
+// praxis-ai-core:docs/filters/http/security/basic_auth.md:12,14,16
+// url:https://curl.se/docs/manpage.html
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+
+Codex, Claude Code, OpenCode, and pi are coding harnesses: command-line clients that change files in your workspace through a model and their own tools.
+This page runs all four through a Praxis AI gateway to a model that vLLM serves, the setup that upstream tests.
+It also states what upstream verified for each harness.
+You start vLLM on a GPU host, start one gateway for the four harnesses, and connect each harness with a check that it completes a turn.
+If your team already runs such a gateway, go to <<connect-the-harnesses>> and use its addresses.
+
+xref:developer/choose-api-path.adoc[Choose an API path] explains the native and translated paths that this page uses.
+
+== Which API each harness speaks
+
+Each harness speaks one client API.
+Codex and Claude Code reach vLLM on a native or a translated path, and OpenCode and pi on a native path:
+
+[cols="2,3,2,2,2"]
+|===
+| Harness | Client API | Gateway endpoint | vLLM endpoint, native | vLLM endpoint, translated
+
+| Codex
+| OpenAI Responses, over HTTP and SSE.
+| `/v1/responses`
+| `/v1/responses`
+| `/v1/chat/completions`
+
+| Claude Code
+| Anthropic Messages.
+| `/v1/messages`
+| `/v1/messages`
+| `/v1/chat/completions`
+
+| OpenCode
+| Chat Completions.
+| `/v1/chat/completions`
+| `/v1/chat/completions`
+| None.
+
+| pi
+| Chat Completions, through its `openai-completions` wire API.
+| `/v1/chat/completions`
+| `/v1/chat/completions`
+| None.
+|===
+
+Upstream's harness guide recommends a native path when vLLM serves the matching Responses or Anthropic-compatible API, and a translated path when the backend serves only Chat Completions.
+On the native Codex path, the gateway keeps `/v1/responses` end to end and lowers only the client-owned tool types that vLLM does not understand.
+The `openai_client_tool_compat` filter does the lowering for a function-only Responses backend.
+It turns rich client tool declarations into private `function` tools and restores the typed items on the way back.
+
+The Codex chains need the experimental features `openai-agentic-loop` and `store-sqlite`.
+They run on the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`, or on a source build with `--no-default-features --features standard,openai-all,store-sqlite`.
+The standard image rejects their filters at startup.
+For a container, upstream's harness guide runs every one of its examples on the experimental image, including the chains of the other three harnesses.
+
+== What upstream verified
+
+The upstream {ai-blob}/docs/conformance/coding-harness-compatibility.md[coding harness compatibility report] records which developer tasks Codex and Claude Code completed through Praxis on a self-hosted model.
+Its evidence is the upstream GPU nightly of November 25, 2026, which ran Codex CLI 0.170.0 and Claude Code 2.1.278 against vLLM on an NVIDIA A10G.
+The tested Praxis build is https://github.com/praxis-proxy/ai/tree/55e32bae0ed0f6e4b7e1a8cf38a8ad033be9ac19[`55e32ba`], a pre-release nightly build, not the {ai-version} release that this guide pins.
+Each result applies only to the client, route, configuration, and Praxis build on its card.
+
+[IMPORTANT]
+====
+The report does not cover the Praxis release build: it lists release and version drift among the outcomes that it leaves not validated.
+For a release, upstream points to the `support-report.md` attached to that release on the https://github.com/praxis-proxy/ai/releases[Praxis AI releases page].
+====
+
+The report records this setup:
+
+Hardware:: One EC2 `g5.xlarge` instance with an NVIDIA A10G GPU and 24 GiB of GPU memory.
+Model:: `Qwen/Qwen3-8B`, served as `qwen3-8b`, with no recorded weights revision.
+vLLM:: Version 0.32.0 with the `hermes` tool parser.
+The Codex scenarios used the `deepseek_r1` reasoning parser, and the Claude Code scenarios used `qwen3`.
+Codex:: A custom Responses provider over HTTP and SSE, full-access sandbox mode, and `web_search = "disabled"`.
+The edit scenarios selected the `gpt-5.5` tool catalog of Codex, so that the CLI exposes its grammar-based patch tool, and rewrote the inference model to Qwen3-8B.
+Gateway configurations:: For Codex, {ai-blob}/examples/configs/openai/responses/client-tool-compat.yaml[`client-tool-compat.yaml`] on the native route and {ai-blob}/examples/configs/openai/responses/client-tool-compat-chat-completions.yaml[`client-tool-compat-chat-completions.yaml`] on the translated route.
+For Claude Code, {ai-blob}/examples/configs/anthropic/messages-native-vllm.yaml[`messages-native-vllm.yaml`] and {ai-blob}/examples/configs/anthropic/messages-to-openai-vllm.yaml[`messages-to-openai-vllm.yaml`].
+The report links each file at the tested build, and the links here open the copies of the release.
+
+In the report, Supported means that the recorded configuration passed a real-client GPU or release-cluster scenario for the capability.
+Supported with limitations means that it passed within a stated boundary.
+Not validated means that the evidence leaves the outcome open.
+
+=== Codex CLI
+
+[cols="4,2,2"]
+|===
+| What the CLI did | Native Responses | Responses to Chat Completions
+
+| Start a session and receive a usable tool call
+| Supported.
+| Supported.
+
+| Apply a patch, send the tool result, and run a shell verifier
+| Supported.
+| Supported.
+
+| Return reasoning usage on an edit
+| Supported.
+| Not validated.
+
+| Trigger its own compaction, and keep sending requests afterwards
+| Supported.
+| Not validated.
+
+| Finish and verify the task after compaction
+| Not validated.
+| Not validated.
+
+| Replay the full history with `store: false`, and keep developer instructions across turns
+| Not validated.
+| Not validated.
+
+| Continue from stored state with `previous_response_id`
+| Not validated.
+| Not validated.
+
+| Call a developer-configured MCP server, or edit inside OpenShell
+| Not validated.
+| Not validated.
+
+| Send image input, or use WebSocket sessions
+| Not validated.
+| Not validated.
+|===
+
+Hosted web search from Codex is Supported on both routes, from a separate GPU run on November 26, 2026, with authenticated Tavily searches.
+For its search cases, the GPU suite adds the Tavily dispatcher and an agentic loop transition to the client-tool compatibility examples.
+
+=== Claude Code
+
+[cols="4,2,2"]
+|===
+| What the CLI did | Native Messages | Messages to Chat Completions
+
+| Complete the coding task in `acceptEdits` mode
+| Supported.
+| Supported.
+
+| Complete the coding task in auto mode
+| Supported.
+| Supported.
+
+| Finish a read-only planning turn
+| Supported.
+| Not validated.
+
+| Trigger its own compaction
+| Supported.
+| Not validated.
+
+| Call a tool, or complete the task, after compaction
+| Not validated.
+| Not validated.
+
+| Resolve its built-in WebSearch and deliver a usable answer
+| Not validated.
+| Supported with limitations.
+Qwen3-8B can omit the call or finish without a usable answer.
+
+| Enforce a total-token limit
+| Not validated.
+| Not validated.
+
+| Authenticate with bearer and `x-api-key` credentials
+| Not validated.
+| Not validated.
+
+| Handle provider beta headers
+| Not validated.
+| Not validated.
+|===
+
+On Qwen3-8B, the compaction scenarios of both harnesses may skip the file checks after compaction.
+The report also leaves these outcomes not validated for either harness: normal stream completion, failed and interrupted streams, usage accounting, oversized requests, guardrails and isolation, and release and version drift.
+xref:developer/streaming-errors.adoc[Streaming and errors] describes how a complete stream ends.
+The GPU run used the CLIs directly, and OpenShell deployment remains unvalidated.
+
+=== OpenCode and pi
+
+The compatibility report covers only Codex and Claude Code, and it points to the GPU suite inventory for the OpenCode and pi lanes.
+Upstream's harness guide states that its OpenCode steps are verified against OpenCode 1.19.3 for 1.x and 2.1.2 for 2.x.
+It states the same for its pi steps and pi 1.5.2.
+The GPU nightly suite runs acceptance jobs for pinned OpenCode 1.x and 2.x clients and a pinned pi client over native Chat Completions.
+Each job runs one text turn and one tool-call round trip.
+
+=== Hosted OpenAI and Anthropic backends
+
+The report and the harness guide run every harness against vLLM, so this guide has no upstream-verified setup for a hosted OpenAI or Anthropic backend.
+The sources state the following about such a backend:
+
+* The native Codex chain places `openai_client_tool_compat` because vLLM does not understand the client-owned tool types of Codex.
+The filter is meant for a function-only Responses backend, and its place in the pipeline turns it on.
+* A plain native Responses route forwards requests without local state, validation, or tool execution, and it runs on the standard image, as xref:developer/choose-api-path.adoc[Choose an API path] lists.
+* Native Messages forwarding to Anthropic runs on the standard image, with an `x-api-key` or a caller bearer.
+The report leaves the bearer and `x-api-key` forms of Claude Code not validated, as xref:developer/authenticate.adoc[Authenticate to the gateway] notes.
+
+== Before you start
+
+You need:
+
+* A Linux host with a GPU.
+Upstream's evidence comes from one NVIDIA A10G with 24 GiB, as <<what-upstream-verified>> describes, and the sources state no requirements for other GPUs.
+The gateway image is built for `linux/amd64`.
+* vLLM installed on that host.
+The report used vLLM 0.32.0.
+* Podman, `curl`, and `openssl`.
+* The harnesses that you connect.
+Upstream names the versions that it verified in <<what-upstream-verified>>.
+* A working directory that you are willing to let the model change.
+pi, for example, runs its tools without a permission prompt.
+
+== Serve the model with vLLM
+
+The harnesses drive long agentic turns with tool calls.
+vLLM therefore needs a tool-call parser, a reasoning setup that keeps thinking text out of the answers, and a context window that fits the prompt of each harness.
+These flags come from upstream's harness guide:
+
+[cols="2,4"]
+|===
+| Flag | Why
+
+| `--served-model-name qwen3-8b`
+| The harness configurations on this page use this name.
+They need the exact served name, without a slash.
+
+| `--max-model-len 32768`
+| The window is sized for Claude Code auto mode.
+Its safety classifier asks for about 2,112 output tokens on top of a large client prompt, which alone can exceed a 16K or 18K window.
+Qwen3-8B is natively 32,768 tokens, and a larger window needs `--rope-scaling`.
+
+| `--enable-auto-tool-choice` and `--tool-call-parser hermes`
+| The tool-call setup of the harness guide.
+The report's scenarios used the `hermes` tool parser.
+
+| `--reasoning-parser qwen3`
+| The parser matches the model family.
+It decides how vLLM splits a `<think>` block out of the completion into `reasoning_content`.
+
+| `--default-chat-template-kwargs '{"enable_thinking":false}'`
+| Turns Qwen3 thinking off in the chat template, so the model emits no `<think>` block on the agentic turns.
+
+| `--gpu-memory-utilization 0.97` and `--enforce-eager`
+| On an A10G, eager execution reclaims CUDA-graph memory.
+The utilization of 0.97 assumes a single-user development workload.
+
+| `--api-key`
+| vLLM requires this key, which the gateway injects on its way to vLLM.
+|===
+
+[WARNING]
+====
+Change the two reasoning flags only as a pair.
+With `--reasoning-parser deepseek_r1` and thinking on, Claude Code's plan mode looped endlessly and wrote reasoning text into the plan.
+The report's Codex scenarios ran with `deepseek_r1`, but upstream's harness guide serves the pair above, which its coding clients expect.
+====
+
+. Create a key for vLLM, and set the served model name.
++
+[source,bash]
+----
+export VLLM_API_KEY="$(openssl rand -hex 32)"
+export VLLM_MODEL=qwen3-8b
+----
+
+. Start vLLM on the GPU host.
++
+[source,bash]
+----
+vllm serve Qwen/Qwen3-8B \
+  --served-model-name qwen3-8b \
+  --max-model-len 32768 \
+  --enable-auto-tool-choice \
+  --tool-call-parser hermes \
+  --reasoning-parser qwen3 \
+  --default-chat-template-kwargs '{"enable_thinking":false}' \
+  --gpu-memory-utilization 0.97 \
+  --enforce-eager \
+  --api-key "$VLLM_API_KEY"
+----
++
+The gateway configuration below reaches vLLM at `127.0.0.1:8000`.
+The command keeps running, so continue in a second terminal on the same host, and set `VLLM_API_KEY` and `VLLM_MODEL` there to the same values.
++
+To run vLLM in a container instead, upstream's harness guide uses the `vllm/vllm-openai` image with the same flags, as {ai-blob}/docs/developing/cli-vllm-through-praxis.md#existing-or-local-vllm[Existing or local vLLM] shows.
+With Podman, it replaces `--gpus all` with `--device nvidia.com/gpu=all`.
+For reproducible behavior, it pins a released tag instead of `latest`, such as `v0.32.0`, the image of upstream's on-demand endpoint, and it avoids the `-cu129` variant.
+
+. Check that vLLM answers with your key.
+Repeat the command if it runs before vLLM is ready.
++
+Check: the command exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body -H "Authorization: Bearer $VLLM_API_KEY" http://127.0.0.1:8000/v1/models
+----
+// expect: exit 0
++
+A `401` means that the key differs from the one that vLLM started with.
+
+[#start-a-gateway-for-the-four-harnesses]
+== Start a gateway for the four harnesses
+
+The upstream example {ai-blob}/examples/configs/openshell/sandboxed-coding-clients.yaml[`sandboxed-coding-clients.yaml`] serves all four harnesses over their native paths from one gateway process.
+It sits under `openshell/` because upstream's sandbox guide reuses it, but nothing in it is specific to OpenShell.
+It combines two chains on two listeners:
+
+* Port 8080 runs the chain of `messages-native-vllm.yaml`, for Claude Code on `/v1/messages`, and for OpenCode and pi on `/v1/chat/completions`.
+* Port 8081 runs the chain of `client-tool-compat.yaml`, for Codex on `/v1/responses`.
+
+The report tested the two chains as separate files, not this combined file.
+
+Codex needs its own listener.
+Its rich client tools need `openai_client_tool_compat`, which needs `openai_stream_events`, which fails closed outside an `iterative_request_router` step.
+That router buffers a sub-request response unless a filter selects streaming, which the native Messages and Chat Completions paths do not.
+Routed through it, Claude Code, OpenCode, and pi would show nothing until each turn finished.
+
+The file keeps three credentials apart:
+
+* Each harness sends the gateway credential as `Authorization: Basic`, with the user name `gateway` and the password from `GATEWAY_AUTH_PASSWORD`.
+* `basic_auth` verifies that credential on both listeners and removes it.
+* `credential_injection` adds `VLLM_API_KEY` as a bearer token toward vLLM, so the key never reaches a harness.
+
+The gateway reads both variables from its own process environment when it builds the pipeline.
+`basic_auth` is deprecated and meant for development and testing, as xref:developer/authenticate.adoc[Authenticate to the gateway] explains.
+
+The example uses a relative SQLite path for the Codex store, and the steps change it.
+In the image, the gateway runs as the user `praxis` (UID 100) in the working directory `/etc/praxis`, which is root-owned.
+The relative path resolves against that directory, so the gateway cannot create its database there.
+The gateway opens the store at startup, and a failure there stops the process with `fatal: initial response-store provisioning failed:` and the cause.
+Upstream's harness guide describes a later failure instead: HTTP 500 with `unable to open database file` on the first request.
+The server code of this release stops at startup.
+The first step points `database_url` at `/var/lib/praxis`, the writable state directory that the image creates for the user `praxis`.
+
+[WARNING]
+====
+The Codex chain keeps Responses state at the gateway, in a SQLite store.
+It runs `state_owner` in `single_tenant` mode, a demo owner that the example says a shared gateway replaces with `trusted_headers`.
+The upstream {ai-blob}/docs/guides/managed-responses.md[managed Responses recipe], which composes gateway-managed state, describes itself as a single-owner loopback lab.
+It has no ingress authentication, and it warns against exposing it as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
+====
+
+. Download the example at the release that this guide pins.
+The `sed` expressions bind both listeners to `127.0.0.1` and point the store at `/var/lib/praxis`.
++
+[source,bash,subs="attributes+"]
+----
+curl -fsSL https://raw.githubusercontent.com/praxis-proxy/ai/{ai-commit}/examples/configs/openshell/sandboxed-coding-clients.yaml \
+  | sed -e 's/"0\.0\.0\.0:/"127.0.0.1:/' \
+        -e 's#sqlite://responses\.db#sqlite:///var/lib/praxis/responses.db#' \
+  > praxis-harness.yaml
+----
++
+The example binds `0.0.0.0` for sandboxed clients, and upstream says to bind `127.0.0.1` when every client runs on the gateway host.
++
+Check: the listeners use `127.0.0.1`, and the store uses the absolute path.
++
+[source,bash]
+----
+grep -E 'address:|database_url:' praxis-harness.yaml
+----
+// expect: contains "127.0.0.1:8081" and contains "sqlite:///var/lib/praxis/responses.db" and not-contains "0.0.0.0"
+
+. Set the gateway password, and set `VLLM_API_KEY` and `VLLM_MODEL` to the values that vLLM uses.
+Skip the last two lines in the terminal where you set them before.
++
+[source,bash]
+----
+export GATEWAY_AUTH_PASSWORD="$(openssl rand -hex 24)"
+export VLLM_API_KEY='<vllm-api-key>'
+export VLLM_MODEL=qwen3-8b
+----
+
+. Validate the file with the experimental image.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -e VLLM_API_KEY -e GATEWAY_AUTH_PASSWORD \
+  -v "$PWD/praxis-harness.yaml:/etc/praxis/praxis.yaml:ro,z" \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  --validate -c /etc/praxis/praxis.yaml
+----
+// expect: exit 0
++
+On the standard image, the same file fails with an unknown filter type error, because the Codex chain needs the experimental filters.
+
+. Start the gateway with host networking.
++
+[source,bash,subs="attributes+"]
+----
+podman run -d --name praxis-harness --platform linux/amd64 \
+  --network host \
+  -e VLLM_API_KEY -e GATEWAY_AUTH_PASSWORD \
+  -v "$PWD/praxis-harness.yaml:/etc/praxis/praxis.yaml:ro,z" \
+  ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
+  -c /etc/praxis/praxis.yaml
+----
++
+* With `--network host`, `127.0.0.1` inside the container is the loopback address of the host, for the listeners and for the vLLM endpoint `127.0.0.1:8000`.
+The file therefore needs no further edits.
+* `-e` passes the two variables from your shell into the container.
+* The mount option `z` relabels the file for SELinux hosts such as Fedora and RHEL.
+* Without a volume, the database lives in the writable layer of the container and goes away with it, which suits a test loop.
+xref:admin/persistence.adoc[Persistence and recovery] keeps a SQLite store on a volume.
+
+. Check that the store is provisioned.
+Repeat the command if it runs before startup finishes.
++
+Check: the log contains the provisioning line.
++
+[source,bash]
+----
+podman logs praxis-harness 2>&1 | grep 'persisted-state stores provisioned'
+----
+// expect: contains "all persisted-state stores provisioned"
++
+If the container has stopped instead, its log ends with `fatal: initial response-store provisioning failed:` and the cause.
+
+. Check the listener that Claude Code, OpenCode, and pi use.
++
+Check: the gateway accepts the Basic credential and forwards the request to vLLM with the injected key.
++
+[source,bash]
+----
+curl --fail-with-body -u "gateway:$GATEWAY_AUTH_PASSWORD" http://127.0.0.1:8080/v1/models
+----
+// expect: exit 0
++
+`-u` sends the user name and password as `Authorization: Basic`.
+The chain releases this bodyless request without a Messages body check and routes `/v1/models` to vLLM.
+A `401` with `WWW-Authenticate: Basic` comes from `basic_auth` of the gateway, and it means that the password does not match.
+A `401` from vLLM means that `VLLM_API_KEY` differs from the key that vLLM started with.
+
+=== Translated routes
+
+The combined file uses native paths only.
+For a vLLM server without `/v1/responses` or `/v1/messages`, the report's translated routes ran `client-tool-compat-chat-completions.yaml` for Codex and `messages-to-openai-vllm.yaml` for Claude Code.
+Each of those files is a gateway of its own on `127.0.0.1:8080`.
+Upstream's harness guide names {ai-blob}/examples/configs/openai/responses/codex-http-chat-translation.yaml[`codex-http-chat-translation.yaml`] for translated Codex instead, a file that needs only the `openai-responses` feature.
+
+The Messages to Chat Completions route strips or folds the thinking, prompt-caching, and mid-conversation `system` features that Claude Code sends.
+It reports each loss instead of rejecting the request.
+Claude Code startup probes may call `/v1/messages/count_tokens`, which the translated path can answer with `404`, and Claude Code degrades gracefully.
+xref:configurer/route-ai.adoc[Route model traffic] describes the translation, and xref:developer/choose-api-path.adoc#read-the-translation-matrix[Read the translation matrix for your path] lists its gap cells.
+
+[#connect-the-harnesses]
+== Connect the harnesses
+
+Each harness sends the gateway credential, and none of them needs `VLLM_API_KEY`.
+The harness configurations read the credential from one of two variables.
+Set both in the shell where you set `GATEWAY_AUTH_PASSWORD`, and start the harnesses from that shell:
+
+[source,bash]
+----
+export PRAXIS_GATEWAY_BASIC_TOKEN="$(printf 'gateway:%s' "$GATEWAY_AUTH_PASSWORD" | base64)"
+export PRAXIS_GATEWAY_AUTH="Basic $PRAXIS_GATEWAY_BASIC_TOKEN"
+----
+
+`PRAXIS_GATEWAY_BASIC_TOKEN` holds the base64 encoding of `gateway:<password>`, and `PRAXIS_GATEWAY_AUTH` holds the complete header value.
+
+[#connect-codex]
+=== Codex
+
+Codex reaches the gateway on port 8081 with a custom Responses provider.
+
+[WARNING]
+====
+Codex 0.162 and newer send provider requests from a long-lived `app-server` daemon under `$CODEX_HOME/app-server-daemon/`.
+The daemon keeps the environment of the shell that first started it, so a credential that you export in a new shell does not reach a running daemon.
+The symptom is a `401` from the gateway while `curl` from the same shell succeeds.
+Kill the daemon, confirm that nothing survived, and start Codex again from a shell with the credential exported:
+
+[source,bash]
+----
+kill "$(jq -r .pid "$CODEX_HOME/app-server-daemon/daemon.pid")"
+kill "$(jq -r .pid "$CODEX_HOME/app-server-daemon/daemon-updater.pid")"
+pgrep -af app-server
+----
+
+A Codex upgrade does not restart the daemon either.
+====
+
+. Create an isolated Codex home with a provider that sends the gateway credential.
++
+[source,bash]
+----
+export CODEX_HOME="$(mktemp -d)"
+cat > "$CODEX_HOME/config.toml" <<EOF
+model = "$VLLM_MODEL"
+model_provider = "praxis"
+web_search = "disabled"
+
+[model_providers.praxis]
+name = "Local Praxis"
+base_url = "http://127.0.0.1:8081/v1"
+wire_api = "responses"
+env_http_headers = { Authorization = "PRAXIS_GATEWAY_AUTH" }
+EOF
+----
++
+* The provider has no `env_key`, because Codex appends the `env_key` bearer as a second `Authorization` header.
+* With no `env_key`, no `experimental_bearer_token`, and `requires_openai_auth` at its default, Codex adds no authentication headers of its own.
+* The isolated `CODEX_HOME` matters, because a logged-in Codex home would supply ambient credentials to this provider.
+
+. Ask Codex to create a file, and check that it exists.
++
+Check: the file `praxis-vllm-check.txt` exists.
++
+[source,bash]
+----
+codex exec --skip-git-repo-check \
+  "Inspect this directory, create praxis-vllm-check.txt, then summarize the change."
+test -f praxis-vllm-check.txt
+----
+// expect: exit 0
++
+For an interactive session, run `codex` from the same shell.
+
+[NOTE]
+====
+This configuration names the served model directly, as upstream's harness guide does.
+The report's edit scenarios selected the `gpt-5.5` model metadata of Codex instead and rewrote the model field of each request to the vLLM model.
+That metadata exposes the grammar-based `apply_patch` tool of Codex.
+====
+
+=== Claude Code
+
+Claude Code reaches the gateway on port 8080 and sends Anthropic Messages to the served model.
+
+. Point Claude Code at the gateway and the served model.
++
+[source,bash]
+----
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8080
+export ANTHROPIC_API_KEY=local-claude-client-key
+export ANTHROPIC_CUSTOM_HEADERS="Authorization: $PRAXIS_GATEWAY_AUTH"
+export ANTHROPIC_MODEL="$VLLM_MODEL"
+export ANTHROPIC_DEFAULT_MODEL="$VLLM_MODEL"
+export ANTHROPIC_DEFAULT_OPUS_MODEL="$VLLM_MODEL"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="$VLLM_MODEL"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="$VLLM_MODEL"
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export CLAUDE_CODE_MAX_OUTPUT_TOKENS=8192
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768
+export CLAUDE_CODE_AUTO_MODE_SERVER=0
+----
++
+* `ANTHROPIC_API_KEY` is a placeholder.
+The `headers` filter of the gateway removes `x-api-key` from every request.
+* `ANTHROPIC_CUSTOM_HEADERS` carries the gateway credential.
+* `CLAUDE_CODE_MAX_CONTEXT_TOKENS` tells Claude Code the real window of the served model, so that it compacts before vLLM rejects the prompt.
+Without it, Claude Code assumes a window for the unrecognized model name and compacts too late.
+Once the prompt passes `--max-model-len`, every request then fails with HTTP 400.
+* `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is optional and keeps the output budget of each turn predictable.
+* `CLAUDE_CODE_AUTO_MODE_SERVER=0` is required for auto mode.
+Praxis and vLLM do not implement Anthropic's server-side classifier protocol, so Claude Code sends the classifier requests through the gateway as model inference.
+
+. Ask Claude Code to edit a file, and check the result.
+The flags follow upstream's Claude Code acceptance test.
+`-p` runs one prompt without the interactive interface, `--strict-mcp-config` leaves out globally configured MCP servers, and `--tools` limits the built-in tools.
+Fewer tools keep unrelated tool schemas out of the 32,768-token window.
++
+Check: the file contains `READY`.
++
+[source,bash]
+----
+printf 'PLACEHOLDER\n' > praxis-vllm-check.txt
+claude -p "Edit praxis-vllm-check.txt: replace the exact text PLACEHOLDER with READY." \
+  --model "$VLLM_MODEL" --strict-mcp-config --tools Read,Edit --max-turns 8 \
+  --permission-mode acceptEdits --allowedTools Read Edit
+grep -q READY praxis-vllm-check.txt
+----
+// expect: exit 0
++
+`acceptEdits` is the deterministic permission mode of upstream's tests, and `--allowedTools` approves the two tools in advance.
+
+. For interactive work, start Claude Code.
+Add `--permission-mode auto` for auto mode.
++
+[source,bash]
+----
+claude --model "$VLLM_MODEL"
+----
+
+=== OpenCode
+
+OpenCode 1.x and 2.x ship as different npm packages, `opencode-ai` for 1.x and `@opencode/cli` for 2.x, with different configuration schemas.
+`opencode --version` prints a bare version such as `1.19.6` on 1.x and `opencode v2.1.2` on 2.x.
+Both use the listener on port 8080, and the gateway side is the same for both.
+
+==== OpenCode 1.x
+
+[CAUTION]
+====
+The header follows `baseURL` wherever configuration sends it.
+OpenCode merges the global configuration ahead of the project's, so a project that overrides only `baseURL` sends the gateway credential to its own host.
+If you open projects that you do not fully trust, put the provider in each trusted project's own `opencode.jsonc` instead of the global file.
+Then do not export `PRAXIS_GATEWAY_AUTH` in the shell that launches OpenCode in an untrusted project.
+====
+
+. Add the `praxis` provider to `~/.config/opencode/opencode.jsonc`, and merge it with any existing settings.
++
+[source,json]
+----
+{
+  "$schema": "https://opencode.ai/config.json",
+  "small_model": "praxis/qwen3-8b",
+  "provider": {
+    "praxis": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Praxis",
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "headers": {
+          "Authorization": "{env:PRAXIS_GATEWAY_AUTH}"
+        }
+      },
+      "models": {
+        "qwen3-8b": {
+          "name": "Qwen3 8B",
+          "limit": { "context": 32768, "output": 8192 }
+        }
+      }
+    }
+  }
+}
+----
++
+* Match the model name and its limits to your vLLM server.
+* `small_model` keeps background traffic, such as session titles, on the served model.
+Otherwise it may resolve to a model that vLLM does not serve and fail with a 404.
+* `options.headers` puts the gateway credential on every request.
+`options.apiKey` would send it as `Authorization: Bearer`, which `basic_auth` rejects with `401`.
+* The published OpenCode schema does not declare `headers` under the provider options.
+Upstream verified the key against OpenCode 1.19.3, but it is runtime behavior, not a documented contract.
+
+. Run one turn without the interactive interface, and check that it completes.
+If OpenCode is running, restart it after the configuration change.
++
+Check: the JSON events of the turn end with `step_finish`.
++
+[source,bash]
+----
+opencode run --model "praxis/$VLLM_MODEL" --format json -- "Reply with the word READY." < /dev/null
+----
+// expect: contains "step_finish"
++
+With stdin open, `opencode run` blocks before it sends any request, so the command reads stdin from `/dev/null`.
+On `run`, `-p` is the password of the OpenCode server, so the prompt follows `--`.
+
+==== OpenCode 2.x
+
+. Add the `praxis` provider to `~/.config/opencode/opencode.jsonc`, and merge it with any existing settings.
++
+[source,json]
+----
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "praxis": {
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "name": "Praxis",
+      "settings": { "baseURL": "http://127.0.0.1:8080/v1" },
+      "headers": { "Authorization": "Basic {env:PRAXIS_GATEWAY_BASIC_TOKEN}" },
+      "models": {
+        "qwen3-8b": {
+          "name": "Qwen3 8B",
+          "limit": { "context": 32768, "output": 8192 }
+        }
+      }
+    }
+  }
+}
+----
++
+* 2.x renames `provider` to `providers` and `npm` to `package` with an `aisdk:` prefix, and it moves `baseURL` to `settings.baseURL`.
+* 2.x ignores unknown keys, so a misspelling such as `setting` silently drops the `baseURL`.
+* If `PRAXIS_GATEWAY_BASIC_TOKEN` is unset, OpenCode substitutes an empty string, and the gateway answers `401`.
+* This `headers` map sends the token wherever `baseURL` points.
+For interactive use, upstream prefers a plugin that refuses to send anything when a project points `baseURL` at another host, as {ai-blob}/docs/developing/cli-vllm-through-praxis.md#opencode-2x[OpenCode 2.x] shows.
+Do not install the plugin together with this map.
+
+. Run one turn without the interactive interface, and check that the gateway accepted it.
++
+Check: the command exits with code 0, and the output has no `provider.auth` error, which is how a gateway `401` appears.
++
+[source,bash]
+----
+opencode run --standalone --model "praxis/$VLLM_MODEL" --format json "Reply with the word READY." < /dev/null
+----
+// expect: exit 0 and not-contains "provider.auth"
++
+* `--standalone` runs a private server that exits with the command.
+Without it, `opencode run` uses a shared background server that outlives the command.
+* In 2.x, do not put `--` before the prompt, because 2.1.2 then sends the prompt twice.
+
+=== pi
+
+Upstream's harness guide verifies its pi steps against pi 1.5.2.
+Install that version from the https://github.com/earendil-works/pi/releases/tag/v1.5.2[upstream release], or with `npm install -g @earendil-works/pi-coding-agent@1.5.2` (Node 22.19 or later).
+pi reaches the gateway through its `openai-completions` wire API, on the same `/v1/chat/completions` route that OpenCode uses.
+
+[CAUTION]
+====
+pi sends the token wherever `baseUrl` points and has no destination check, so keep `models.json` pointed at your gateway.
+Its four tools, `read`, `bash`, `edit`, and `write`, run without a permission prompt, also in `--print` mode.
+====
+
+. Create `~/.pi/agent/models.json`, or merge the `praxis` provider into yours.
++
+[source,json]
+----
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "praxis": {
+      "name": "Praxis",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "api": "openai-completions",
+      "apiKey": "local-pi-client-key",
+      "headers": { "Authorization": "Basic ${PRAXIS_GATEWAY_BASIC_TOKEN}" },
+      "models": [
+        { "id": "qwen3-8b", "name": "Qwen3 8B", "contextWindow": 32768, "maxTokens": 8192 }
+      ]
+    }
+  }
+}
+----
++
+* Match `id`, `contextWindow`, and `maxTokens` to your vLLM server.
+* `apiKey` is a placeholder, but it must be set.
+The configured `Authorization` header replaces the bearer key that pi would send, so the placeholder never leaves the client.
+* pi resolves the token at request time, and when the variable is unset, it sends nothing.
+* With `reasoning` at its default of `false`, pi sends no reasoning fields, and the vLLM flags keep Qwen3 thinking off.
+
+. Run one turn without the interactive interface, and check that it completes.
++
+Check: the command exits with code 0.
++
+[source,bash]
+----
+pi --print --mode text --offline --no-session --model "praxis/$VLLM_MODEL" -- "Reply with the word READY." < /dev/null
+----
+// expect: exit 0
++
+* In `--mode text`, a gateway `401` or an unresolved header makes pi exit with code 1.
+In `--mode json`, a failed turn still exits with code 0 and shows the failure only in the stop reason of its last `message_end` event.
+* With stdin open, `pi --print` waits for the end of input and sends nothing.
+* `--offline` turns off the network operations of pi at startup.
+
+== When a harness fails
+
+[cols="2,3"]
+|===
+| Symptom | Cause and fix
+
+| The gateway container exits at start with `fatal: initial response-store provisioning failed:`
+| The gateway could not open its store, for example because `database_url` points at a path that the user `praxis` cannot write.
+Point it at `/var/lib/praxis`.
+
+| `401` from the gateway for Claude Code, OpenCode, or pi
+| The Basic credential does not match the `GATEWAY_AUTH_PASSWORD` of the gateway process.
+Set the two credential variables again in the shell that holds the password.
+
+| `401` from vLLM
+| `VLLM_API_KEY` in the gateway container differs from the key that vLLM started with.
+
+| `401` from the gateway for Codex
+| `env_key` is still set next to `env_http_headers`, so the request carries two `Authorization` headers, or a logged-in `CODEX_HOME` supplies credentials.
+Remove `env_key`, and use a new `CODEX_HOME` from `mktemp -d`.
+
+| `401` for Codex while `curl` from the same shell succeeds
+| The `app-server` daemon of Codex is stale.
+Kill it as <<connect-codex>> shows.
+
+| OpenCode gets a bare `401` on every turn
+| The credential variable of its configuration was not exported in the shell that launched OpenCode.
+Export it, and restart OpenCode.
+
+| OpenCode reaches `api.openai.com`, or asks for `OPENAI_API_KEY`
+| OpenCode did not apply the provider options.
+Confirm the resolved `baseURL` with `--print-logs --log-level DEBUG`, and pin a known-good version.
+
+| `opencode run` or `pi --print` hangs, and nothing reaches the gateway
+| stdin is still open.
+Redirect it from `/dev/null`.
+
+| pi reports `No API key found for praxis.`
+| `apiKey` is missing.
+Set the placeholder from the pi configuration.
+
+| pi reports `Failed to resolve provider "praxis" header "Authorization"`
+| `PRAXIS_GATEWAY_BASIC_TOKEN` is not exported in the shell that launches pi.
+
+| The model is not found
+| The harness uses another name than the served one.
+Use the exact served name without a slash, normally `qwen3-8b`.
+
+| `400` with `maximum context length is 32768 tokens`
+| The prompt exceeds the window, or `max_tokens` alone exceeds `--max-model-len`.
+On the first turn of Claude Code, with an input count near 28,000, its startup prompt fills most of the window.
+Run `/context` for the breakdown, start Claude Code with `--strict-mcp-config`, disable unneeded plugins with `/plugin`, and work in a directory with a small `CLAUDE.md` or none.
+
+| Claude Code never finishes a turn, or reasoning text shows up in its answer or plan
+| vLLM emits thinking that the client should not see.
+Serve Qwen3 with `--reasoning-parser qwen3` and thinking off, and restart vLLM.
+|===
+
+== Clean up
+
+Remove the gateway container, which also removes its SQLite store, and the files of the checks.
+Then stop vLLM in its terminal.
+
+[source,bash]
+----
+podman rm -f praxis-harness
+rm -rf "$CODEX_HOME"
+rm -f praxis-harness.yaml praxis-vllm-check.txt
+----
+
+== Where next
+
+* xref:developer/choose-api-path.adoc[Choose an API path] lists the native, translated, and managed paths and the image that each one needs.
+* xref:developer/tools-and-agents.adoc[Tools and agents] explains who executes a tool on each path.
+* xref:developer/streaming-errors.adoc[Streaming and errors] shows how a stream ends and how errors reach your client.
+* xref:developer/authenticate.adoc[Authenticate to the gateway] tells a gateway refusal from a provider refusal.
+* xref:developer/first-request.adoc[Send your first AI request] sends a request through the standard image.
+* xref:configurer/state-tools.adoc[State and tool exchanges] composes the managed pipeline that the Codex chain builds on.
+* xref:admin/persistence.adoc[Persistence and recovery] keeps the SQLite store on a volume.
+
+Further pages continue from here:
+
+* Troubleshoot a failing request works from a status code to the failing layer.
