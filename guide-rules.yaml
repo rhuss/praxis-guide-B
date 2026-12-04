@@ -347,3 +347,12 @@ rules:
       - '(?i)native'
     forbid:
       - 'http-passthrough\.yaml'
+
+  # Task 39: developer/first-request
+  - glob: content/modules/ROOT/pages/developer/first-request.adoc
+    require:
+      - '^Check:'
+      - 'podman run'
+      - 'ghcr\.io/praxis-proxy/ai:\{ai-version\}'
+      - 'access_log'
+      - '/v1/responses'

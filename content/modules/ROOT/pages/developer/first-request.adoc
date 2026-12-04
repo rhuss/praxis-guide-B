@@ -1,0 +1,375 @@
+= Send your first AI request
+
+// Sources:
+// ai:docs/getting-started/quickstart.md:3-4,10-17,19-22,28-53,78-87,93-108,110-122,126-130
+// ai:docs/getting-started/build-from-source.md:120-143,177-189
+// ai:docs/filters/core/ai_operation.md:6
+// ai:apis/src/operation_classifier/mod.rs:232-256
+// ai:apis/src/openai/error_response_formatter.rs:4-56
+// ai:docs/developing/cli-vllm-through-praxis.md:1095-1101
+// ai:docs/conformance/translation-matrix.md:37-39,87
+// ai:docs/conformance/specs/openai-openapi.yaml:72344-72366,72415-72418,72465-72478
+// ai:docs/architecture/responses-retained-payload.md:1-8,233-238
+// ai:docs/developing/release.md:135-142
+// ai:server/src/watcher.rs:4-7,172-213
+// ai:server/src/reload.rs:133-144,184-188
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:323-342,429-447
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:25-30,55-79,200-219,336-360
+// praxis-ai-core:docs/operating/observability.md:459-487,517-520
+// praxis-ai-core:crates/filter/src/builtins/http/observability/access_log/mod.rs:1509-1525
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/logging_util.rs:4-11,22-24
+// praxis-ai-core:crates/filter/src/builtins/http/observability/request_id.rs:23-27,36-40,51,174-195,209-230,243-253
+// praxis-ai-core:crates/filter/src/registry.rs:570-576,612-617
+// url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
+// url:https://curl.se/docs/manpage.html
+// url:https://docs.astral.sh/uv/guides/scripts/
+
+Your application reaches its models through the Praxis AI gateway instead of calling the provider directly.
+This tutorial sends one OpenAI Responses request through a running gateway to OpenAI.
+You read the status and body that come back, tell a provider error from a gateway error, and find the record that the gateway logged for the request.
+At the end, an OpenAI SDK client sends the same request from Python.
+Praxis AI is alpha software.
+
+The gateway is the one from xref:admin/deploy-gateway.adoc[Deploy the AI gateway], which publishes its proxy port on `127.0.0.1:8080` of the host that runs it.
+xref:developer/choose-api-path.adoc[Choose an API path] explains why this request takes the native Responses path on the standard image.
+
+== Before you start
+
+You need:
+
+* The gateway of the deploy page, running in the container `praxis-ai` from the standard image `ghcr.io/praxis-proxy/ai:{ai-version}`, with its configuration file in the directory `praxis-ai-config` of your working directory.
+* Podman on the same host.
+The image is built for `linux/amd64`.
+On other hosts, your container runtime needs AMD64 emulation, and every command keeps `--platform linux/amd64`.
+* `curl`.
+* Outbound DNS and HTTPS from the container to `api.openai.com`.
+* An OpenAI API key and access to the model that you request.
+
+== What the gateway does with your request
+
+The configuration of the deploy page runs one filter chain, `openai`, for every request on the proxy port.
+Its `ai_operation` filter classifies the AI operation from the request head.
+The chain then routes every path under `/v1` to the cluster `openai_backend`, sets the `Host` header to `api.openai.com`, and forwards the request over TLS to `api.openai.com:443`.
+The gateway forwards your `Authorization` header to OpenAI and holds no credentials of its own here.
+
+This pipeline classifies and forwards native Responses traffic.
+It adds no conversation storage, tool execution, guardrails, or client authentication.
+The same route forwards `/v1/chat/completions` unchanged.
+The standard image compiles the default `full` feature set, which leaves out the experimental managed Responses, agentic loops, and stores.
+
+One more effect of `ai_operation` matters when a request fails.
+For an OpenAI request, the filter installs the OpenAI error formatter, so the gateway returns its own failures in the same `{"error": {...}}` envelope that OpenAI uses.
+<<read-the-response>> shows how to tell the two apart.
+
+== Log each request at the gateway
+
+The configuration of the deploy page has no `access_log` filter, so the gateway writes no access record for your request.
+The `access_log` filter writes one structured record for each completed request.
+The `request_id` filter gives each request a correlation ID, which the record carries, and the upstream example places it before `access_log`.
+Both filters are in the standard image.
+
+The gateway watches its configuration file and reloads its filter chains on each valid change.
+These steps follow the gateway procedure of xref:admin/config-lifecycle.adoc[Configuration lifecycle]: you validate a candidate file outside the watched directory and then rename it over the watched file.
+
+. Check whether the chain already has both filters.
++
+[source,bash]
+----
+grep -nE 'filter: (request_id|access_log)' praxis-ai-config/praxis-ai.yaml
+----
++
+If the command prints a line for each filter, for example because xref:admin/health-observability.adoc[Health and observability] added them, continue with <<send-the-request>>.
+
+. Copy the configuration to a candidate file next to the configuration directory, and make the copy writable for you.
++
+[source,bash]
+----
+cp -p praxis-ai-config/praxis-ai.yaml praxis-ai-candidate.yaml
+chmod u+w praxis-ai-candidate.yaml
+----
+
+. Write the new configuration into the candidate file.
++
+[source,bash]
+----
+cat > praxis-ai-candidate.yaml <<'EOF'
+admin:
+  metrics_address: "127.0.0.1:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains: [openai]
+
+filter_chains:
+  - name: openai
+    filters:
+      - filter: request_id
+      - filter: access_log
+      - filter: ai_operation
+      - filter: router
+        routes:
+          - path_prefix: "/v1"
+            cluster: openai_backend
+      - filter: headers
+        request_set:
+          - name: Host
+            value: api.openai.com
+      - filter: load_balancer
+        clusters:
+          - name: openai_backend
+            endpoints:
+              - "api.openai.com:443"
+            tls:
+              sni: "api.openai.com"
+EOF
+----
++
+This is the configuration of the deploy page with `request_id` and `access_log` added at the start of the chain.
+If your configuration differs, add the two filter lines at the start of your own chain instead.
+
+. Validate the candidate with the image that the gateway runs.
+The mount option `z` gives the file a shared SELinux label, so that the running gateway can read it after the rename.
+Validation exits with code 0 and does not start a gateway.
++
+Check: the command exits with code 0.
++
+[source,bash,subs="attributes+"]
+----
+podman run --rm --platform linux/amd64 \
+  -v "$PWD/praxis-ai-candidate.yaml:/etc/praxis/praxis-ai.yaml:ro,z" \
+  ghcr.io/praxis-proxy/ai:{ai-version} \
+  --validate -c /etc/praxis/praxis-ai.yaml
+----
+// expect: exit 0
+
+. Note the time, and rename the candidate over the watched file.
++
+[source,bash]
+----
+since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mv praxis-ai-candidate.yaml praxis-ai-config/praxis-ai.yaml
+----
+
+. Read the log lines that the reload wrote since that time.
+Repeat the command if it prints nothing at first.
++
+Check: the log shows a completed reload.
++
+[source,bash]
+----
+podman logs --since "$since" praxis-ai 2>&1 | grep -E 'config reload|failed to read config file|restart'
+----
+// expect: contains "config reload complete"
++
+A `config reload failed` or `failed to read config file for reload` line means that the gateway rejected the file and keeps its previous configuration.
+Configuration lifecycle covers that case.
+
+[#send-the-request]
+== Send the request
+
+The request is the one from the upstream quickstart, with one header added.
+`X-Request-ID` carries an ID of your choice, which the log record repeats.
+`request_id` keeps a client-supplied ID of up to 128 ASCII letters, digits, `-`, `_`, `.`, and `:`, and forwards it to the backend.
+
+. Set your key and a model that your account can use, in place of `<your-openai-api-key>` and `<model-available-to-your-account>`:
++
+[source,bash]
+----
+export OPENAI_API_KEY='<your-openai-api-key>'
+export OPENAI_MODEL='<model-available-to-your-account>'
+----
+
+. Send the request.
+`--fail-with-body` makes `curl` print the response body and exit with code 22 when the status is 400 or greater.
++
+Check: OpenAI answers with status 200 and a Responses object, so `curl` exits with code 0.
++
+[source,bash]
+----
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -H "X-Request-ID: first-request-1" \
+  -d "{\"model\": \"$OPENAI_MODEL\", \"input\": \"Hello\"}"
+----
+// expect: exit 0 and matches /"object": *"response"/
+
+[#read-the-response]
+== Read the response
+
+A successful request returns status 200 and a Responses object from OpenAI.
+In that object, `object` is always `response`, and `id` identifies the response.
+`status` reports the state of the generation, such as `completed`.
+`output` is the array of content items that the model generated.
+The OpenAI Python and JavaScript SDKs add the property `output_text`, which joins the text of all `output_text` items in `output`.
+
+An error in the `{"error": {...}}` envelope does not prove that the request reached OpenAI, because the gateway formats its own failures the same way on this chain.
+Repeat a failed request with `-i`, which adds the status line and the response headers to the output:
+
+[source,bash]
+----
+curl -i http://127.0.0.1:8080/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -H "X-Request-ID: first-request-2" \
+  -d "{\"model\": \"$OPENAI_MODEL\", \"input\": \"Hello\"}"
+----
+
+Then match the response against these rows, from the top:
+
+[cols="2,2,3"]
+|===
+| What you see | Who answered | What to check
+
+| An `X-Policy-Violation` header
+| The `policy` filter of the gateway.
+The header carries the violation code.
+| The violation code in the header, which names the rule that fired.
+The chain of the deploy page has no `policy` filter, so this row applies once a configurer adds one.
+By default, an inference denial of that filter carries an OpenAI-shaped body with the `type` `policy_violation`, and the policy can override its status, body, and headers.
+When that filter rejects a missing, invalid, or wrong-audience JWT, it returns `401` with `WWW-Authenticate: Bearer`.
+
+| An error whose `code` is `internal_proxy_error` or starts with `upstream_`, such as `upstream_connect_refused` or `upstream_tls_failure`
+| The gateway.
+It failed on the way to OpenAI or inside the proxy, and answers with status 500, 502, or 504 and the `type` `server_error`.
+| DNS, outbound HTTPS, CA trust, and the cluster, `Host` header, and TLS SNI of the route.
+Do not turn off TLS verification to get around a configuration error.
+
+| Status `413` with the body `{"error":"request body too large"}`
+| The body size limit of the gateway.
+This rejection bypasses the error formatter.
+| The size of your request body.
+
+| An RFC 9457 `application/problem+json` body
+| The gateway, on a chain without an error formatter for your API.
+| The chain of your route.
+On the deploy page's chain, `ai_operation` installs the formatter for OpenAI requests.
+
+| Another error in the `{"error": {...}}` envelope, for example `401` for a bad key
+| OpenAI.
+The request reached the provider.
+| Your key, the model access, and the quota.
+|===
+
+When the connection to port 8080 is refused, no HTTP response arrives.
+Check that the gateway runs and that its startup log shows no configuration error.
+
+On the managed Responses paths of the experimental image, the agentic loop adds errors of its own.
+An exhausted payload budget can end in a Responses-formatted `413` or `502` from the gateway.
+
+== Read the record of the request
+
+The access record shows how the gateway handled the request, including the cluster it chose, the upstream address it connected to, and the status it returned.
+
+. Read the record by its request ID.
++
+Check: the log contains an access record with the path `/v1/responses` and the cluster `openai_backend`.
++
+[source,bash]
+----
+podman logs praxis-ai 2>&1 | grep first-request-1
+----
+// expect: contains "access" and contains "/v1/responses" and contains "openai_backend"
+
+The record is an `INFO` event with the message `access` and these fields:
+
+[cols="1,3"]
+|===
+| Field | Content
+
+| `method`
+| The HTTP method, `POST` for this request.
+
+| `path`
+| The sanitized request path, `/v1/responses` for this request.
+
+| `client_ip`
+| The client IP address.
+
+| `status`
+| The response status code.
+
+| `duration_ms`
+| The request duration in milliseconds.
+
+| `cluster`
+| The upstream cluster name, `openai_backend` for this request, or `-`.
+
+| `upstream`
+| The upstream address, or `-`.
+
+| `request_id`
+| The correlation ID, `first-request-1` for this request, or `-`.
+
+| `request_body_bytes`
+| The size of the request body.
+
+| `response_body_bytes`
+| The size of the response body.
+|===
+
+The gateway also writes a record for a request that ends early, such as an early rejection or an upstream failure, as long as the chain contains `access_log`.
+A failed request from <<read-the-response>> therefore gets a record too, which you find by its request ID.
+
+By default, the record is human-readable text in the process log.
+`PRAXIS_LOG_FORMAT=json` in the environment of the gateway switches process and access logs to JSON, and both formats carry the same fields.
+
+== Call the gateway from application code
+
+An OpenAI client reaches the gateway when you point its base URL at `http://127.0.0.1:8080/v1`.
+The `/v1` is part of the base URL, and the key and the model stay the same.
+The client then calls the native `/v1/responses` route, like the `curl` request above.
+
+. Save this script as `first_request.py`:
++
+[source,python]
+----
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8080/v1",
+    api_key=os.environ["OPENAI_API_KEY"],
+)
+response = client.responses.create(
+    model=os.environ["OPENAI_MODEL"],
+    input="Hello",
+)
+print(response.output_text)
+----
+
+. Run the script in the shell where you set the variables.
+`uv run --with openai` runs it with the `openai` package installed.
++
+Check: the script prints the model's reply and exits with code 0.
++
+[source,bash]
+----
+uv run --with openai first_request.py
+----
+// expect: exit 0
+
+== Clean up
+
+Clear the variables from your shell, as the upstream quickstart does:
+
+[source,bash]
+----
+unset OPENAI_API_KEY OPENAI_MODEL
+----
+
+The gateway keeps running, now with the access log in its chain.
+
+== Where next
+
+* xref:developer/choose-api-path.adoc[Choose an API path] compares the native, translated, and managed paths and the image that each needs.
+* xref:configurer/route-ai.adoc[Route model traffic] shows how the gateway configurer maps models to backends and translates between APIs.
+* xref:admin/health-observability.adoc[Health and observability] covers access log sinks, sampling, and the metrics of the gateway.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes a reload applies and which need a restart.
+
+Further pages continue from here:
+
+* Authenticate to the gateway covers credentials and the difference between a gateway rejection and a provider rejection.
+* Streaming and errors covers streamed responses and how errors arrive in them.
+* Troubleshoot a failing request works from a status code to the failing layer.
