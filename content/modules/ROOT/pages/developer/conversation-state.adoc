@@ -4,9 +4,9 @@
 // ai:docs/guides/managed-responses.md:3-7,21-22,39-42,52-54,218-223,235-237
 // ai:docs/developing/release.md:138-142
 // ai:docs/features.md:80-83
-// ai:docs/conformance/openai-responses-state-conformance.md:13-19,23-25,64-70,86-88,114-124,131-137,141-149
+// ai:docs/conformance/openai-responses-state-conformance.md:13-19,23-25,64-70,72-79,86-88,114-124,131-137,141-149
 // ai:docs/conformance/translation-matrix.md:105,184
-// ai:docs/architecture/response-store.md:89-91,217,336-342,357-366,368-375,380-390,392-396
+// ai:docs/architecture/response-store.md:89-91,218,336-341,357-366,368-375,380-390,392-396
 // ai:docs/operations/store/schema-migration.md:3-5,12-23
 // ai:docs/filters/agents/openai_conversations.md:10,12,14
 // ai:docs/filters/agents/openai_responses_store.md:10-12,32-33
@@ -132,8 +132,8 @@ The upstream managed recipe notes that history and tool output may hold sensitiv
 | HTTP 500 only when the request carries `previous_response_id` or `conversation`.
 |===
 
-The gateway does not strip `store` from the request.
-The backend receives the value and may honor it on its own.
+On a native Responses route, the gateway does not strip `store` from the request, and the backend receives the value and may honor it on its own.
+On the Responses to Chat Completions translation, the translation drops `store` from the upstream body.
 
 == Endpoints the gateway serves from its store
 
@@ -253,7 +253,7 @@ OpenAI answers HTTP 404 in this case.
 The gateway does not fall back to history at the provider.
 
 | `conversation` is neither a string ID nor an object with `id`
-| HTTP 400 with the message `invalid conversation value: expected a string ID or {"id": "..."}`.
+| HTTP 400 with the message `invalid conversation value: expected a string ID or +{"id": "..."}+`.
 
 | `GET`, `DELETE`, or `input_items` for a response that the store does not hold
 | HTTP 404.
