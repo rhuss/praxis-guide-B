@@ -81,6 +81,7 @@ Every feature that this catalog names for a source build is experimental and off
 In the Praxis filter reference, the Feature column names the Cargo feature that a core filter needs, and most core filters need none.
 The Praxis AI filter reference has no such column.
 The feature table of the upstream {ai-blob}/docs/features.md[Praxis AI features page] maps each feature to the filters that it adds.
+xref:reference/build-features.adoc[Build features] lists the features that each published image builds and the features of the two server crates.
 
 The AI image does not run the same Praxis code as the standalone image.
 It embeds a Praxis snapshot at commit `{praxis-ai-core-commit-short}`, so a core filter with the same name can accept different keys in the two images, as the `rate_limit` entry shows.
@@ -471,3 +472,4 @@ Praxis AI registers its adapters for Azure OpenAI and Vertex Gemini without a fe
 * xref:configurer/configuration-model.adoc#build-features[Build features and runtime configuration] explains how Cargo features and the configuration decide which filters run.
 * xref:configurer/controls.adoc#token-limits-in-a-source-build[Token limits in a source build] builds a gateway image with extra filter features.
 * xref:admin/deploy-gateway.adoc[Deploy the AI gateway] and xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] start the images that this catalog names.
+* xref:reference/filters.adoc[Filters], in the Reference, gives the Cargo feature and the images of each filter, grouped by task.

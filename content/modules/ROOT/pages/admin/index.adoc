@@ -82,7 +82,7 @@ This section owns how that configuration reaches a running instance, and every c
 Both servers watch their configuration file and reload their filter pipelines when it changes, without a restart.
 Adding or rebinding a listener and turning TLS on or off take effect only after a restart.
 xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists which changes a reload applies on each server.
-If you also write the configuration, the Gateway configuration guide explains what the settings mean.
+If you also write the configuration, the xref:configurer/index.adoc[Gateway configuration guide] explains what the settings mean.
 
 == Images and build profiles
 

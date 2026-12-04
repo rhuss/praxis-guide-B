@@ -490,6 +490,7 @@ Neither gateway image contains the other experimental filters, such as `token_ce
 A configuration that uses one of them needs a source build with the Cargo feature of that filter, such as `token-ceiling-filter`.
 The `-fips` tags of both images have no `policy` filter, as the deploy pages describe.
 Record the image and its features with each configuration, and validate with that image.
+xref:configurer/filter-catalog.adoc#which-image[Filter catalog] states which image includes each filter.
 
 == Where next
 
@@ -499,7 +500,7 @@ Record the image and its features with each configuration, and validate with tha
 
 Further pages of the Gateway configuration guide continue from here:
 
-* Route HTTP traffic configures `router`, `load_balancer`, `static_response`, and `headers` for real traffic on the standalone proxy.
-* Route model traffic routes model requests to providers through the gateway.
-* Tune traffic covers timeouts, circuit breaking, rate limits, and endpoint health.
-* Filter catalog states which image includes each filter.
+* xref:configurer/route-http.adoc[Route HTTP traffic] configures `router`, `load_balancer`, `static_response`, and `headers` for real traffic on the standalone proxy.
+* xref:configurer/route-ai.adoc[Route model traffic] routes model requests to providers through the gateway.
+* xref:configurer/tune-traffic.adoc[Tune traffic] covers timeouts, circuit breaking, rate limits, and endpoint health.
+* xref:configurer/filter-catalog.adoc[Filter catalog] states which image includes each filter.

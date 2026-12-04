@@ -668,6 +668,6 @@ Check that it started with `-c /etc/praxis/policy-gateway.yaml` and that its las
 
 Further pages of the Gateway configuration guide build on this policy:
 
-* Authorize models and tools writes rules over the inference request and MCP tools, with Cedar, CEL, and OPA.
-* Identity and delegation resolves several identities and obtains upstream credentials for them.
-* Data controls, audit, and testing covers session taint, approval, audit sinks, and testing a policy.
+* xref:configurer/policy-authorization.adoc[Authorize models and tools] writes rules over the inference request and MCP tools, with Cedar, CEL, and OPA.
+* xref:configurer/policy-identity.adoc[Identity and delegation] resolves several identities and obtains upstream credentials for them.
+* xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing] covers session taint, approval, audit sinks, and testing a policy.

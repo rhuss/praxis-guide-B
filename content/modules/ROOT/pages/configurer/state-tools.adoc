@@ -788,5 +788,5 @@ Configure `backend_sessions`, or use `protocol_profile: stateless`.
 
 Further pages continue from here:
 
-* Tools and agents describes the tool exchanges from the application's side.
-* Conversation state describes `previous_response_id`, `conversation`, and `store` for application developers.
+* xref:developer/tools-and-agents.adoc[Tools and agents] describes the tool exchanges from the application's side.
+* xref:developer/conversation-state.adoc[Conversation state] describes `previous_response_id`, `conversation`, and `store` for application developers.

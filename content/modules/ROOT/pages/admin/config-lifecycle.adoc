@@ -392,6 +392,6 @@ xref:admin/health-observability.adoc[Health and observability] covers the health
 
 Further pages continue from here:
 
-* Configuration model, in the Gateway configuration guide, explains the parts of the configuration file.
-* Upgrades and version compatibility covers changing the image tag of a deployment.
-* Diagnose a failing gateway works from a symptom to the failing layer.
+* xref:configurer/configuration-model.adoc[The configuration model], in the Gateway configuration guide, explains the parts of the configuration file.
+* xref:admin/upgrades.adoc[Upgrades and version compatibility] covers changing the image tag of a deployment.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a symptom to the failing layer.

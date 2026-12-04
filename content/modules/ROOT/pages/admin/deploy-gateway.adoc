@@ -363,7 +363,7 @@ xref:overview/versions-and-support.adoc[Versions and support] explains how the g
 
 Further pages continue from this deployment:
 
-* Send your first AI request covers calling the gateway from application code.
-* Persistence and recovery covers the state directory and the stores of the experimental image.
-* Health and observability covers `/ready` and `/metrics` on the health and metrics listener.
-* Configuration lifecycle covers which changes to a running gateway reload and which need a restart.
+* xref:developer/first-request.adoc[Send your first AI request] covers calling the gateway from application code.
+* xref:admin/persistence.adoc[Persistence and recovery] covers the state directory and the stores of the experimental image.
+* xref:admin/health-observability.adoc[Health and observability] covers `/ready` and `/metrics` on the health and metrics listener.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes to a running gateway reload and which need a restart.

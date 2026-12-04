@@ -503,6 +503,6 @@ xref:admin/persistence.adoc[Persistence and recovery] covers the store, its back
 
 Further pages continue from here:
 
-* Build features and image profiles, in the Reference, lists the Cargo features of each published image.
-* Multi-region with AGN (technical preview) covers the AGN deployment and its gateway images.
-* Diagnose a failing gateway works from a symptom to the failing layer.
+* xref:reference/build-features.adoc#image-profiles[Build features and image profiles], in the Reference, lists the Cargo features of each published image.
+* xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)] covers the AGN deployment and its gateway images.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a symptom to the failing layer.

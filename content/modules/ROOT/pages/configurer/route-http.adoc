@@ -383,8 +383,8 @@ Correct the DNS record or the endpoint.
 * xref:admin/config-lifecycle.adoc[Configuration lifecycle] applies a validated change to a running proxy.
 * xref:admin/tls.adoc[TLS and mTLS] covers TLS to the backends of a cluster.
 
-Further pages of the Gateway configuration guide continue from here:
+Further pages of the xref:configurer/index.adoc[Gateway configuration guide] continue from here:
 
-* Route model traffic routes model requests to providers through the AI gateway.
-* Tune traffic covers timeouts, circuit breaking, rate limits, and endpoint health.
-* Filter catalog states which image includes each filter.
+* xref:configurer/route-ai.adoc[Route model traffic] routes model requests to providers through the AI gateway.
+* xref:configurer/tune-traffic.adoc[Tune traffic] covers timeouts, circuit breaking, rate limits, and endpoint health.
+* xref:configurer/filter-catalog.adoc[Filter catalog] states which image includes each filter.

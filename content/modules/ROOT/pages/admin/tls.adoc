@@ -530,5 +530,5 @@ xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-
 
 Further pages continue from here:
 
-* Configuration lifecycle covers which other changes to a running proxy or gateway reload and which need a restart.
-* Provider credentials, in the Gateway configuration guide, covers the credentials that the gateway sends to providers.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which other changes to a running proxy or gateway reload and which need a restart.
+* xref:configurer/credentials.adoc[Provider credentials], in the Gateway configuration guide, covers the credentials that the gateway sends to providers.

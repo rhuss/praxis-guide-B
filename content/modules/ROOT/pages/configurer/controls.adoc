@@ -116,7 +116,7 @@ All four token features are experimental and off by default:
 A policy in the AI image cannot rate-limit with the Limitador plugin either, because the build of the `policy` filter leaves that experimental plugin out.
 xref:architecture/policy-evaluation.adoc#compiled-in-is-not-configured[Compiled in is not configured] explains which plugins the build selects.
 
-Build features, a page of the Reference, lists every Cargo feature of the gateway and the filters that each one adds.
+xref:reference/build-features.adoc#praxis-ai-features[Build features], a page of the Reference, lists the Cargo features of the gateway and the filters that each one adds.
 
 [#what-a-filter-does-not-prove]
 == What a filter in the chain does not prove
@@ -792,5 +792,5 @@ Check that the gateway reaches `metering_url`, and `allow_private_endpoint` for 
 
 Further pages continue from here:
 
-* Filter catalog states which image includes each filter.
-* Build features lists every Cargo feature of the gateway.
+* xref:configurer/filter-catalog.adoc[Filter catalog] states which image includes each filter.
+* xref:reference/build-features.adoc#praxis-ai-features[Build features] lists the Cargo features of the gateway.

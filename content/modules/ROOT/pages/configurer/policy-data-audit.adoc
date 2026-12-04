@@ -191,6 +191,8 @@ In `read_write` mode, `max_buffer_bytes` caps the request and the response body,
 `result.<field>` works only on `tool:` routes.
 A `result:` pipeline on a `prompt:` or `resource:` route fails the load, also when the route inherits it, so its controls are never skipped silently.
 
+xref:reference/filters.adoc#security[Filters] lists the `policy` filter with its Cargo feature and the images that include it.
+
 === Inference bodies stay unchanged
 
 Field mutators never rewrite an inference request or an inference response, whatever `body_access` says.
@@ -325,6 +327,7 @@ Without a sink, the `X-Policy-Violation` header of a denial and the filter's log
 === A source build with a sink
 
 A sink needs a gateway built from source that registers it.
+For building the gateway image from source, see xref:reference/build-features.adoc#build-from-source[Build features and image profiles].
 The `policy` filter builds its own policy engine, so a plugin kind that the policy engine does not bundle has to come from the process that embeds the filter.
 That process calls `register_policy_plugin_factory` with the kind and a factory before the server starts, and the policy document then names the kind like any other plugin.
 The filter builds the factory again for every new filter instance, so the registration also serves every reload.

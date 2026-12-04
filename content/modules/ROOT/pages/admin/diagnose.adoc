@@ -84,7 +84,7 @@ So the first question is which layer wrote the response that the client received
 
 | Client
 | The request that the client sends and the connection that it holds.
-| <<client>> on this page.
+| <<client>> on this page and xref:developer/troubleshoot.adoc[Troubleshoot a failing request].
 
 | Listener
 | Binding, TLS, connection limits, and file descriptors.
@@ -648,4 +648,4 @@ xref:architecture/life-of-a-request.adoc[Life of a request] follows a request th
 
 A further page builds on this one:
 
-* Troubleshoot a failing request, in the Application developer guide, covers the same failures from the client side.
+* xref:developer/troubleshoot.adoc[Troubleshoot a failing request], in the Application developer guide, covers the same failures from the client side.

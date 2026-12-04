@@ -85,7 +85,7 @@ The image's health check probes `http://127.0.0.1:9902/healthy` on this listener
 A listener on `0.0.0.0:8080`:: Binds the proxy listener to all interfaces of the container, so that traffic from outside the container's network namespace reaches it.
 Port 8080 is the proxy port that the image exposes.
 
-Both admin listener addresses bind at startup, so a change to the `admin` section takes effect only after a restart.
+Both admin listener addresses bind at startup, so a change to the `admin` section takes effect xref:admin/config-lifecycle.adoc#restart-for-startup-only-changes[only after a restart].
 
 The shipped file sets no `admin.address`, so the container runs no admin API.
 The admin listeners bind only when `admin.address` or `admin.metrics_address` is set.
@@ -164,7 +164,7 @@ filter_chains:
 ----
 +
 The chain `default-response` answers the path `/` with status 200 and a JSON body, and every other path with status 404, without contacting a backend.
-Replace it with the filter chains for your traffic, and name them in the listener's `filter_chains`.
+Replace it with the xref:configurer/route-http.adoc[filter chains for your traffic], and name them in the listener's `filter_chains`.
 Keep the `admin` block and the listener address.
 xref:overview/first-run.adoc[First run] shows a chain with the `router` and `load_balancer` filters, and xref:architecture/routing-and-backends.adoc[Routing and backends] explains how they pick an upstream.
 +
@@ -379,9 +379,9 @@ The request to the proxy port from your machine stays the same.
 xref:overview/deployment-shapes.adoc[Deployment shapes] compares the standalone proxy with the AI gateway.
 xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] explains the parts of the configuration that you mount.
 
-Further pages of the Platform administration guide continue from this deployment:
+Further pages of the xref:admin/index.adoc[Platform administration guide] continue from this deployment:
 
-* TLS and mTLS covers certificates and keys in the configuration directory.
-* Health and observability covers `/ready` and `/metrics` on the health and metrics listener.
-* Configuration lifecycle covers which changes to a running proxy reload and which need a restart.
-* Upgrades and version compatibility covers moving the deployment to a newer tag.
+* xref:admin/tls.adoc[TLS and mTLS] covers certificates and keys in the configuration directory.
+* xref:admin/health-observability.adoc[Health and observability] covers `/ready` and `/metrics` on the health and metrics listener.
+* xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes to a running proxy reload and which need a restart.
+* xref:admin/upgrades.adoc[Upgrades and version compatibility] covers moving the deployment to a newer tag.

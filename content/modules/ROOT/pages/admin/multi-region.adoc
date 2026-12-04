@@ -651,4 +651,4 @@ An AGN release publishes it as `ghcr.io/praxis-proxy/grid-gateway:v<version>`.
 * xref:admin/upgrades.adoc[Upgrades and version compatibility] explains why the pinned versions are not a tested matrix.
 * xref:overview/versions-and-support.adoc[Versions and support] lists the release lines and the support status of each product.
 
-Diagnose a failing gateway, in this section, works from a symptom to the failing layer.
+xref:admin/diagnose.adoc[Diagnose a failing gateway], in this section, works from a symptom to the failing layer.

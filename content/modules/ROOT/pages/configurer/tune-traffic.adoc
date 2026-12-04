@@ -646,4 +646,4 @@ Do not edit `praxis-ai-config/praxis-ai.yaml` in place: the gateway reloads on e
 
 A further page of the Gateway configuration guide continues from here:
 
-* Filter catalog states which image includes each filter.
+* xref:configurer/filter-catalog.adoc[Filter catalog] states which image includes each filter.

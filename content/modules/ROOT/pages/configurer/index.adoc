@@ -131,7 +131,7 @@ The xref:admin/index.adoc[Platform administration guide] owns how that configura
 Both servers watch their configuration file and reload their filter pipelines when it changes, without a restart.
 Adding or rebinding a listener and turning TLS on or off take effect only after a restart.
 xref:admin/config-lifecycle.adoc[Configuration lifecycle] lists which changes a reload applies on each server, and xref:admin/tls.adoc[TLS and mTLS] covers certificates.
-The code that calls the gateway belongs to the Application developer guide.
+The code that calls the gateway belongs to the xref:developer/index.adoc[Application developer guide].
 
 == Support status
 

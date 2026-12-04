@@ -656,4 +656,4 @@ The `standard` preset reads `scope` only as a string and `authorized_scopes` onl
 
 The next page of the Gateway configuration guide builds on this policy:
 
-* Data controls, audit, and testing covers session taint, approval, audit sinks, and testing a policy.
+* xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing] covers session taint, approval, audit sinks, and testing a policy.

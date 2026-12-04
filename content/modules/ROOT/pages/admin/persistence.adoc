@@ -459,5 +459,5 @@ xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes a
 
 Further pages continue from here:
 
-* State and tool exchanges covers the filter configuration for managed Responses, Conversations, and tools.
-* Upgrades and version compatibility covers the release upgrade sequence.
+* xref:configurer/state-tools.adoc[State and tool exchanges] covers the filter configuration for managed Responses, Conversations, and tools.
+* xref:admin/upgrades.adoc[Upgrades and version compatibility] covers the release upgrade sequence.

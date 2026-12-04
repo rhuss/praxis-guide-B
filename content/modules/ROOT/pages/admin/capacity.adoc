@@ -498,5 +498,5 @@ xref:architecture/life-of-a-request.adoc[Life of a request] follows a request th
 
 Further pages continue from here:
 
-* Persistence and recovery covers the stores of the experimental image.
-* Diagnose a failing gateway works from a symptom to the failing layer.
+* xref:admin/persistence.adoc[Persistence and recovery] covers the stores of the experimental image.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a symptom to the failing layer.

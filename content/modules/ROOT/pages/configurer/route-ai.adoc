@@ -397,7 +397,7 @@ The upstream filter documentation notes that Claude Code always sends `cache_con
 * The translation rejects document blocks and non-empty citations with status 400.
 * `/v1/messages/count_tokens` has no Chat Completions equivalent, so a backend that serves only Chat Completions answers it with 404.
 * The backend receives no credential from the client.
-If it needs a key, add a `credential_injection` filter for its cluster.
+If it needs a key, add a `credential_injection` filter for its cluster, as xref:configurer/credentials.adoc#inject-a-key-per-cluster[Provider credentials] shows.
 
 . Write the file `praxis-ai-config/messages-to-chat.yaml` with this content:
 +
@@ -580,7 +580,7 @@ podman run --rm --platform linux/amd64 \
 Native forwarding of Responses requests runs on the standard image, as the first request of the deploy page shows.
 To validate requests, keep history, persist state, or translate Responses to Chat Completions at the gateway, the chain needs the experimental `openai-responses` filters.
 Of the two images, only `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` contains them.
-A later page of this guide composes that pipeline.
+xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges] composes that pipeline.
 
 [WARNING]
 ====
@@ -651,7 +651,7 @@ The upstream examples set the flag because their backends listen on loopback.
 
 Further pages continue from here:
 
-* Provider credentials covers keys that the gateway injects, such as a backend key for the translated route.
-* State and tool exchanges covers managed Responses on the experimental image.
-* Tune traffic covers retry policies, timeouts, and endpoint health.
-* Choose an API path helps application developers pick the client API that these routes accept.
+* xref:configurer/credentials.adoc[Provider credentials] covers keys that the gateway injects, such as a backend key for the translated route.
+* xref:configurer/state-tools.adoc[State and tool exchanges] covers managed Responses on the experimental image.
+* xref:configurer/tune-traffic.adoc[Tune traffic] covers retry policies, timeouts, and endpoint health.
+* xref:developer/choose-api-path.adoc[Choose an API path] helps application developers pick the client API that these routes accept.

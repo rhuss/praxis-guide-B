@@ -478,4 +478,4 @@ xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-
 
 A further page of the Platform administration guide builds on these signals:
 
-* Diagnose a failing gateway works from a symptom to the failing layer with the log lines, metrics, and health checks of this page.
+* xref:admin/diagnose.adoc[Diagnose a failing gateway] works from a symptom to the failing layer with the log lines, metrics, and health checks of this page.
