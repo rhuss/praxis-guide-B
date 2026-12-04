@@ -5,7 +5,7 @@
 // why:outcome@6429ba79
 // praxis:README.md:11,33-34
 // praxis:docs/README.md:3-5
-// praxis:docs/architecture/overview.md:9-12,32-33,46-48,59,97-104,110-113
+// praxis:docs/architecture/overview.md:9-12,32-33,46-48,59,97-104,110-117
 // praxis:docs/operating/configuration.md:3,13-14
 // praxis:docs/release.md:109-110
 // praxis:Containerfile:41-42,90
@@ -18,7 +18,7 @@
 // ai:docs/getting-started/choose-client-and-provider.md:11,17,21,27-28,102-104
 // ai:docs/features.md:80-83,103
 // ai:docs/developing/release.md:18-19,135-142
-// ai:docs/guides/README.md:34-38
+// ai:docs/guides/README.md:34-41
 // ai:docs/filters/README.md:44-47
 // ai:docs/filters/providers/credential_inject.md:6
 // ai:docs/operations/fips.md:19,28
@@ -32,7 +32,7 @@
 // praxis-ai-core:docs/filters/http/security/credential_injection.md:6,10,12,16
 // praxis-ai-core:docs/filters/http/security/policy.md:6,20,26,30,34
 // praxis-ai-core:docs/architecture/overview.md:94-98
-// praxis-ai-core:docs/security/policy-enforcement.md:3-6
+// praxis-ai-core:docs/security/policy-enforcement.md:3-6,23-25
 // policy:README.md:15-31,61-64
 // grid:README.md:3-10,17-21,44-45,103-105,138-139
 // grid:docs/architecture/overview.md:3-6,11-12,15-17,21-23,25-26,36-37
@@ -41,7 +41,8 @@
 Your applications call language models, and each of them solves the same problems on its own.
 A client speaks one provider API, while the model that it needs is served through another.
 Each application holds its own provider key.
-The rules about which caller may use which model or tool are repeated in every service, and once your models run in several clusters, each request needs a provider that can take it right now.
+The rules about which caller may use which model or tool are repeated in every service.
+Once your models run in several clusters, each request also needs a provider that can take it right now.
 
 Praxis AI exists to solve these problems in one place.
 It is an AI gateway: a configurable proxy between your applications and the model providers.
@@ -71,13 +72,13 @@ The gateway translates the Messages requests for the Chat Completions backend, s
 The same translation for OpenAI Responses clients, such as Codex, needs the experimental image, which the project publishes next to the standard one with the experimental OpenAI features added.
 xref:developer/choose-api-path.adoc[Choose an API path] tells you whether the gateway forwards or translates the requests of your client, and which image that takes.
 
-With native forwarding, each application can send its own provider key, and the gateway passes it on to the provider.
+Each of your applications holds its own provider key, and with native forwarding the gateway passes that key on to the provider.
 With credential injection, the gateway holds the key instead.
-It adds the key to each request that a route sends to a cluster with a configured key, and it replaces any value that the client sent in that header.
+It adds the key to each request that it routes to a backend with a configured key, and it replaces any value that the client sent in that header.
 On the way back, it strips the injected header from the response, so the key does not reach the client.
-For routes that pick a provider per request, a second filter injects the key of the selected provider.
-The gateway then needs to authenticate your callers before they can use its keys.
-xref:configurer/credentials.adoc[Provider credentials] sets this up without writing a key into a configuration file.
+For routes that pick a provider per request, a second filter, another processing step in the gateway, injects the key of the selected provider.
+xref:configurer/credentials.adoc[Provider credentials] sets up both kinds of injection without writing a key into a configuration file.
+The gateway then needs to authenticate your callers before they can use its keys, and the next situation shows how.
 
 Your security team wants to decide who may call which model or tool, what data comes back, and where that data may go next, without a policy service next to every application.
 The gateway's `policy` filter makes these decisions with the Praxis Policy Engine, which runs inside the gateway process as linked Rust crates.
@@ -91,9 +92,9 @@ AGN takes that work off the gateways.
 It is a control plane: it decides which providers should be routable, and the gateways route each request.
 Its operator discovers the participating sites, tracks which providers are available, and publishes routing state.
 Each Praxis AI gateway selects a provider for every request from its local copy of that state, and it keeps serving from that copy while the operator is temporarily unavailable.
-xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)] lists what you supply: the clusters, inference backends, credentials, gateway deployments, and connectivity between sites.
+xref:admin/multi-region.adoc[The multi-region page] lists what you supply: the clusters, inference backends, credentials, gateway deployments, and connectivity between sites.
 
-By the end, you run the standalone Praxis proxy and the Praxis AI gateway from their released images, protect model and tool calls with the policy engine, and operate both, with AGN as an optional extension.
+By the end, you run the standalone proxy and the Praxis AI gateway from their released images, protect model and tool calls with the policy engine, and operate both, with AGN as an option.
 
 == What the parts are
 
@@ -105,7 +106,8 @@ The Praxis release includes `praxis`, a standalone proxy server for HTTP and TCP
 The AI features live in a separate project.
 
 Praxis AI is that project: an AI gateway built on Praxis, which adds the filters that understand model and agent traffic.
-It recognizes the API of a model request, such as OpenAI Responses, OpenAI Chat Completions, or Anthropic Messages, and selects a backend by API format, by model, or by Model Context Protocol (MCP) tool name.
+It recognizes the API of a model request, such as OpenAI Responses, OpenAI Chat Completions, or Anthropic Messages.
+It selects a backend by API format, by model, or by Model Context Protocol (MCP) tool name.
 It forwards native provider traffic or translates it for a backend that serves another API, and it routes MCP calls and Agent-to-Agent (A2A) task follow-ups to their backends.
 Its experimental image can also keep OpenAI Responses and Conversations state at the gateway, in a SQLite or PostgreSQL store.
 
@@ -116,7 +118,7 @@ In this guide, the engine runs inside the gateway through the `policy` filter fr
 
 The AI Grid Network (AGN) is the control plane for several clusters.
 Its operator watches Kubernetes custom resources, exchanges membership and provider state with the operators of other sites, and publishes a routing overlay: the eligible providers and the rules for choosing among them.
-A sidecar delivers the overlay to the gateway as a file, and the gateway reloads it without restarting.
+A sidecar delivers the overlay to the gateway as a file, and the gateway can reload it without restarting.
 AGN does not proxy requests, inject provider credentials, or call model backends.
 Praxis AI and Praxis do those jobs.
 AGN is a technical preview.
@@ -146,7 +148,8 @@ It is the proxy that First run starts.
 Running the parts together moves work out of your applications.
 Without a gateway, each application speaks the API of its provider, holds that provider's key, and carries its own policy checks.
 With Praxis AI, clients keep their provider-native protocols while one policy-driven gateway classifies, transforms, and routes their traffic.
-The policy engine runs inside that gateway, so the policy checks need no separate service.
+The policy engine runs inside that gateway, so the policy decisions need no separate policy service or sidecar.
+Depending on the plugins that a policy uses, you may also need an identity provider, a secret store, an approval service, or a session store.
 
 Praxis stays a general proxy at the same time.
 Praxis AI keeps its AI filters in a separate repository, so that they can evolve independently while Praxis remains useful for general proxy workloads.
