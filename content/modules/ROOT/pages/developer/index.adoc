@@ -6,7 +6,7 @@
 // praxis:README.md:11
 // praxis-ai-core:docs/architecture/overview.md:6-8
 // ai:README.md:9-13,41-49,60-65,89-92,96-98,157-160
-// ai:docs/features.md:67-69,80-83,100-103,120-125
+// ai:docs/features.md:67-69,80-83,95,100-103,120-125
 // ai:docs/developing/release.md:138-142
 // ai:server/Cargo.toml:25-27,59,63-70
 // ai:docs/getting-started/choose-client-and-provider.md:13-14,17-29,94-96,102-104
