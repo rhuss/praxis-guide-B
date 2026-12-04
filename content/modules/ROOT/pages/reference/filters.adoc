@@ -302,7 +302,7 @@ No feature.
 | Praxis AI.
 No feature.
 | AI standard, AI experimental.
-| xref:configurer/credentials.adoc#inject-a-key-per-provider-profile[Provider credentials], xref:admin/multi-region.adoc#what-the-control-plane-decides[Multi-region with AGN]
+| xref:configurer/credentials.adoc#inject-a-key-per-provider-profile[Provider credentials], xref:admin/multi-region.adoc#what-the-control-plane-decides[Multi-region with AGN (technical preview)]
 
 | `provider_route`
 | Maps an authenticated intelligent routing selection to a private backend cluster on the provider side.

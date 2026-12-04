@@ -12,7 +12,7 @@
 // praxis:docs/operating/load-balancing.md:248-270
 // praxis:docs/operating/load-balancing.md:312-333
 // praxis:docs/operating/load-balancing.md:447-479
-// praxis:docs/operating/load-balancing.md:481-485
+// praxis:docs/operating/load-balancing.md:481-495
 // praxis:docs/operating/configuration.md:906-932
 // praxis:docs/operating/health-checking.md:15-18
 // praxis:docs/operating/build-features.md:165-166,174
@@ -44,7 +44,7 @@
 // ai:examples/configs/mcp-classifier-routing.yaml:3-6,37-48
 // ai:examples/configs/model-to-provider.yaml:21-40
 // ai:examples/configs/inference/fallback-with-provider-translation.yaml:1-8,29-31,37,47-74
-// grid:README.md:3-10
+// grid:README.md:3-10,17-21
 // grid:docs/architecture/overview.md:425-432,451-454
 
 Praxis sends a request to a backend in two decisions.
@@ -83,7 +83,7 @@ The `host` is always read from the request as the client sent it.
 When no route matches, the router rejects the request with status 404.
 Praxis refuses a router with an empty `routes` list, because every request would fail with 404.
 
-This configuration from the Praxis load-balancing documentation routes two path prefixes to two clusters and gives each cluster its own strategy:
+This excerpt from a configuration in the Praxis load-balancing documentation routes two path prefixes to two clusters and gives each cluster its own strategy:
 
 [source,yaml]
 ----
@@ -138,7 +138,7 @@ The field also accepts `ring_hash`, `subset`, `zone_aware`, and `priority`.
 
 The `cluster_source` field says where the cluster name comes from.
 The default, `router`, uses the cluster that a preceding `router` selected.
-With `bound_upstream`, the filter reads the request's logical binding instead, so a direct dispatch branch or an `iterative_request_router` step can pick an endpoint without a router of its own.
+With `bound_upstream`, the filter reads the cluster that a binding router bound to the request earlier in the pipeline, so a dispatch branch or an `iterative_request_router` step can pick an endpoint without a second router.
 `bound_upstream` needs the `upstream-binding` build feature, which is off by default in the standalone proxy and which the `iterative-request-router` feature pulls in.
 
 A configuration can also declare clusters at the top level.
@@ -267,7 +267,7 @@ xref:configurer/route-ai.adoc#fall-back-to-a-second-backend[Route model traffic]
 
 == Routing with AGN
 
-The AI Grid Network (AGN), a technical preview, publishes routing state for Praxis AI gateways, and each gateway selects a provider per request from that local state.
+The AI Grid Network (AGN), a technical preview, publishes routing state for Praxis AI gateways as a routing overlay, a file that each gateway reloads, and each gateway selects a provider per request from that local state.
 On a consumer or edge gateway, `intelligent_route` selects a provider gateway from the loaded overlay.
 The selected value is a Praxis load-balancer cluster name.
 The overlay can switch a request from one cluster to another only when both clusters are already in the gateway's `load_balancer` configuration, and it creates no endpoint definitions.

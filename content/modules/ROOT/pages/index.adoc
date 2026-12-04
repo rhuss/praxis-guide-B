@@ -34,6 +34,7 @@
 // praxis-ai-core:docs/architecture/overview.md:94-98
 // praxis-ai-core:docs/security/policy-enforcement.md:3-6,23-25
 // policy:README.md:15-31,61-64
+// policy:docs/content/auditing.md:19
 // grid:README.md:3-10,17-21,44-45,103-105,138-139
 // grid:docs/architecture/overview.md:3-6,11-12,15-17,21-23,25-26,36-37
 // grid:docs/technical-preview-scope.md:1-4
@@ -113,7 +114,7 @@ Its experimental image can also keep OpenAI Responses and Conversations state at
 
 The Praxis Policy Engine decides who may call which tool, what data comes back, and where that data may go next.
 It resolves and validates user, agent, and workload identities, evaluates authorization rules, and exchanges credentials so that each upstream service gets a token scoped to that service.
-It also redacts fields in transit, tracks which tool calls and requests have touched sensitive data, and emits an audit event for every decision.
+It also redacts fields in transit, tracks which tool calls and requests have touched sensitive data, and can emit an audit event for every decision.
 In this guide, the engine runs inside the gateway through the `policy` filter from the use cases above.
 
 The AI Grid Network (AGN) is the control plane for several clusters.

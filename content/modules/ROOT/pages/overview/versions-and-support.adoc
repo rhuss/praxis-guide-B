@@ -56,7 +56,8 @@ The AGN README says the same about the images that its charts deploy: matching v
 
 Praxis AI names its container image on GHCR as the supported release artifact and does not publish its crates to crates.io.
 Praxis and Praxis AI both depend on the policy engine as the `praxis-policy` crate.
-AGN releases its charts with versions that match the AGN release, with one exception: the `appVersion` of the `praxis-gateway` chart names the chart's default Praxis AI image and may advance independently of AGN.
+AGN releases its charts with versions that match the AGN release, and the `appVersion` of its own workloads matches the AGN tag too.
+The `appVersion` of the `praxis-gateway` chart instead names the chart's default Praxis AI image and may advance independently of AGN.
 
 == What the pinned baseline means
 
@@ -98,7 +99,7 @@ include::ROOT:partial$baseline-note.adoc[]
 A pinned baseline is a record of what the guide checked, not a combination that the projects tested together.
 Upstream documentation can describe a later state than a release.
 The Praxis AI documentation, for example, describes the development state of `main` and asks readers to use the documentation snapshot that matches their binary or image.
-xref:admin/upgrades.adoc#why-the-pinned-versions-are-not-a-tested-matrix[Upgrades and version compatibility] explains what this means for an upgrade.
+xref:admin/upgrades.adoc#why-the-pinned-versions-are-not-a-tested-matrix[Upgrades and version compatibility] explains why the pinned versions are not a tested matrix.
 
 == Release skew between the proxy and the gateway
 
@@ -161,7 +162,7 @@ This guide uses the labels only in the sense that these documents give them and 
 
 | Praxis AI
 | {ai-version}
-| Alpha software, with the 0.13.x line listed as supported for its latest patch release only.
+| Alpha software, with its current minor line listed as supported for its latest patch release only.
 
 | Praxis Policy Engine
 | {policy-version}
@@ -181,7 +182,7 @@ Before `v1.0.0`, the project agrees response timelines for vulnerability reports
 === Praxis AI
 
 Praxis AI is alpha software: its APIs, configuration, and operational behavior may change before `v1.0.0`.
-Its security policy lists the 0.13.x line as supported, with the label Alpha.
+Its security policy lists the minor line of the pinned release as supported, with the label Alpha.
 Only the latest patch release of the current minor line receives security updates, and an older line becomes unsupported when a new minor line is released.
 The pinned {ai-version} release therefore stops receiving security updates once a newer patch release or minor line exists.
 Every Praxis AI release before `1.0.0` is marked as a pre-release on GitHub.

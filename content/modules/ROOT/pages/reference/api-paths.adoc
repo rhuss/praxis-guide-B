@@ -44,7 +44,7 @@
 
 This page lists the client-facing API paths of the Praxis AI gateway.
 The first tables rate each client API path for streaming, tools, and state, and name the image that provides it.
-The operation tables list every path that the `ai_operation` classifier recognizes, with its method, operation ID, image, and the guide page that uses it.
+The operation tables list every path that the `ai_operation` classifier recognizes, with its method and handling mode, and for the operations that this guide uses also the operation ID, the image, and the guide pages, in the table or in its introduction.
 xref:developer/choose-api-path.adoc[Choose an API path] explains how to pick a path.
 
 The gateway serves its health, readiness, and metrics endpoints on a separate admin listener, not on the client paths.

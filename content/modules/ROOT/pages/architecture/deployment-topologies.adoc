@@ -13,7 +13,7 @@
 // ai:Cargo.lock:4034-4037
 // ai:docs/filters/routing/intelligent_route.md:7-15
 // grid:README.md:3-10,17-21,23-27,32-41,44-49,103-105,134-146
-// grid:docs/architecture/overview.md:3-17,28-37,41-60,65-69,78-82,109-116,124-127,159-177,188-194,216-224,235-242,324-326,341-343,354-355,384-385,393-396,415-418,425-438,442-444,451-454,458-463,476-481,488-499,516-518,522-526,530-532,538-545,615-617
+// grid:docs/architecture/overview.md:3-17,28-37,41-60,65-69,78-82,109-116,124-127,159-177,188-194,216-224,235-242,264-266,289-305,324-326,341-343,354-355,384-385,393-396,415-418,425-438,442-444,451-454,458-463,476-481,488-499,516-518,522-526,530-532,538-545,615-617
 // grid:docs/technical-preview-scope.md:11-14,25-35,39-49,75-77
 // grid:charts/praxis-gateway/README.md:259-262,307,531-539
 // grid:charts/praxis-gateway/values.yaml:8-12,17-19
@@ -73,24 +73,24 @@ The AGN architecture overview puts the boundary in two lines: AGN decides what s
 AGN does not proxy HTTP traffic.
 It also does not parse OpenAI requests, inject provider credentials, terminate data-plane TLS, or call model backends.
 Those jobs stay with Praxis AI and the Praxis runtime beneath it.
-The routing scope of AGN is Layer 7 AI requests, and it neither routes Layer 3 or Layer 4 traffic nor provides a cluster network.
+The routing scope of AGN is Layer 7 AI requests, and it neither routes arbitrary Layer 3 or Layer 4 traffic nor provides a cluster network.
 
 === Control plane and data plane
 
 Each site runs its own AGN operator, which watches the site's Grid custom resources.
 The default control plane uses five cluster-scoped custom resource definitions: `GridNetwork`, `GridSite`, `InferenceProvider`, `AgentToolProvider`, and `SiteInvite`.
-Each operator is a single SWIM node for its site.
+Each operator is the single node of its site in SWIM, the membership gossip protocol that AGN runs between sites.
 It exchanges membership and provider state with the operators of other sites, and the gateways, providers, and Pods inside a site are not SWIM members.
 
 From its local resources, local health, and the state that peers advertise, the operator scores routing candidates.
 For each gateway reference of a `GridNetwork`, it writes a versioned routing overlay into a ConfigMap.
-A `grid-overlay-sync` init container in the gateway Pod waits for the first valid overlay and writes it before Praxis starts.
+In the recommended handoff, a `grid-overlay-sync` init container in the gateway Pod waits for the first valid overlay and writes it before Praxis starts.
 The `grid-overlay-sync` sidecar then watches that ConfigMap through the Kubernetes API, validates each new revision, and atomically replaces the file in a shared `emptyDir` volume.
 The Praxis AI gateway observes the file change and hot-reloads the accepted snapshot without a Pod restart.
 The Praxis container mounts the overlay directory read-only and receives no Kubernetes API credential.
 
 The request hot path stays local.
-By design, a request does not call Kubernetes, SWIM, CRDT state, or the AGN operator to decide where to go, and `intelligent_route` does not query a controller while it handles a request.
+By design, a request does not call Kubernetes, SWIM, the CRDT state in which operators share provider and site state, or the AGN operator to decide where to go, and `intelligent_route` does not query a controller while it handles a request.
 Praxis AI validates the schema, digest, scope, provenance, and candidate bounds of an overlay before it accepts it.
 An invalid overlay at cold start keeps the gateway from becoming ready.
 An invalid replacement does not displace the last-known-good snapshot in memory.
@@ -124,7 +124,7 @@ A consumer gateway can call external APIs and non-private local backends directl
 When it owns that final backend connection, it can run the final-hop credential and load-balancing stages itself.
 Neither SWIM membership nor network reachability authorizes a route.
 
-Credentials follow the final-hop rule: the gateway that makes the final backend call owns and injects the backend credential.
+Credentials follow the final-hop rule: the gateway or provider-side component that makes the final backend call owns and injects the backend credential.
 AGN validates a provider's Secret reference and projects only the reference into the overlay.
 `credential_inject` in the gateway that is allowed to call the backend reads the mounted Secret file.
 Token bytes never enter overlays, and AGN does not copy Secret values across clusters.

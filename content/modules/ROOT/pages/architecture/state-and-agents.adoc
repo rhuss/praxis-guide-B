@@ -67,24 +67,24 @@ xref:architecture/routing-and-backends.adoc[Routing and backends] explains how t
 === How the gateway replays history
 
 On a continuation, the history comes from the gateway's store, not from the backend's own `previous_response_id`.
-When a request carries `previous_response_id` or `conversation`, Praxis rebuilds the earlier turns from its store, replays them through the `input` array, and strips the selector from the upstream body.
+When a request carries `previous_response_id` or `conversation`, the gateway rebuilds the earlier turns from its store, replays them through the `input` array, and strips the selector from the upstream body.
 The backend therefore always runs statelessly.
-On the way out, Praxis restores `previous_response_id` in the response, but never `conversation`.
+On the way out, the gateway restores `previous_response_id` in eligible responses, but never `conversation`.
 
 A few rules follow from this design:
 
 * `previous_response_id` must name a stored response with the status `completed`, and any other status gets HTTP 400.
 * A request that carries both `previous_response_id` and `conversation` gets HTTP 400 with `mutually_exclusive_parameters`.
 * A request that needs the store, to persist or to rehydrate, gets HTTP 500 when no store is provisioned.
-* `store: false` turns off persistence in the Praxis store, but the backend still receives the field and may honor it on its own.
+* `store: false` turns off persistence in the gateway's store, but the backend still receives the field and may honor it on its own.
 
-The managed path rejects requests with `background: true` with HTTP 400, because Praxis does not implement the asynchronous Responses lifecycle.
+The managed path rejects requests with `background: true` with HTTP 400, because the gateway does not implement the asynchronous Responses lifecycle.
 
 == The response store
 
 The response store keeps Responses records durable, so retrieval, deletion, and input-item pagination survive proxy restarts.
 The store filter serves `+GET /v1/responses/{id}+`, the input items of a response, and `+DELETE /v1/responses/{id}+` from the store, and these requests never reach the backend.
-A streamed response also keeps its SSE event log.
+A response created with `stream: true` and stored by the gateway also keeps its SSE event log.
 A `GET` with `stream=true` replays that recording and never starts or continues model generation.
 xref:architecture/life-of-a-request.adoc[Life of a request] shows the stages at which the `openai_responses_store` filter reads and writes.
 
@@ -140,7 +140,7 @@ xref:developer/conversation-state.adoc[Conversation state] shows how a client co
 
 == Agent traffic
 
-Agent traffic reaches the gateway in two shapes, and they need different builds.
+Agent traffic reaches the gateway in two shapes, and only the second needs the experimental image.
 The `json_rpc`, `mcp`, and `a2a` filters parse the JSON-RPC envelope of a request body and promote protocol metadata to headers, metadata, and filter results.
 They are always compiled, with no feature flag, so the standard image has them too.
 Protocol discovery and routing do not execute model tools.
@@ -231,7 +231,7 @@ Deleting a conversation keeps its item rows.
 
 | MCP backend sessions of the broker
 | Memory of one `mcp` filter instance
-| Ends with eviction, idle expiry, a reload, or a restart.
+| Ends with a `DELETE` of its gateway session, eviction, idle expiry, a reload, or a restart.
 
 | MCP gateway session IDs, with `backend_sessions`
 | Signed with a key of one `mcp` filter instance

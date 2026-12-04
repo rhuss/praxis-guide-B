@@ -35,6 +35,7 @@
 // ai:docs/filters/README.md:12-16,44-47
 // ai:docs/architecture/response-store.md:3-4,50-59,66-68,113-153
 // ai:docs/filters/agents/openai_responses_store.md:6
+// ai:docs/filters/routing/model_to_provider.md:6
 // ai:docs/developing/release.md:135-142
 // ai:Containerfile:9-11
 // ai:docs/operations/store/schema-migration.md:3-5,12
@@ -65,6 +66,7 @@ The stage numbers differ from the ten documented steps.
 Stage 1 covers accepting the connection and choosing the protocol handler.
 Stages 3 and 4, the head phase and the StreamBuffer pre-read, do not appear in the ten-step summary.
 The arrow from stage 9 back to the client is the last step, delivery.
+Step 5 of the summary, request body chunks after the request filters, has no stage of its own: the diagram shows the request body only where a StreamBuffer pre-read reads it, and <<reading-the-body-stage-4>> gives the order without one.
 
 == Accepting the connection (stages 1 and 2)
 
@@ -111,7 +113,7 @@ Three body modes exist:
 Filters do not declare it, and Praxis injects it when a global ceiling exists but no filter needs body access.
 
 In the merge, `StreamBuffer` wins over `SizeLimit`, and `SizeLimit` wins over `Stream`.
-One top-level filter that asks for `StreamBuffer` is enough to put the whole pipeline in that mode.
+One top-level filter that asks for `StreamBuffer` is enough to put that direction of the pipeline in that mode.
 Even in `Stream` mode, the handler counts the bytes against the global `body_limits` ceiling and rejects the request with 413 once the running total exceeds it.
 
 When the request body mode is `StreamBuffer`, Praxis reads the whole request body before the request phase runs, so filters can route on the body.
@@ -223,7 +225,7 @@ The upstream managed Responses recipe is a single-owner loopback lab without ing
 Several conditions end a request early with an error response to the client:
 
 * A filter returns `Reject`: the pipeline stops.
-A `policy` denial is one example: a rate-limit denial ends the request with its declared status, 429, 400, 401, or 503.
+A `policy` denial is one example, and xref:architecture/policy-evaluation.adoc#fail-closed-defaults-and-denials[Policy evaluation] lists the status of each denial.
 * A filter returns an error: its `failure_mode` decides, where `closed` aborts the request and `open` logs the error and continues.
 * No route matches: the `router` rejects the request with 404.
 * The body exceeds a size limit: the client receives 413.

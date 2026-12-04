@@ -393,11 +393,11 @@ claims:
     kind: connects
     elements: [a_polb_e1]
     text: >-
-      A policy denial from the body hook (for example an unlisted model) ends the request; in a
-      StreamBuffer pre-read the pipeline holds the body-phase rejection until the request phase
-      reaches the admitting filter.
+      A policy denial from the body hook (for example an unlisted model) ends the request; when an
+      earlier filter can end the request, a StreamBuffer pre-read holds the body-phase rejection
+      until the request phase reaches the admitting filter.
     sources:
-      - "praxis-ai-core:docs/filters/README.md:44-46"
+      - "praxis-ai-core:docs/filters/README.md:40-46"
       - "praxis-ai-core:docs/filters/http/security/policy.md:50-50"
       - "praxis-ai-core:docs/security/policy-enforcement.md:41-42"
 

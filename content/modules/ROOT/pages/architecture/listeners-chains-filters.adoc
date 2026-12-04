@@ -75,7 +75,7 @@ Adding, removing, or rebinding a listener needs a restart.
 A configuration reload logs such a change as a warning and does not apply it, with two exceptions.
 Removing a bound TCP listener makes the whole reload fail, and nothing changes.
 The same applies to removing a bound HTTP listener that has a `forward_proxy` block, which exists only in `forward-proxy` builds.
-The Praxis AI server has no such exceptions: its reload logs an added or removed listener as a warning that a restart is required and swaps in the new pipelines anyway.
+The Praxis AI server has no such exceptions: its reload logs an added or removed listener as a warning that a restart is required, still swaps in the new pipelines of the listeners that are already bound, and skips a new one.
 
 == Filter chains
 
@@ -118,7 +118,6 @@ Filter entry names span the whole pipeline, so a branch in the `security` chain 
 
 == Filters
 
-A filter is a processing unit that runs once per request.
 Every filter hook returns an action.
 `Continue` passes the request to the next filter, `Reject` ends it with an HTTP response, and `Release` forwards buffered body data upstream in `StreamBuffer` mode.
 
@@ -139,7 +138,7 @@ The xref:configurer/filter-catalog.adoc[Filter catalog] explains the filters tha
 === Failure mode
 
 The `failure_mode` field of a filter entry decides what happens when the filter returns an error.
-With `closed`, the default, Praxis aborts the request, and the upstream example configuration names a 500 response for that case.
+With `closed`, the default, Praxis aborts the request, and the Praxis example configuration `failure-mode.yaml` names a 500 response for that case.
 With `open`, Praxis logs the error and continues with the next filter.
 
 Praxis refuses `failure_mode: open` on filters registered as security filters, such as `ip_acl` and `forwarded_headers`.
@@ -254,6 +253,7 @@ The `rejoin` field decides where the pipeline continues after the branch:
 |`terminal` or `client`
 |Stop the pipeline.
 In an ordinary routing pipeline the branch must select an upstream itself or produce the response, and a terminal branch that does neither fails closed with a 500.
+A cluster or upstream chosen before the branch does not count.
 
 |An entry name ahead of the branch point
 |Skip forward to that filter.
@@ -267,7 +267,7 @@ Two kinds of filter name appear in branch configuration.
 The Praxis documentation calls confusing them the most common source of misconfiguration.
 
 `on_result.filter` takes the type name of the filter implementation, such as `guardrails`.
-`rejoin` takes the entry name, the `name:` that the configuration gives a filter entry.
+A named `rejoin` target takes the entry name, the `name:` that the configuration gives a filter entry, while `next`, `terminal`, and `client` are keywords.
 A router entry with `name: routing` has the type name `router` and the entry name `routing`.
 
 Filter results are keyed by type name and cleared after the branch evaluation at each filter.
@@ -277,7 +277,7 @@ Branches on one filter are evaluated in order, the first match with a rejoin oth
 
 A filter inside a branch chain runs its `on_request` and `on_response` hooks but not its body hooks (`on_request_body`, `on_response_body`).
 It never runs the `on_request_head` hook either.
-The Praxis AI policy documentation draws the consequence for the AI image: keep body-processing `policy` filters in the main pipeline, because branch chains do not run body hooks.
+The Praxis documentation at the AI image's snapshot draws the consequence for the AI image: keep body-processing `policy` filters in the main pipeline, because branch chains do not run body hooks.
 xref:architecture/policy-evaluation.adoc#where-the-filter-sits[Policy evaluation] explains where the `policy` filter sits in a chain.
 
 == State across requests

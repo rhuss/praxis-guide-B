@@ -101,6 +101,7 @@ podman run -d --name praxis-backend --network praxis-first-run \
 The shipped configuration binds the health and metrics listener to `127.0.0.1:9902` inside the container.
 Its `/healthy` endpoint returns `{"status":"ok"}` once the server accepts connections.
 The image contains `wget`, which its own health check uses.
+Repeat the check below if it runs before startup finishes.
 +
 Check: the backend's health endpoint answers with ok.
 +
@@ -110,7 +111,8 @@ podman exec praxis-backend wget -qO- http://127.0.0.1:9902/healthy
 ----
 // expect: contains "ok"
 
-. Create a file named `praxis.yaml` in an empty working directory, with this content:
+. Create a file named `praxis.yaml` in an empty working directory, and run the remaining steps from that directory.
+Use this content:
 +
 [source,yaml]
 ----

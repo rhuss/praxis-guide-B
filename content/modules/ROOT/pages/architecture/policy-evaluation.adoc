@@ -23,7 +23,7 @@
 // ai:Cargo.lock:3878-3879,4034-4037
 // praxis:Cargo.toml:77
 // praxis:Cargo.lock:3272-3273
-// policy:docs/content/apl/index.md:30-51,72-75
+// policy:docs/content/apl/index.md:1-5,30-51,72-75
 // policy:docs/content/apl/effects.md:3-5,9-26
 // policy:docs/content/apl/identity.md:3-6,70-90,164-168
 // policy:docs/content/apl/delegation.md:3-7,17-34,225-232
@@ -86,8 +86,6 @@ xref:architecture/life-of-a-request.adoc[Life of a request] shows the stages at 
 
 == The order of an inference request
 
-The filter's code evaluates an inference request in a more detailed order than the sequence of identity, authorization, delegation, data controls, and audit.
-
 Before the body arrives, head admission can already reject a request that is over a rate limit or unauthenticated, as xref:architecture/life-of-a-request.adoc[Life of a request] describes.
 Once the whole body is buffered, the filter checks the request in this order:
 
@@ -116,7 +114,7 @@ With `body_access: read_write`, the filter then writes arguments that the policy
 
 == Inside a policy route
 
-The policy engine organizes a policy by route, and each route runs four phases in order:
+The policy engine's policy language, APL (Authorization Policy Layer), organizes a policy by route, and each route runs four phases in order:
 
 * `args` validates and transforms the request inputs before the operation runs.
 * `authorization.pre_invocation` authorizes the operation.
