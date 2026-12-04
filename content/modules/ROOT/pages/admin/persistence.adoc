@@ -1,24 +1,25 @@
 = Persistence and recovery
 
 // Sources:
-// ai:docs/architecture/response-store.md:3-4,26-30,32-35,50-51,66-68,77-82,89-91,95-111,131-133,167-174,183-190,218-219,222-229,233-238,243-247,301-307,309-313,322-332,336-342,357-366,368-378,380-390,398-410
+// ai:docs/architecture/response-store.md:3-4,26-30,32-35,50-51,66-68,77-82,89-91,95-111,131-133,167-174,183-190,218-219,222-229,233-238,243-247,301-307,309-313,322-332,336-342,354-366,368-378,380-390,398-410
 // ai:docs/operations/store/schema-migration.md:3-5,12-23,25-27,29-32
 // ai:docs/operations/store/legacy-item-position-repair.md:3-8,10-14,17,113-116
 // ai:docs/guides/managed-responses.md:21-22,39-42,59-68,211
 // ai:docs/filters/core/state_owner.md:6,10
-// ai:docs/filters/agents/openai_responses_store.md:18-19,22-28,32-34
+// ai:docs/filters/agents/openai_responses_store.md:18-28,32-34
 // ai:docs/filters/agents/openai_conversations.md:6,10,12,21-34
 // ai:docs/architecture/postgres-cryptographic-boundary.md:98-99,105-110,129-140,148-150,159-163
 // ai:docs/developing/cli-vllm-through-praxis.md:388-394,401-405,409-410,426-441
 // ai:docs/operations/README.md:78-82
 // ai:docs/features.md:82-83
 // ai:docs/conformance/openai-responses-state-conformance.md:136-137
+// ai:store-backends/src/schemas.rs:390-521
 // ai:Containerfile:126-136,150,152
 // ai:server/Cargo.toml:52
 // ai:server/src/store_provision.rs:623-648,1129-1132,1138-1145
 // ai:server/src/server.rs:721-724
 // ai:server/src/reaper.rs:80-110
-// ai:examples/configs/openai/conversations/conversations.yaml:8-11,29-38,53-60,65-67
+// ai:examples/configs/openai/conversations/conversations.yaml:8-11,29-38,53-60,65-67,112-117
 // ai:apis/src/openai/conversations/handlers.rs:66-126,128-150
 // ai:apis/src/openai/conversations/contracts.rs:229-252,307-313
 // praxis-ai-core:docs/architecture/life-of-a-request.md:151
@@ -29,7 +30,7 @@
 // url:https://docs.podman.io/en/latest/markdown/podman-volume-rm.1.html
 // url:https://sqlite.org/wal.html
 
-Praxis AI can keep Responses and Conversations records in a store, so that retrieval, deletion, and input-item pagination survive a gateway restart.
+Praxis AI can keep Responses and Conversations records in a store, so that they survive a gateway restart.
 This page covers where that state lives, how long the gateway keeps it, which failures lose it, and what the upstream documentation says about backup and restore.
 Then you keep a SQLite store on a Podman volume and check that a conversation survives a new container.
 xref:architecture/state-and-agents.adoc[State and agent traffic] explains what the store holds and how the gateway replays history from it.
@@ -277,7 +278,7 @@ filter_chains:
         database_url: "sqlite:///var/lib/praxis/conversations.db?mode=rwc"
 ----
 +
-The chain follows the upstream Conversations example.
+The chain uses the first three filters of the upstream Conversations example.
 `state_owner` gives every request one shared owner, `ai_operation` classifies the request, and `openai_conversations` serves `/v1/conversations` from a SQLite database under `/var/lib/praxis`.
 The tables keep their default names, `openai_conversations` and `openai_conversation_items`.
 The chain selects no cluster, so a request to any other path gets HTTP 502.
@@ -289,7 +290,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
   --validate -c /etc/praxis/state-check.yaml
 ----
@@ -302,7 +303,7 @@ podman run --rm --platform linux/amd64 \
 podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   -v praxis-ai-state:/var/lib/praxis:U \
   ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
   -c /etc/praxis/state-check.yaml
@@ -353,7 +354,7 @@ podman rm -f praxis-ai
 podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   -v praxis-ai-state:/var/lib/praxis:U \
   ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
   -c /etc/praxis/state-check.yaml

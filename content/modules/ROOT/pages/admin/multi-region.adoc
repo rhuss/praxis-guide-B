@@ -18,7 +18,8 @@
 // grid:charts/praxis-gateway/Chart.yaml:10
 // grid:charts/praxis-gateway/README.md:307,529-541
 // grid:charts/praxis-gateway/templates/_helpers.tpl:40,134-140,247-248,547-548
-// grid:charts/grid-operator/Chart.yaml:7
+// grid:charts/grid-operator/Chart.yaml:6-7
+// grid:charts/grid-operator/values.yaml:114-118
 // grid:charts/grid-site/values.yaml:1-2,13-18,27-30
 // grid:charts/grid-site/templates/gridnetwork.yaml:34-56
 // grid:charts/grid-enrollment/templates/_helpers.tpl:298-302
@@ -26,10 +27,10 @@
 // grid:charts/grid-enrollment/README.md:143-148
 // grid:examples/helm/existing-clusters/inventory.example.yaml:1-47
 // grid:examples/helm/existing-clusters/combined-site/values/east-a-operator.yaml:10-12
-// grid:examples/helm/existing-clusters/combined-site/values/east-a-consumer-gateway.yaml:11-13
+// grid:examples/helm/existing-clusters/combined-site/values/east-a-consumer-gateway.yaml:11-26
 // grid:examples/helm/existing-clusters/combined-site/values/east-a-provider-gateway.yaml:13-21
 // grid:examples/helm/existing-clusters/combined-site/values/east-a-grid-site.yaml:11-12,29
-// grid:examples/helm/existing-clusters/dedicated-edge/values/east-consumer-gateway.yaml:11-13
+// grid:examples/helm/existing-clusters/dedicated-edge/values/east-consumer-gateway.yaml:11-26
 // grid:examples/helm/existing-clusters/scripts/preflight.sh:20-43,148-157,159-163,235-237,300-327,343-348
 // grid:examples/helm/existing-clusters/scripts/install.sh:64-75,132-141,246-249,264,291,310,349-356
 // grid:examples/helm/existing-clusters/scripts/verify.sh:43-64,78-117,125-198,206-211
@@ -84,6 +85,7 @@ For each gateway reference of a `GridNetwork`, it writes a ConfigMap named `grid
 `<gateway>` is the Service name of the consumer gateway, which `fullnameOverride` in the gateway values sets, or which derives from the Helm release name.
 The ConfigMap key `routing-overlay.json` holds the versioned envelope: a schema version, a content-addressed revision with a matching SHA-256 digest, the scope, the provenance, and the routing payload.
 A ConfigMap annotation repeats the schema, revision, and digest.
+The same ConfigMap also holds the bare routing payload under the key `routing-config.json`, which the check in <<declare-providers>> reads.
 The overlay carries credential references only, and token bytes never enter it.
 
 The `grid-overlay-sync` containers in the gateway Pod deliver the overlay to Praxis AI.
@@ -214,6 +216,8 @@ Keep `inventory.yaml` out of version control, because it holds environment-speci
 The installer finds the values files of a site by its inventory key, such as `<site>-operator.yaml` and `<site>-grid-site.yaml`.
 It reads them from the `values` directory of the topology, or from the directory that `valuesDir` in the inventory names.
 The example values files carry `REPLACE_*` placeholders, such as `REPLACE_NETWORK_NAME` for the network name, so replace them in your override files.
+The example consumer gateway values do not use that placeholder: they set `grid.networkName: example-network` and `overlay.configMapName: grid-overlay-example-network-consumer-gateway`.
+Set both in the consumer override file to match your network name, or the consumer gateway waits for an overlay ConfigMap that the operator never writes.
 +
 The optional `images` block overrides the images: the installer applies `images.operator` to the operator release and `images.gateway` to the gateway releases, with `--set`, after all values files.
 The example inventory names its own, older image tags.

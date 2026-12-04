@@ -218,7 +218,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/model-route.yaml
 ----
@@ -232,7 +232,7 @@ If the container `praxis-ai` from the deploy page still runs, remove it first wi
 podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   -c /etc/praxis/model-route.yaml
 ----
@@ -463,7 +463,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/messages-to-chat.yaml
 ----
@@ -569,7 +569,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/fallback.yaml
 ----
@@ -602,7 +602,7 @@ Replace `<file>` with the name of your configuration file in `praxis-ai-config`:
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
   --validate -c /etc/praxis/<file>
 ----

@@ -295,7 +295,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
 ----
 // expect: exit 0
@@ -313,7 +313,7 @@ podman rm -f praxis
 podman run -d --name praxis --userns=keep-id \
   --cap-drop all \
   -p 8080:8080 \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version}
 ----
 
@@ -345,9 +345,11 @@ The same steps apply to the AI gateway of xref:admin/deploy-gateway.adoc[Deploy 
 * The files go to `praxis-ai-config/tls/`, and the `tls` block goes into the listener `ai` in `praxis-ai-config/praxis-ai.yaml`.
 * Validate with the gateway command of that page.
 Replace the container with `podman rm -f praxis-ai` and the start command of that page, with `--userns=keep-id` added.
-* `--userns=keep-id` runs the gateway under your UID, while the image hands its state directory `/var/lib/praxis` to the user `praxis`.
+* `--userns=keep-id` runs the gateway under your UID, while the image hands its state directory `/var/lib/praxis` to the user `praxis`, so the gateway no longer runs as the owner of that state directory, which the image provides for backends that keep local files, such as the SQLite response store.
+xref:admin/persistence.adoc[Persistence and recovery] starts the gateway as the image's user.
 * The chain `openai` routes only paths under `/v1`.
 Send the first request of that page to `https://<server-name>:8080/v1/responses` with the same `--cacert` and `--resolve` options.
+* To return to plain HTTP, remove the `tls` block from the listener `ai`, and replace the container with `podman rm -f praxis-ai` and the start command of that page.
 
 == Require client certificates
 
@@ -383,7 +385,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
 ----
 // expect: exit 0
@@ -416,6 +418,10 @@ curl -s --cert <client.pem> --key <client-key.pem> --cacert <ca.pem> \
   --resolve <server-name>:8080:127.0.0.1 https://<server-name>:8080/
 ----
 // expect: contains "praxis"
+
+The later pages of this section send plain HTTP to port 8080 and start the proxy with the options of the deploy page.
+To continue with them, remove the `tls` block from the listener in `praxis-config/config.yaml`, and replace the container with `podman rm -f praxis` and the start command of xref:admin/deploy-proxy.adoc[Deploy the standalone proxy].
+If you keep TLS, keep `--userns=keep-id` in every later start command.
 
 == Which changes need a restart
 

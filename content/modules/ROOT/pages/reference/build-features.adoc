@@ -88,7 +88,7 @@ The standalone image runs the Praxis {praxis-version} release.
 xref:overview/versions-and-support.adoc[Versions and support] explains this release skew.
 
 The Praxis AI quickstart states that the image is built for `linux/amd64` and that other hosts need AMD64 emulation in the container runtime.
-The experimental build in the release workflow sets no other platform.
+The experimental build in the release workflow names no platform.
 
 The standalone image logs the warning `experimental features are enabled that should not be used in production` at startup, followed by the names of the experimental features that it compiles in.
 The default feature `policy-builtins` causes the warning, because it compiles in the experimental Limitador rate limiter.

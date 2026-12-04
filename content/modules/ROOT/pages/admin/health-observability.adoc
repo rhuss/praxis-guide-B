@@ -9,6 +9,7 @@
 // praxis:docs/operating/tracing.md:3-6,10-17
 // praxis:docs/operating/build-features.md:152-153,256-258
 // praxis:examples/configs/observability/tracing-otlp.yaml:3-4,31-37
+// praxis:examples/configs/operations/container-default.yaml:1-40
 // praxis:Containerfile:38-42,87-88
 // praxis:crates/server/Cargo.toml:53,141
 // praxis:crates/server/src/server.rs:321,706-738
@@ -32,7 +33,7 @@
 // praxis-ai-core:crates/protocol/Cargo.toml:24,58
 // praxis-ai-core:crates/server/Cargo.toml:146
 // ai:server/src/server.rs:111,121,136-142,226-228,281-301,309-351,354-375
-// ai:server/src/reload.rs:69,124-132,179-182,197-211
+// ai:server/src/reload.rs:64-66,69,124-145,179-182,197-211
 // ai:server/src/watcher.rs:4-7
 // ai:server/src/readiness.rs:4-11,26,29,37-52,70-75
 // ai:server/src/main.rs:82
@@ -196,7 +197,7 @@ The Praxis documentation of the embedded snapshot describes this setting, but `p
 
 [WARNING]
 ====
-After the gateway reloads a changed configuration file, the cluster counts in `/ready` stop following the health checks.
+After the gateway successfully reloads a changed configuration file, the cluster counts in `/ready` stop following the health checks.
 The health listener keeps reading the health registry that the gateway built at startup.
 A reload builds a new registry for the rebuilt filter chains and cancels the health check tasks that updated the startup registry.
 ====
@@ -221,7 +222,7 @@ These series answer the first questions about traffic:
 `praxis_http_requests_total` and `praxis_http_request_duration_seconds`:: Count and time completed HTTP requests, labeled by method, status class, route, and cluster.
 Requests that never reach an upstream, such as filter rejections, count here too.
 `praxis_upstream_requests_total`:: Counts requests that reached an upstream endpoint, labeled by cluster, endpoint, and status class.
-The difference to `praxis_http_requests_total` is the responses that the proxy generated itself.
+The difference between the two counts is the responses that the proxy generated itself.
 `praxis_errors_total`:: Counts failed requests once each, labeled by the cause, such as `filter_reject`, `timeout`, or `upstream_unavailable`.
 `praxis_filter_duration_seconds`:: Times each filter hook, but only when the configuration sets `metrics.filter_duration: true`.
 Without `admin.metrics_address`, the histogram is recorded but not exposed, and a startup warning says so.
@@ -292,7 +293,7 @@ The upstream {ai-blob}/examples/configs/time-to-first-token.yaml[TTFT example] n
 These checks show what the health listener reports for the configuration of the deploy page.
 
 . Read the readiness endpoint.
-No cluster in that configuration has a `health_check` block, so `/ready` reports ok.
+That configuration defines no clusters, so `/ready` reports ok.
 +
 Check: `/ready` answers with status ok.
 +
@@ -402,13 +403,14 @@ The chain of the deploy page gains four filters:
 * `time_to_first_token` sits after the router and before the load balancer, as in the upstream TTFT example.
 
 . Validate the configuration with the image that you deploy.
+For the experimental image, use the tag `{ai-experimental-image}`.
 +
 Check: the command exits with code 0.
 +
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/praxis-ai.yaml
 ----

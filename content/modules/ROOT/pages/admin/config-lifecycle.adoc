@@ -4,6 +4,7 @@
 // praxis:docs/operating/configuration.md:63-74,76-80,82-90,92-114,116-136,146-161
 // praxis:docs/operating/diagnostics.md:8-10,22-25,119-128
 // praxis:docs/filters/http/security/policy.md:32
+// praxis:crates/filter/src/builtins/http/security/policy/filter.rs:2090-2094
 // praxis:crates/server/src/main.rs:46-58
 // praxis:crates/server/src/watcher.rs:33-40,77-89,151-156,164-182,224-229,238-246,253-277,329-396,480-496,524-527,548-556,564-569,595-601
 // praxis:crates/server/src/reload.rs:76-128,164-199,231-258
@@ -16,7 +17,7 @@
 // ai:server/src/main.rs:34-46,61-62,80-82
 // ai:server/src/server.rs:37-43,104,111,119-121,280-287,324-350
 // ai:server/src/watcher.rs:31-32,43-80,111-121,126-152,160-215,221-245,252-257
-// ai:server/src/reload.rs:24-29,48-67,69,133-148,164-191,237-303,365-458,464-478
+// ai:server/src/reload.rs:24-29,48-67,69,133-148,164-191,237-458,464-478
 // ai:server/src/pipelines.rs:739
 // ai:docs/operations/README.md:70-76
 // ai:Containerfile:156-157
@@ -76,7 +77,7 @@ Changes to other files in the directory trigger nothing.
 | Skipped.
 The watcher compares the file with the text that the running configuration was parsed from.
 | Reloaded.
-Every event rebuilds and swaps the pipelines.
+Every change in the directory rebuilds and swaps the pipelines.
 
 | After a failed reload
 | Retries the reload after one second, and doubles the wait after each further failure, up to 60 seconds.
@@ -159,7 +160,7 @@ The standalone proxy also keeps sticky-session bindings and the unhealthy flags 
 After a reload, the cluster counts in the gateway's `/ready` stop following the health checks, as xref:admin/health-observability.adoc[Health and observability] explains.
 xref:architecture/state-and-agents.adoc[State and agent traffic] lists the agent and store state that a reload ends or keeps.
 
-[NOTE]
+[WARNING]
 ====
 With Podman on macOS, file changes on the host may not reach the Podman machine, and no reload happens.
 The upstream reload rehearsal runs its commands inside `podman machine ssh` instead.

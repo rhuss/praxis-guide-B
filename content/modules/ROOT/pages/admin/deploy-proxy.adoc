@@ -92,7 +92,7 @@ The admin listeners bind only when `admin.address` or `admin.metrics_address` is
 If you add `admin.address`, validation rejects any non-loopback address unless `insecure_options.allow_public_admin: true` is set.
 Neither the admin API nor the health and metrics listener has authentication.
 The admin API serves `/api/kv/*`, which allows runtime modification of routing and transformation data.
-The hardening guide restricts admin and metrics endpoints to internal networks or loopback addresses.
+The hardening guide says to restrict admin and metrics endpoints to internal networks or loopback addresses.
 The health and metrics listener has no loopback-only validation, so when you bind it to another interface, limit access with network controls.
 
 On a loopback address, both listeners answer `421 Misdirected Request` unless the `Host` header is a loopback IP literal or `localhost`.
@@ -169,6 +169,7 @@ Keep the `admin` block and the listener address.
 xref:overview/first-run.adoc[First run] shows a chain with the `router` and `load_balancer` filters, and xref:architecture/routing-and-backends.adoc[Routing and backends] explains how they pick an upstream.
 +
 Put the files that your configuration references, such as TLS certificates and keys or policy documents, into the same directory, and give their paths under `/etc/praxis`.
+xref:admin/tls.adoc#protect-private-keys[TLS and mTLS] explains the owner and mode that a private key needs.
 The upstream examples use paths such as `/etc/praxis/tls/cert.pem` and `/etc/praxis/policy.yaml`.
 
 . Validate the configuration with the image that you deploy.
@@ -179,14 +180,14 @@ It binds no listener ports.
 It prints warnings, such as active `insecure_options` and likely filter config typos, to stderr.
 On failure, it prints `invalid configuration:` with the error and exits with a non-zero code.
 +
-The mount option `ro` makes the directory read-only in the container, and `Z` gives it a private SELinux label for this container.
+The mount option `ro` makes the directory read-only in the container, and `z` gives it a shared SELinux label, so that a validation container and the running proxy can both read it.
 +
 Check: the command exits with code 0.
 +
 [source,bash,subs="attributes+"]
 ----
 podman run --rm \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
 ----
 // expect: exit 0
@@ -198,7 +199,7 @@ podman run --rm \
 podman run -d --name praxis \
   --cap-drop all \
   -p 8080:8080 \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version}
 ----
 +
@@ -208,7 +209,7 @@ The options follow the container guidance of the hardening guide:
 The hardening guide says to expose only the ports that your listeners require and to keep public traffic and admin or health-check endpoints on separate listeners.
 Port 9902 stays unpublished, and the next section checks it from inside the container.
 * `--cap-drop all` drops all Linux capabilities.
-The hardening guide drops all capabilities except those required for binding to privileged ports.
+The hardening guide says to drop all capabilities except those required for binding to privileged ports.
 * The `ro` option mounts the configuration directory read-only, as the hardening guide suggests for configuration and TLS material.
 
 == Check the startup
@@ -308,7 +309,8 @@ Everything else, including TLS listeners, mTLS, SNI, the admin API, and hot relo
 Policy on the FIPS backend exists only in opt-in build profiles, which are tagged apart from the published image.
 ====
 
-Run the deployment with the tag `{praxis-version}-fips` and these changes:
+The FIPS deployment replaces the standard one: remove a running container `praxis` first with `podman rm -f praxis`.
+Then run the deployment with the tag `{praxis-version}-fips` and these changes:
 
 . Pull the FIPS image.
 +
@@ -334,7 +336,7 @@ Check: on a RHEL 9 host in FIPS mode, the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm -e PRAXIS_REQUIRE_FIPS=1 \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version}-fips --validate
 ----
 // expect: exit 0
@@ -346,7 +348,7 @@ podman run --rm -e PRAXIS_REQUIRE_FIPS=1 \
 podman run -d --name praxis -e PRAXIS_REQUIRE_FIPS=1 \
   --cap-drop all \
   -p 8080:8080 \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version}-fips
 ----
 
@@ -381,6 +383,7 @@ xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and fi
 
 Further pages of the xref:admin/index.adoc[Platform administration guide] continue from this deployment:
 
+* xref:admin/deploy-gateway.adoc[Deploy the AI gateway] runs the gateway image with the same steps.
 * xref:admin/tls.adoc[TLS and mTLS] covers certificates and keys in the configuration directory.
 * xref:admin/health-observability.adoc[Health and observability] covers `/ready` and `/metrics` on the health and metrics listener.
 * xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes to a running proxy reload and which need a restart.

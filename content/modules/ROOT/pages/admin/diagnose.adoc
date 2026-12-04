@@ -11,6 +11,7 @@
 // ai:server/src/readiness.rs:22-29,37-52
 // ai:server/src/store_provision.rs:1138-1143
 // ai:server/src/default.yaml:16-18
+// ai:Cargo.toml:131
 // ai:Containerfile:7,13-14,116,126-129,152-159
 // ai:Containerfile.fips:38
 // ai:docs/operations/README.md:15-19,22-23,47-48,57-63,65-68
@@ -21,6 +22,7 @@
 // ai:docs/features.md:123-125
 // ai:docs/filters/README.md:35-38
 // ai:docs/getting-started/quickstart.md:112-115
+// ai:apis/src/openai/error_response_formatter.rs:4-56
 // ai:docs/getting-started/build-from-source.md:179-189
 // ai:docs/developing/cli-vllm-through-praxis.md:348-352,1095-1101
 // ai:store-backends/src/sqlite.rs:113-125
@@ -40,11 +42,13 @@
 // praxis-ai-core:docs/operating/capacity-planning.md:1-19
 // praxis-ai-core:docs/operating/health-checking.md:380-391
 // praxis-ai-core:docs/getting-started/quickstart.md:81-85
+// praxis-ai-core:docs/operating/reload.md:51-52
 // praxis-ai-core:docs/architecture/life-of-a-request.md:145-153
 // praxis-ai-core:docs/architecture/body-buffering.md:17-21
 // praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:46-47,59-61
 // praxis-ai-core:docs/filters/http/security/policy.md:50,66,68,76,116
 // praxis-ai-core:crates/protocol/src/http/pingora/handler/with_body.rs:250-280
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:198-218,257-282,323-342,429-447
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/mod.rs:252-264
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:15-30,188-192,203-219,342-347,467-480
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2715-2745,3463-3469,3638-3660
@@ -191,7 +195,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/praxis-ai.yaml
 ----
@@ -205,7 +209,7 @@ On failure, the command prints `dump failed:` and exits with code 1.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --dump -c /etc/praxis/praxis-ai.yaml > praxis-ai-effective.yaml
 ----
@@ -250,7 +254,7 @@ curl -sS -i http://127.0.0.1:8080/v1/responses \
 If `curl` cannot connect, look at the listener.
 An `X-Policy-Violation` header means that the `policy` filter answered, as <<policy-denials-that-look-like-gateway-errors>> explains.
 An HTTP error with an OpenAI error body and no `X-Policy-Violation` can come from the provider or from the gateway itself.
-<<backend>> separates the two.
+<<backend>> explains both.
 
 . Read the access record of the request.
 The record names the cluster and the upstream address of the request, or `-` where it has none.
@@ -264,7 +268,7 @@ podman logs praxis-ai 2>&1 | grep diagnose-1
 // expect: contains "diagnose-1"
 
 . Read the request and error counters.
-`praxis_upstream_requests_total` counts only requests that reached an upstream endpoint, so its difference to `praxis_http_requests_total` is the responses that the gateway generated itself.
+`praxis_upstream_requests_total` counts only requests that reached an upstream endpoint, so the difference between it and `praxis_http_requests_total` is the responses that the gateway generated itself.
 +
 Check: the metrics contain series of `praxis_http_requests_total`.
 +
@@ -324,7 +328,7 @@ The log line `config file watcher started` names the file that the gateway loade
 Without a file, the gateway runs its built-in default configuration, whose listener binds `127.0.0.1:8080` inside the container.
 
 | `/healthy` answers, but the proxy port does not
-| With the default Pingora backend, binding an occupied address retries before it fails, while the admin endpoints may already answer.
+| The gateway runs on Pingora, where an occupied listener address makes binding retry before it fails, while the admin endpoints may already answer.
 
 | The container stops after the start
 | Startup failed.
@@ -389,9 +393,9 @@ When the new configuration contains such filters, the gateway logs `stateful fil
 | Symptom | What it points to
 
 | An HTTP error with an OpenAI error body and no `X-Policy-Violation`, such as `401` for a bad key
-| In the upstream quickstart chain, such an error means that the gateway reached the provider.
+| The upstream quickstart reads such an error as proof that the gateway reached the provider, which holds only when the gateway did not generate the error itself.
 The gateway also formats its own errors in the client's protocol: `ai_operation` installs the formatter that the core error path uses, and the agentic loop of the experimental image answers with Responses-formatted `413` and `502`.
-The access record shows whether the request has an upstream address.
+A `code` of `internal_proxy_error`, `downstream_request_error`, or `proxy_status_error`, or one that starts with `upstream_`, comes from the gateway, as xref:admin/deploy-gateway.adoc[Deploy the AI gateway] lists.
 For a provider error, check the key, the model access, and the quota, because authentication, permissions, model access, quota, and request validation fail independently of routing.
 
 | `502` and the log line `upstream hostname resolved to private/reserved IP address`
@@ -588,7 +592,7 @@ podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -e RUST_LOG=debug \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   -c /etc/praxis/praxis-ai.yaml
 ----

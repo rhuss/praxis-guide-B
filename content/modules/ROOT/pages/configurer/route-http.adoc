@@ -286,7 +286,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
 ----
 // expect: exit 0
@@ -301,7 +301,7 @@ A reload applies routes and load balancer endpoints and weights, while a new lis
 podman run -d --name praxis \
   --cap-drop all \
   -p 8080:8080 \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version}
 ----
 +

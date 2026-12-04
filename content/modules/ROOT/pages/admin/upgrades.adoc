@@ -187,7 +187,7 @@ Such a release still builds the FIPS image and runs its hosted image checks, and
 
 The upgrade steps below validate and start a FIPS image with `PRAXIS_REQUIRE_FIPS=1`, as the deploy pages do.
 Validation does not build the listener TLS configurations.
-Both FIPS guides therefore ask you to start the workload with the variable as well and to keep its startup line, which begins with `installed rustls crypto provider`, as evidence.
+Both FIPS guides therefore ask you to start the workload with the variable as well and to keep its startup line with the message `installed rustls crypto provider` as evidence.
 
 == Upgrade the standalone proxy
 
@@ -262,7 +262,7 @@ Check: the command exits with code 0.
 [source,bash]
 ----
 podman run --rm \
-  -v "$PWD/praxis-config-next:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config-next:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:$PRAXIS_TARGET --validate
 ----
 // expect: exit 0
@@ -272,6 +272,7 @@ podman run --rm \
 The directory `praxis-config-rollback` keeps the configuration of the rollback point, and the new configuration takes the name that the start command uses.
 If a `praxis-config-rollback` directory from an earlier upgrade exists, rename it first, because `mv` would move the directory into it.
 For the FIPS image, add `-e PRAXIS_REQUIRE_FIPS=1` to the start command.
+Add the further options of your current start command as well, such as `--userns=keep-id` from xref:admin/tls.adoc[TLS and mTLS].
 +
 [source,bash]
 ----
@@ -281,7 +282,7 @@ mv praxis-config-next praxis-config
 podman run -d --name praxis \
   --cap-drop all \
   -p 8080:8080 \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:$PRAXIS_TARGET
 ----
 
@@ -339,6 +340,7 @@ podman container inspect --format '{{.ImageName}} {{.ImageDigest}}' praxis-ai
 The digest and the directory `praxis-ai-config` together are the rollback point.
 The image name printed with the digest records the enabled features, because the standard, `-experimental`, and `-fips` tags each name one feature set.
 As for the proxy, keep a note of both outside the configuration directory, and run the rollback commands in a shell that has the variable.
+After a return to the rollback point, the container runs the image by its digest, so also note the tag that the digest came from.
 +
 [source,bash]
 ----
@@ -384,7 +386,7 @@ Check: the command exits with code 0.
 [source,bash]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config-next:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config-next:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:$PRAXIS_AI_TARGET \
   --validate -c /etc/praxis/praxis-ai.yaml
 ----
@@ -401,7 +403,7 @@ mv praxis-ai-config-next praxis-ai-config
 podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:$PRAXIS_AI_TARGET \
   -c /etc/praxis/praxis-ai.yaml
 ----
@@ -447,7 +449,7 @@ mv praxis-config-rollback praxis-config
 podman run -d --name praxis \
   --cap-drop all \
   -p 8080:8080 \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   "ghcr.io/praxis-proxy/praxis@$PRAXIS_ROLLBACK_DIGEST"
 ----
 
@@ -461,11 +463,13 @@ Check: the health endpoint answers with ok.
 podman exec praxis wget -qO- http://127.0.0.1:9902/healthy
 ----
 // expect: contains "ok"
++
+The FIPS image carries `curl` for its health check instead, so run `podman exec praxis curl -fsS http://127.0.0.1:9902/healthy` there.
 
-For the gateway, run the same steps with its container, directory, and digest.
+The gateway's steps follow, with its container, directory, and digest.
 A gateway with a store has more to restore than the image and the configuration, and the store comes first.
 
-. For a gateway with a store, stop conversation traffic and drain all new writers before you start the old binary.
+. When the recorded binary reads only the conversation cache, stop conversation traffic and drain all new writers before you start it.
 Rebuild each affected conversation cache as <<persisted-state-across-upgrades>> describes.
 An old binary must not serve continuations against invalidated caches.
 
@@ -479,7 +483,7 @@ mv praxis-ai-config-rollback praxis-ai-config
 podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   "ghcr.io/praxis-proxy/ai@$PRAXIS_AI_ROLLBACK_DIGEST" \
   -c /etc/praxis/praxis-ai.yaml
 ----
@@ -494,6 +498,8 @@ Check: the health endpoint answers with ok.
 podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
 ----
 // expect: contains "ok"
++
+The FIPS image carries `curl` for its health check instead, so run `podman exec praxis-ai curl -fsS http://127.0.0.1:9901/healthy` there.
 
 == Where next
 

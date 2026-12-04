@@ -315,7 +315,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
   --validate -c /etc/praxis/managed.yaml
 ----
@@ -332,7 +332,7 @@ podman rm -f praxis-ai
 podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   -v praxis-ai-state:/var/lib/praxis:U \
   ghcr.io/praxis-proxy/ai:{ai-experimental-image} \
   -c /etc/praxis/managed.yaml
@@ -721,7 +721,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/a2a-routing.yaml
 ----

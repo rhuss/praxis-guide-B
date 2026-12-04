@@ -14,6 +14,8 @@
 // ai:.github/SECURITY.md:5-11
 // ai:docs/developing/release.md:16-19,135-147
 // ai:docs/getting-started/quickstart.md:10,13-15,19-20
+// ai:docs/getting-started/choose-client-and-provider.md:102-104
+// ai:docs/filters/providers/credential_inject.md:6
 // ai:docs/operations/README.md:3-4,15-19
 // ai:Containerfile:9-11,154-159
 // ai:Cargo.toml:127,132
@@ -27,7 +29,7 @@
 // grid:docs/architecture/overview.md:3-6,521
 
 Your applications call model providers, and each one may hold its own provider key and speak its own provider API.
-An AI gateway between the applications and the providers lets every client keep its API shape, while the gateway selects the backend and applies policy.
+An AI gateway between the applications and the providers lets every client keep its API shape, while the gateway selects the backend, replaces the caller's credential with the provider key, and applies policy.
 You are the one who runs that gateway.
 This section takes you from a released container image to a gateway that you deploy, secure, observe, size, change, upgrade, and diagnose, starting with the standalone proxy that the gateway is built on.
 At the end, each instance runs a pinned image, and you keep its digest and its enabled features with its configuration.
@@ -119,7 +121,7 @@ xref:admin/upgrades.adoc[Upgrades and version compatibility] shows how to read t
 
 == Containers first, Kubernetes only for AGN
 
-Every page in this section runs the standalone proxy and the gateway as containers with `podman`.
+Every page in this section except Multi-region with AGN runs the standalone proxy and the gateway as containers with `podman`.
 The Praxis AI README notes that Podman can pull the released image, and the upstream quickstart notes that Podman takes the same arguments as the commands shown there.
 
 This section gives no Kubernetes manifests for Praxis or Praxis AI.
@@ -129,6 +131,7 @@ Whatever the mechanism, the Praxis AI operations checklist asks you to get a gui
 Kubernetes appears only on xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)], because AGN runs on Kubernetes clusters.
 Its operator and its gateways install as separate Helm releases.
 That page documents the AGN flow on existing clusters and is not an executed walkthrough.
+xref:overview/deployment-shapes.adoc[Deployment shapes] compares the standalone proxy, a single gateway, and multi-region gateways.
 
 == Support status
 
@@ -136,5 +139,7 @@ Praxis AI is alpha software: its APIs, configuration, and operational behavior m
 Its security policy gives security updates only to the latest patch release of the current minor line.
 The Praxis security policy lists every 0.x release as unsupported (Alpha).
 During its technical preview, AGN makes no general migration guarantee.
+The Praxis AI documentation states that Praxis, Praxis AI, and the policy engine are versioned independently, and that appearing together in its documentation does not make them a tested compatibility set.
+xref:admin/upgrades.adoc#why-the-pinned-versions-are-not-a-tested-matrix[Upgrades and version compatibility] explains what that means for an upgrade.
 
 xref:overview/versions-and-support.adoc[Versions and support] explains the independent release lines, the release skew between the two images, and the support status of each product.

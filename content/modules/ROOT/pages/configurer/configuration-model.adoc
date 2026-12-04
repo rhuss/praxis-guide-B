@@ -367,7 +367,7 @@ Either way, it can exit with code 0 without reading your file.
 
 . Validate the file with the image that you deploy.
 The images compile different filters, as <<build-features>> explains, so a file that passes on one image can fail on another.
-The mount options work as on the deploy pages: `ro` mounts the directory read-only, and `Z` gives it a private SELinux label.
+The mount options work as on the deploy pages: `ro` mounts the directory read-only, and `z` gives it a shared SELinux label.
 +
 For the standalone proxy, mount the configuration directory and add `--validate`.
 +
@@ -376,7 +376,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version} --validate
 ----
 // expect: exit 0
@@ -389,7 +389,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/praxis-ai.yaml
 ----
@@ -411,7 +411,7 @@ Check: the output lists the pipeline of each listener.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm \
-  -v "$PWD/praxis-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/praxis:{praxis-version} --dump
 ----
 // expect: contains "resolved_listeners"
@@ -423,7 +423,7 @@ Check: `config_source` names your file, not `<built-in default>`.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --dump -c /etc/praxis/praxis-ai.yaml
 ----

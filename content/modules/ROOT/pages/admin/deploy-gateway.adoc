@@ -12,6 +12,7 @@
 // ai:Cargo.toml:122-132
 // ai:Cargo.lock:3878-3879,4035-4037
 // ai:server/src/main.rs:31-46,61-70
+// ai:server/src/lib.rs:24,72-76
 // ai:server/src/server.rs:37-43,83-86,96-109,119-121,317-351,400-435,494-528,640-671,683-701,721-723
 // ai:server/src/commands.rs:14-19,140-158
 // ai:server/src/default.yaml:11-18
@@ -26,7 +27,7 @@
 // praxis-ai-core:docs/operating/configuration.md:135-146
 // praxis-ai-core:docs/operating/diagnostics.md:17-18,95-100
 // praxis-ai-core:docs/operating/observability.md:557-558
-// praxis-ai-core:docs/operating/reload.md:42-43
+// praxis-ai-core:docs/operating/reload.md:42-43,51-52
 // praxis-ai-core:docs/operating/security-hardening.md:190-195
 // url:https://docs.podman.io/en/latest/markdown/podman-run.1.html
 // url:https://docs.podman.io/en/latest/markdown/podman-pull.1.html
@@ -82,8 +83,8 @@ The other experimental filters, such as the token limits, are in neither image a
 Both images run on Alpine as the non-root user `praxis` and start `praxis-ai` in the working directory `/etc/praxis`.
 Neither ships a configuration file, so you mount one and pass its path with `-c`.
 Both expose port 8080 for the proxy listener and port 9901, where their health check probes `http://127.0.0.1:9901/healthy` with `wget`.
-The upstream quickstart states that the image is built for `linux/amd64`, and the experimental build in the release workflow sets no other platform.
-On other hosts, configure AMD64 emulation in your container runtime and keep `--platform linux/amd64` in every command.
+The upstream quickstart states that the image is built for `linux/amd64`, and the experimental build in the release workflow names no platform.
+On other hosts, configure AMD64 emulation in your container runtime and keep `--platform linux/amd64` in every pull and run command.
 
 The image keeps `/etc/praxis` root-owned, because that directory holds the mounted configuration and the gateway has no reason to write there.
 For backends that keep local files, such as the SQLite response store of the experimental image, the image provides the writable state directory `/var/lib/praxis`, owned by `praxis`.
@@ -193,14 +194,14 @@ It returns without starting the gateway.
 On failure, it prints `invalid configuration:` with the error and exits with code 1.
 Validation does not test provider connectivity or permissions.
 +
-The mount option `ro` makes the directory read-only in the container, and `Z` gives it a private SELinux label for this container.
+The mount option `ro` makes the directory read-only in the container, and `z` gives it a shared SELinux label, so that a validation container and the running gateway can both read it.
 +
 Check: the command exits with code 0.
 +
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/praxis-ai.yaml
 ----
@@ -213,13 +214,13 @@ podman run --rm --platform linux/amd64 \
 podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   -c /etc/praxis/praxis-ai.yaml
 ----
 +
 * `-c` names your file.
-Without it, and without a `praxis.yaml` in `/etc/praxis`, the gateway loads its built-in default configuration.
+Without it, without `PRAXIS_CONFIG`, and without a `praxis.yaml` in `/etc/praxis`, the gateway loads its built-in default configuration.
 That configuration binds its listener to `127.0.0.1:8080`, while the upstream quickstart binds `0.0.0.0` so that the container port can be published.
 * `-p 127.0.0.1:8080:8080` publishes the proxy port on the host's loopback address only, as the upstream quickstart does.
 Port 9901 stays unpublished, and the next section checks it from inside the container.
@@ -265,7 +266,7 @@ podman exec praxis-ai wget -qO- http://127.0.0.1:9901/healthy
 // expect: contains "ok"
 
 . Send a first request through the published port.
-With the default Pingora backend, an occupied listener address makes binding retry before it fails, and the admin endpoints may still answer.
+The gateway runs on Pingora, where an occupied listener address makes binding retry before it fails, and the admin endpoints may still answer.
 A passing health check therefore does not show that the proxy listener is bound.
 The request also needs outbound DNS and HTTPS from the container to `api.openai.com`, an OpenAI API key, and access to the model that you request.
 +
@@ -334,6 +335,7 @@ Do not turn off TLS verification to get around a configuration error.
 The release also pushes `ghcr.io/praxis-proxy/ai:{ai-version}-fips`.
 It is built on `ubi9/ubi-minimal` and compiles only the `aws-sigv4-filter` feature.
 It runs as UID 1001 and probes the same health URL with `curl`, so your configuration needs the same `admin.metrics_address`.
+Its in-container health check is `podman exec praxis-ai curl -fsS http://127.0.0.1:9901/healthy`.
 
 [WARNING]
 ====
@@ -364,6 +366,7 @@ xref:overview/versions-and-support.adoc[Versions and support] explains how the g
 Further pages continue from this deployment:
 
 * xref:developer/first-request.adoc[Send your first AI request] covers calling the gateway from application code.
+* xref:admin/tls.adoc[TLS and mTLS] covers HTTPS on the gateway listener.
 * xref:admin/persistence.adoc[Persistence and recovery] covers the state directory and the stores of the experimental image.
 * xref:admin/health-observability.adoc[Health and observability] covers `/ready` and `/metrics` on the health and metrics listener.
 * xref:admin/config-lifecycle.adoc[Configuration lifecycle] covers which changes to a running gateway reload and which need a restart.

@@ -360,7 +360,7 @@ Check: the command exits with code 0.
 ----
 podman run --rm --platform linux/amd64 \
   --secret openai-api-key,type=env,target=OPENAI_API_KEY \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/policy-gateway.yaml
 ----
@@ -375,7 +375,7 @@ podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   -p 127.0.0.1:8080:8080 \
   --secret openai-api-key,type=env,target=OPENAI_API_KEY \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   -c /etc/praxis/policy-gateway.yaml
 ----

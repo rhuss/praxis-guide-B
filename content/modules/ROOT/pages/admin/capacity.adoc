@@ -411,7 +411,7 @@ podman run -d --name praxis-ai --platform linux/amd64 \
   --cap-drop all \
   --ulimit "nofile=$NOFILE_LIMIT:$NOFILE_LIMIT" \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   -c /etc/praxis/praxis-ai.yaml
 ----
@@ -463,7 +463,7 @@ Check: the command exits with code 0.
 [source,bash,subs="attributes+"]
 ----
 podman run --rm --platform linux/amd64 \
-  -v "$PWD/praxis-ai-config:/etc/praxis:ro,Z" \
+  -v "$PWD/praxis-ai-config:/etc/praxis:ro,z" \
   ghcr.io/praxis-proxy/ai:{ai-version} \
   --validate -c /etc/praxis/praxis-ai.yaml
 ----
