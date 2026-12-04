@@ -49,7 +49,9 @@
 // ai:docs/getting-started/choose-client-and-provider.md:19-29,41-44
 // ai:docs/getting-started/quickstart.md:120
 // ai:apis/src/anthropic/routes.rs:195-200
-// ai:docs/conformance/translation-matrix.md:3-8,11-19,35,48,300
+// ai:docs/conformance/translation-matrix.md:3-8,11-19,35,48,208-209,279-280,300
+// ai:docs/filters/apis/anthropic_messages_to_chat_completions_stream.md:6
+// ai:filters/src/register.rs:155-158,405-408
 // ai:docs/conformance/specs/openai-openapi.yaml:2557-2558
 // ai:docs/conformance/openai-responses-state-conformance.md:12-14
 // ai:docs/guides/managed-responses.md:3-7,39-42
@@ -229,6 +231,7 @@ See xref:architecture/life-of-a-request.adoc[Life of a request].
 [[anthropic-messages]]Anthropic Messages::
 The Anthropic API for model calls, which clients send to `POST /v1/messages`.
 Praxis AI forwards it natively to Anthropic or to vLLM serving `/v1/messages`, and it translates it for a Chat Completions backend.
+A source build with the Cargo feature `vertex-anthropic-filter` adapts it for Anthropic models on Vertex AI.
 See xref:developer/choose-api-path.adoc#pick-the-path[Pick the path].
 
 [[chat-completions]]Chat Completions::
@@ -244,7 +247,8 @@ See xref:developer/choose-api-path.adoc#pick-the-path[Pick the path].
 
 [[sse]]SSE::
 Server-sent events, the format of a streamed response with the media type `text/event-stream`.
-On a translated path, streaming needs its own SSE adapter filter next to the request translation.
+Some translated paths, such as Anthropic Messages to Chat Completions, need a separate SSE adapter filter, `anthropic_messages_to_chat_completions_stream`, for streamed responses.
+Chat Completions to Vertex AI Gemini and to Bedrock Converse translate streaming inside their single translation filter.
 See xref:developer/streaming-errors.adoc[Streaming and errors].
 
 [#api-path-modes]
@@ -272,7 +276,8 @@ See xref:developer/choose-api-path.adoc#native-translated-and-managed[Native, tr
 
 [[translated]]Translated::
 A path on which the gateway converts the request to the backend's API and the response back to the client's API.
-Only the documented mapping works, and buffered and streamed responses each need their own evidence and filters.
+Only the documented mapping works, and buffered and streamed responses each need their own evidence.
+Some translations also need a separate filter for streamed responses, as <<sse,SSE>> describes.
 See xref:developer/choose-api-path.adoc#native-translated-and-managed[Native, translated, and managed].
 
 [[translation-matrix]]Translation matrix::
