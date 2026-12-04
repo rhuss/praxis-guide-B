@@ -9,11 +9,11 @@
 // praxis:docs/operating/configuration.md:3,13-14
 // praxis:docs/release.md:109-110
 // praxis:Containerfile:41-42,90
-// praxis:docs/operating/fips.md:23-24,29-30
+// praxis:docs/operating/fips.md:1,23-24,29-30
 // praxis:Containerfile.fips:18-24
 // praxis:SECURITY.md:5-7,26-28
 // praxis:Cargo.toml:77
-// ai:README.md:9-13,41-49,60-63,66-71,89-90,96-100,157-160
+// ai:README.md:9-13,41-49,60-63,66-71,89-90,92,96-100,157-160
 // ai:.github/SECURITY.md:5-11
 // ai:docs/getting-started/choose-client-and-provider.md:11,17,21,27-28,102-104
 // ai:docs/features.md:80-83,103
@@ -21,88 +21,91 @@
 // ai:docs/guides/README.md:34-41
 // ai:docs/filters/README.md:44-47
 // ai:docs/filters/providers/credential_inject.md:6
-// ai:docs/operations/fips.md:19,28
+// ai:docs/operations/fips.md:1,19,28
 // ai:Containerfile.fips:19-22
 // ai:Containerfile:33
 // ai:Cargo.toml:127,132
 // ai:Cargo.lock:4035-4037
 // ai:server/src/watcher.rs:4-7
 // ai:server/src/reload.rs:4
+// ai:assets/praxis-ai-architecture.svg:133-134
 // ai:docs/architecture/response-store.md:3-4,50-51,66-67
 // praxis-ai-core:docs/filters/http/security/credential_injection.md:6,10,12,16
-// praxis-ai-core:docs/filters/http/security/policy.md:6,20,26,30,34
+// praxis-ai-core:docs/filters/http/security/policy.md:6,8,20,26,30,34
 // praxis-ai-core:docs/architecture/overview.md:94-98
 // praxis-ai-core:docs/security/policy-enforcement.md:3-6,23-25
+// praxis-ai-core:tests/integration/fixtures/llm-policy.yaml:4-8,21-28,45-55
 // policy:README.md:15-31,61-64
+// policy:docs/content/builtins.md:3-6,12-21
 // policy:docs/content/auditing.md:19
 // grid:README.md:3-10,17-21,44-45,103-105,138-139
-// grid:docs/architecture/overview.md:3-6,11-12,15-17,21-23,25-26,36-37
+// grid:docs/architecture/overview.md:3-6,11-12,15-17,21-23,25-26,36-37,221
 // grid:docs/technical-preview-scope.md:1-4
 
 [NOTE]
 ====
 This guide is version B of an A/B experiment.
-Two versions of this Praxis guide were written from the same pinned sources, each with a different AI model: https://ro14nd.de/praxis-guide-A/[version A] and https://ro14nd.de/praxis-guide-B/[version B], the one you are reading.
+Two AI models each wrote one version of this guide from the same pinned sources: https://ro14nd.de/praxis-guide-A/[version A] and https://ro14nd.de/praxis-guide-B/[version B], the one you are reading.
 Please read both and tell me in the https://github.com/rhuss/praxis-guide-B/discussions/1[feedback discussion] which one serves you better, and why.
 ====
 
 Your applications call language models, and each of them solves the same problems on its own.
 A client speaks one provider API, while the model that it needs is served through another.
 Each application holds its own provider key.
-The rules about which caller may use which model or tool are repeated in every service.
+Every application repeats the rules about which caller may use which model or tool.
 Once your models run in several clusters, each request also needs a provider that can take it right now.
 
 Praxis AI exists to solve these problems in one place.
 It is an AI gateway: a configurable proxy between your applications and the model providers.
-Your clients keep their API shape, while the gateway selects the backend and applies policy.
+Your clients keep their provider APIs, while the gateway selects the backend and applies policy.
 This guide shows you how to run the gateway, configure it, and call it, starting with a first request through Praxis, the proxy framework that the gateway is built on.
 
-[#start-here]
 == Start here
 
-The guide has three reading paths.
-First run is the default path: xref:overview/first-run.adoc[First run: proxy your first request] starts the released standalone Praxis proxy in a container and sends one request through it, with no prior Praxis knowledge assumed.
+The guide has three reading paths: First run, the AI gateway, and multi-region routing.
+First run is the default path: xref:overview/first-run.adoc[First run: proxy your first request] needs no prior Praxis knowledge.
 The AI gateway is the advanced path, and the guide for your role takes you there:
 
 * If you write the code that calls models, start with the xref:developer/index.adoc[Application developer guide].
 * If you decide which backend serves a request, which provider key it carries, and which caller may use which model, start with the xref:configurer/index.adoc[Gateway configuration guide].
 * If you deploy the proxy and the gateway and keep them running, start with the xref:admin/index.adoc[Platform administration guide].
 
-Multi-region routing is an optional extension on top of the gateway.
-xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)] adds the AI Grid Network (AGN), which tells gateways in several Kubernetes clusters which model providers are available, so that each gateway can pick one for every request.
+Multi-region routing, the third path, is an optional extension on top of the gateway.
+xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)] covers the AI Grid Network (AGN).
+AGN tells gateways in several Kubernetes clusters which model providers are available, so that each gateway can pick one for every request.
 
-== What you can do with it
+== What you can do with Praxis AI
 
-Four situations show what the gateway is for.
+Four situations show what the gateway is for, and the last one adds AGN.
 
 Your team runs a coding client that speaks Anthropic Messages, such as Claude Code, and the model that you want to give it runs on a backend that serves OpenAI Chat Completions.
 The gateway translates the Messages requests for the Chat Completions backend, streamed responses included, and the standard gateway image contains this translation.
-The same translation for OpenAI Responses clients, such as Codex, needs the experimental image, which the project publishes next to the standard one with the experimental OpenAI features added.
-xref:developer/choose-api-path.adoc[Choose an API path] tells you whether the gateway forwards or translates the requests of your client, and which image that takes.
+Clients that speak OpenAI Responses, such as Codex, can also use a Chat Completions backend.
+That managed path needs the experimental image, which Praxis AI publishes next to the standard image with the experimental OpenAI features added.
+xref:developer/choose-api-path.adoc[Choose an API path] tells you whether the gateway forwards or translates your client's requests, and which image your client needs.
 
-Each of your applications holds its own provider key, and with native forwarding the gateway passes that key on to the provider.
-With credential injection, the gateway holds the key instead.
-It adds the key to each request that it routes to a backend with a configured key, and it replaces any value that the client sent in that header.
-On the way back, it strips the injected header from the response, so the key does not reach the client.
-For routes that pick a provider per request, a second filter, another processing step in the gateway, injects the key of the selected provider.
-xref:configurer/credentials.adoc[Provider credentials] sets up both kinds of injection without writing a key into a configuration file.
+When the gateway forwards a request natively, without translation, it passes the application's own provider key on to the provider.
+With credential injection, the gateway holds the key instead and adds it as a request header to each request that it routes to a backend with a configured key.
+It also removes that header from responses, so a backend that echoes the key cannot return it to the client.
+xref:configurer/credentials.adoc[Provider credentials] sets up credential injection without writing a key into a configuration file.
 The gateway then needs to authenticate your callers before they can use its keys, and the next situation shows how.
 
 Your security team wants to decide who may call which model or tool, what data comes back, and where that data may go next, without a policy service next to every application.
-The gateway's `policy` filter makes these decisions with the Praxis Policy Engine, which runs inside the gateway process as linked Rust crates.
-It authenticates callers with JSON Web Tokens (JWTs) or API keys, authorizes their requests, protects data across calls, and can record an audit event for each decision.
-The FIPS variants of the images leave the policy engine out.
-xref:configurer/policy-model.adoc[Policy model and a first policy] writes a first policy that requires a valid JWT and lets callers with a given role use more models.
+The gateway's `policy` filter makes these decisions with the Praxis Policy Engine, which runs inside the gateway process as a compiled-in Rust library.
+The engine authenticates callers with JSON Web Tokens (JWTs) or API keys, authorizes their requests, protects data across calls, and can record an audit event for each decision.
+The FIPS 140-3 variants of the Praxis and Praxis AI images leave the policy engine out.
+xref:configurer/policy-model.adoc[Policy model and a first policy] walks you through a first policy that requires a valid JWT, lets every authenticated caller use one model, and reserves two more models for callers with a given role.
 
 Your models run in several Kubernetes clusters, in cloud services, and behind external APIs, and each request should reach a provider that is available right now.
 Without help, every gateway would need static knowledge of every model backend, remote cluster, health signal, and routing fallback.
 AGN takes that work off the gateways.
 It is a control plane: it decides which providers should be routable, and the gateways route each request.
-Its operator discovers the participating sites, tracks which providers are available, and publishes routing state.
-Each Praxis AI gateway selects a provider for every request from its local copy of that state, and it keeps serving from that copy while the operator is temporarily unavailable.
-xref:admin/multi-region.adoc[The multi-region page] lists what you supply: the clusters, inference backends, credentials, gateway deployments, and connectivity between sites.
+Each Praxis AI gateway selects a provider for every request from its local copy of the routing state that AGN publishes, and it keeps serving from that copy while the AGN operator is temporarily unavailable.
+xref:admin/multi-region.adoc[Multi-region with AGN] lists what you supply: the clusters, inference backends, credentials, gateway deployments, and connectivity between sites.
+A site is one cluster that takes part in AGN.
 
-By the end, you run the standalone proxy and the Praxis AI gateway from their released images, protect model and tool calls with the policy engine, and operate both, with AGN as an option.
+By the end of the guide, you can run the standalone proxy and the Praxis AI gateway from their released images.
+You can also protect model and tool calls with the policy engine, operate both, and add AGN as an option.
 
 == What the parts are
 
@@ -115,17 +118,17 @@ The AI features live in a separate project.
 
 Praxis AI is that project: an AI gateway built on Praxis, which adds the filters that understand model and agent traffic.
 It recognizes the API of a model request, such as OpenAI Responses, OpenAI Chat Completions, or Anthropic Messages.
-It selects a backend by API format, by model, or by Model Context Protocol (MCP) tool name.
-It forwards native provider traffic or translates it for a backend that serves another API, and it routes MCP calls and Agent-to-Agent (A2A) task follow-ups to their backends.
+Backend selection works by API format, by model, or by Model Context Protocol (MCP) tool name.
+Praxis AI forwards native provider traffic or translates it for a backend that serves another API, and it routes MCP calls and Agent-to-Agent (A2A) task follow-ups to their backends.
 Its experimental image can also keep OpenAI Responses and Conversations state at the gateway, in a SQLite or PostgreSQL store.
 
-The Praxis Policy Engine decides who may call which tool, what data comes back, and where that data may go next.
+The Praxis Policy Engine is the library behind the `policy` filter, and it makes the decisions from the security use case above.
 It resolves and validates user, agent, and workload identities, evaluates authorization rules, and exchanges credentials so that each upstream service gets a token scoped to that service.
-It also redacts fields in transit, tracks which tool calls and requests have touched sensitive data, and can emit an audit event for every decision.
-In this guide, the engine runs inside the gateway through the `policy` filter from the use cases above.
+It also redacts fields in transit and tracks which tool calls and requests have touched sensitive data.
 
-The AI Grid Network (AGN) is the control plane for several clusters.
-Its operator watches Kubernetes custom resources, exchanges membership and provider state with the operators of other sites, and publishes a routing overlay: the eligible providers and the rules for choosing among them.
+AGN is the control plane for several clusters.
+Its operator watches Kubernetes custom resources and exchanges membership and provider state with the operators of other sites.
+It publishes the routing state as a routing overlay: the eligible providers and the rules for choosing among them.
 A sidecar delivers the overlay to the gateway as a file, and the gateway can reload it without restarting.
 AGN does not proxy requests, inject provider credentials, or call model backends.
 Praxis AI and Praxis do those jobs.
@@ -136,30 +139,31 @@ AGN is a technical preview.
 Three of the parts run in one gateway process, and AGN runs beside it.
 The diagram shows that process with the clients, backends, and optional parts around it.
 
-image::praxis-stack.svg["The Praxis stack. Applications and SDKs that speak the OpenAI and Anthropic APIs, and agents that speak MCP and A2A, send requests to one Praxis AI gateway. Inside the gateway, the AI filters (classify, translate, tools and state) and the policy filter, which runs the Praxis Policy Engine in process, sit on the Praxis runtime (listeners, TLS, routing, load balancing, reload). The gateway sends requests to model providers and to MCP and A2A backends. Dashed lines carry state, not requests: experimental state goes to a response store in SQLite or PostgreSQL, with the experimental image only, and the optional AGN control plane, a technical preview, sends a routing overlay to the gateway",role=expand]
+image::praxis-stack.svg["The Praxis stack. Applications and SDKs that speak the OpenAI and Anthropic APIs, and agents that speak MCP and A2A, send requests to one Praxis AI gateway. Inside the gateway, the AI filters (classify, translate, tools and state) and the policy filter, which runs the Praxis Policy Engine in process, sit on the Praxis runtime (listeners, TLS, routing, load balancing, reload). The gateway sends requests to model providers and to MCP and A2A backends. Dashed lines carry state, not requests: experimental state goes to a response store in SQLite or PostgreSQL, with the experimental image only, and the optional AGN control plane, a technical preview, sends a routing overlay to the gateway.",role=expand]
 
-Applications and agents send their requests to the gateway in their own API shape.
-Inside the gateway, the Praxis runtime supplies the listeners that accept connections, TLS, routing, and load balancing.
-Praxis AI adds its AI filters and its own server, `praxis-ai`, on top of that runtime, and the server reloads the filter pipelines when the configuration file changes.
+Applications send their requests to the gateway in their provider API, and agents send theirs over MCP or A2A.
+Inside the gateway, the Praxis runtime supplies TLS, routing, load balancing, configuration reload, and the listeners that accept connections.
+Praxis AI adds its AI filters and its own server, `praxis-ai`, on top of that runtime.
+The server watches the configuration file and reloads the filter pipelines when the file changes.
 The `policy` filter runs the policy engine in the same process as the AI filters.
 The gateway forwards each request to a model provider or to an MCP or A2A backend.
 
 The dashed lines carry state, not requests.
 With the experimental image, the gateway keeps Responses state in a response store.
-The optional AGN control plane delivers the routing overlay that the gateway reloads.
+The optional AGN control plane publishes the routing overlay that the gateway reloads.
 
-The standalone `praxis` server runs the Praxis runtime and its filters without the AI layer, from its own release.
-It is the proxy that First run starts.
+The diagram leaves out the standalone `praxis` server, which ships in its own release and runs the Praxis runtime and its filters without the AI layer.
+It is the proxy that the First run page starts.
 
 == Why run them together
 
-Running the parts together moves work out of your applications.
-Without a gateway, each application speaks the API of its provider, holds that provider's key, and carries its own policy checks.
-With Praxis AI, clients keep their provider-native protocols while one policy-driven gateway classifies, transforms, and routes their traffic.
-The policy engine runs inside that gateway, so the policy decisions need no separate policy service or sidecar.
-Depending on the plugins that a policy uses, you may also need an identity provider, a secret store, an approval service, or a session store.
+Running the parts together moves the work from the opening of this page out of your applications.
+Clients keep their provider APIs, while one policy-driven gateway classifies, transforms, and routes their traffic.
+Policy decisions therefore need no separate policy service or sidecar.
+Policies use plugins for identity, secrets, approvals, and session state.
+Depending on the plugins in a policy, you may also need an identity provider, a secret store, an approval service, or a session store.
 
-Praxis stays a general proxy at the same time.
+Keeping the parts in separate projects has its own reasons.
 Praxis AI keeps its AI filters in a separate repository, so that they can evolve independently while Praxis remains useful for general proxy workloads.
 AGN adds the view across clusters that a single gateway does not have, and it stays out of the request path.
 The cost of separate projects is that they release separately, as <<status-and-limits>> explains.
@@ -167,47 +171,52 @@ The cost of separate projects is that they release separately, as <<status-and-l
 == How this guide is organized
 
 The pages fall into six parts.
-The developer and configuration guides assume a running instance, so a reader who does all three jobs starts with the Platform administration guide.
 
-Overview:: This page, xref:overview/first-run.adoc[First run: proxy your first request], xref:overview/deployment-shapes.adoc[Deployment shapes], which compares the standalone proxy, a single AI gateway, and multi-region gateways with AGN, and xref:overview/versions-and-support.adoc[Versions and support].
-How Praxis works:: The explanations behind the tasks, from xref:architecture/life-of-a-request.adoc[Life of a request] through xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters], xref:architecture/routing-and-backends.adoc[Routing and backends], xref:architecture/policy-evaluation.adoc[Policy evaluation], and xref:architecture/state-and-agents.adoc[State and agent traffic] to xref:architecture/deployment-topologies.adoc[Deployment topologies].
+Overview:: This page, xref:overview/first-run.adoc[First run: proxy your first request], xref:overview/deployment-shapes.adoc[Deployment shapes], and xref:overview/versions-and-support.adoc[Versions and support].
+Deployment shapes compares the standalone proxy, a single AI gateway, and multi-region gateways with AGN.
+How Praxis works:: The explanations behind the tasks: xref:architecture/life-of-a-request.adoc[Life of a request], xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters], xref:architecture/routing-and-backends.adoc[Routing and backends], xref:architecture/policy-evaluation.adoc[Policy evaluation], xref:architecture/state-and-agents.adoc[State and agent traffic], and xref:architecture/deployment-topologies.adoc[Deployment topologies].
 Read them when a task page leaves you asking why.
 xref:developer/index.adoc[Application developer guide]:: Choose an API path, send a first request, authenticate, handle streams and errors, use tools and conversation state, run coding harnesses, and troubleshoot a failing request.
 The first page is xref:developer/choose-api-path.adoc[Choose an API path].
-xref:configurer/index.adoc[Gateway configuration guide]:: Route HTTP traffic on the standalone proxy, then route model traffic, inject provider credentials, turn on state and tools, apply request controls, write policies in four steps, and tune traffic.
+xref:configurer/index.adoc[Gateway configuration guide]:: Route HTTP traffic on the standalone proxy, then route model traffic, inject provider credentials, turn on state and tools, apply request controls, write policies in four steps, tune traffic, and look up filters in the filter catalog.
 The first page is xref:configurer/configuration-model.adoc[The configuration model].
 xref:admin/index.adoc[Platform administration guide]:: Deploy the standalone proxy and then the gateway as containers with Podman, and run them: TLS, health, capacity, persistence, configuration changes, upgrades, multi-region with AGN, and diagnosis.
 The first page is xref:admin/deploy-proxy.adoc[Deploy the standalone proxy].
 Reference:: Look up xref:reference/configuration.adoc[configuration blocks], xref:reference/filters.adoc[filters], xref:reference/api-paths.adoc[API paths], xref:reference/build-features.adoc[build features and image profiles], and terms in the xref:reference/glossary.adoc[glossary].
 
-Each page names the gateway image that it needs.
+The developer and configuration guides assume a running instance, so if you do all three jobs, continue from First run with the Platform administration guide.
+
+Each page names the image that it needs.
 Pages about state that the gateway manages, such as stored conversations, need the experimental image.
-The guide leaves writing custom filters in Rust, the full policy language reference, and the full filter reference to the upstream documentation, and xref:overview/versions-and-support.adoc[Versions and support] links them.
+Three topics stay in the upstream documentation: writing custom filters in Rust, the full policy language reference, and the full filter reference.
+xref:overview/versions-and-support.adoc#what-this-guide-does-not-cover[Versions and support] links them.
 
 [#status-and-limits]
 == Status and limits
 
-Each project states its own maturity in its own documents.
-Praxis has not reached `v1.0.0`, and its security policy lists every 0.x release as unsupported, with the label Alpha.
-Praxis AI is alpha software: its APIs, configuration, and operational behavior may change before `v1.0.0`, and only the latest patch release of its current minor line receives security updates.
+Each project states its maturity in its own documents.
+Praxis has not reached version 1.0, and its security policy lists every 0.x release as unsupported, with the label "Alpha".
+Praxis AI is alpha software: its APIs, configuration, and operational behavior may change before version 1.0, and only the latest patch release of its current minor line receives security updates.
 The public API of the policy engine moves between minor versions while its shape settles.
 AGN is a technical preview, and during the preview it makes no general migration guarantee.
 
 The projects also release independently.
 The Praxis AI documentation states that Praxis, Praxis AI, and the policy engine are versioned independently, and that appearing together in the documentation does not make them a tested compatibility set.
-This guide pins one release of each, Praxis {praxis-version}, Praxis AI {ai-version}, Praxis Policy Engine {policy-version}, and AGN {grid-version}, and checks every page against the release of the artifact that the page describes.
+This guide pins one release of each project: Praxis {praxis-version}, Praxis AI {ai-version}, Praxis Policy Engine {policy-version}, and AGN {grid-version}.
+It checks every page against the release of the artifact that the page describes.
 The pinned set is a record of what the guide checked, not a combination that the projects tested together.
 
 The releases differ on the inside as well.
-The Praxis AI image does not run the Praxis {praxis-version} release: Praxis AI takes its Praxis code from the Praxis `main` branch, and its {ai-version} release locks that code to commit `{praxis-ai-core-commit-short}`.
+The Praxis AI image does not run the Praxis {praxis-version} release.
+Praxis AI takes its Praxis code from the `main` branch, and its {ai-version} release locks that code to commit `{praxis-ai-core-commit-short}`.
 The gateway image embeds Praxis Policy Engine {ai-ppe-version}, while the standalone Praxis release pins {praxis-ppe-version}.
 Pages about the gateway therefore describe the code that the gateway image runs, and the policy pages target the gateway.
-xref:overview/versions-and-support.adoc[Versions and support] explains the release lines and what alpha and technical preview mean in these documents.
+xref:overview/versions-and-support.adoc#alpha-technical-preview-and-experimental[Versions and support] explains the release lines and what alpha and technical preview mean in these documents.
 
 == Your first step
 
 If you have not run Praxis before, start with xref:overview/first-run.adoc[First run: proxy your first request].
-You start the standalone proxy with Podman, send a request through it to a backend, and read the log line that the proxy writes for it.
+You start the standalone proxy with Podman, send a request through it to a backend, and read the log line that the proxy writes for the request.
 The page ends by pointing you to the guide for your role.
 
 include::ROOT:partial$baseline-note.adoc[]
