@@ -9,7 +9,7 @@
 // praxis:Containerfile:41
 // praxis:Containerfile.fips:18-21,37
 // praxis:crates/server/Cargo.toml:53
-// praxis:Cargo.toml:77
+// praxis:Cargo.toml:77,102
 // praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:47-77
 // praxis-ai-core:docs/filters/reference.md:8-79
 // praxis-ai-core:docs/operating/configuration.md:685-688
@@ -24,13 +24,14 @@
 // ai:docs/architecture/agentic-protocols.md:30-31
 // ai:docs/filters/control/token_quota.md:3-11
 // ai:docs/developing/release.md:105-108,127,132-133,138-143
-// ai:docs/operations/fips.md:25,28
+// ai:docs/operations/fips.md:25,28,272
+// ai:docs/developing/cli-vllm-through-praxis.md:222-245,286-303
 // ai:docs/guides/managed-responses.md:39-42
 // ai:docs/operations/store/schema-migration.md:12
 // ai:filters/src/register.rs:43-68,131-149,151-160,164-181,184-189,193-210,213-233,236-246,249-262,264-292,296-314,316-324,346-409,411-438,440-478,480-533,535-545,560-567,584-602
 // ai:server/Cargo.toml:24-36,40-59,60-82,103-106
 // ai:apis/Cargo.toml:109-114
-// ai:filters/Cargo.toml:19-35
+// ai:filters/Cargo.toml:19-35,128
 // ai:Cargo.toml:122-132
 // ai:Cargo.lock:4034-4037
 // ai:Containerfile:9-11,107-110
@@ -204,6 +205,7 @@ Standalone `{praxis-version}` builds without its experimental feature `spiffe`.
 The core filter `basic_auth` is not in this catalog.
 The Praxis build documentation keeps it for development and testing, because its credentials live in plaintext configuration, and recommends the policy engine for authentication.
 Standalone `{praxis-version}` builds without its feature `basic-auth-filter`.
+AI `{ai-version}` and AI `{ai-experimental-image}` register it, because the Praxis AI workspace turns that feature on for every build, although the Praxis AI features page lists `basic-auth-filter` as opt-in.
 
 [#observability]
 == Observability

@@ -6,8 +6,9 @@
 // praxis:crates/server/Cargo.toml:53,108-113
 // praxis:Containerfile:41
 // praxis:Containerfile.fips:18-21,37
-// praxis:Cargo.toml:77
-// praxis:docs/operating/build-features.md:48-50,166,172,207-209
+// praxis:Cargo.toml:77,102
+// praxis:docs/release.md:122,141,147,149-151
+// praxis:docs/operating/build-features.md:48-50,163,166,172,193-195,207-209
 // praxis:crates/filter/src/builtins/http/traffic_management/rate_limit/config.rs:47-77
 // praxis-ai-core:docs/filters/reference.md:8-79
 // praxis-ai-core:crates/filter/src/registry.rs:562-632
@@ -17,12 +18,13 @@
 // ai:server/src/lib.rs:98-106
 // ai:server/Cargo.toml:24-82,103-106
 // ai:apis/Cargo.toml:109-114
-// ai:filters/Cargo.toml:19-35
+// ai:filters/Cargo.toml:19-35,128
 // ai:filters/src/register.rs:43-68,131-149,164-181,193-262,264-324,346-438,440-567,584-602,692-732
 // ai:Containerfile:9-11,107-110
 // ai:Containerfile.fips:19-23,38
-// ai:docs/operations/fips.md:28
-// ai:docs/developing/release.md:138-142
+// ai:docs/operations/fips.md:28,272
+// ai:docs/developing/release.md:105-108,127,132-133,138-143
+// ai:docs/developing/cli-vllm-through-praxis.md:222-245,286-303
 // ai:docs/features.md:100-113,120-125
 // ai:docs/filters/reference.md:12-118
 // ai:docs/filters/README.md:44-47
@@ -32,7 +34,7 @@
 // ai:docs/guides/managed-responses.md:39-42
 // ai:docs/operations/store/schema-migration.md:12
 
-This page lists the filters that the pages of this guide configure or describe, one row per filter, grouped by task.
+This page lists the filters that this guide configures or that its developer pages describe, one row per filter, grouped by task.
 xref:configurer/filter-catalog.adoc[Filter catalog] explains the same filters for the gateway configurer.
 The keys of a filter entry in a chain are in xref:reference/configuration.adoc#filter-chains-and-filters[Configuration quick reference].
 The configuration fields of each filter are in the generated references: {praxis-blob}/docs/filters/reference.md[Praxis {praxis-version}], {praxis-ai-core-blob}/docs/filters/reference.md[the Praxis snapshot of the AI gateway], and {ai-blob}/docs/filters/reference.md[Praxis AI].
@@ -162,6 +164,15 @@ Standalone gets it through the default feature `policy-builtins`, and the AI ima
 | Standalone, AI standard, AI experimental.
 No `-fips` tag has it.
 | xref:configurer/policy-model.adoc[Policy model and a first policy], xref:configurer/policy-authorization.adoc[Authorize models and tools], xref:configurer/policy-identity.adoc[Identity and delegation], xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing]
+
+| `basic_auth`
+| Authenticates callers with HTTP Basic credentials (RFC 7617).
+The Praxis build documentation marks it deprecated, for development and testing only.
+| Praxis core.
+Feature `basic-auth-filter`.
+| AI standard, AI experimental.
+The Praxis AI workspace turns the feature on for every build, although the Praxis AI features page lists it as opt-in.
+| xref:developer/authenticate.adoc[Authenticate to the gateway], xref:developer/coding-harnesses.adoc#start-a-gateway-for-the-four-harnesses[Coding harnesses]
 
 | `peer_identity_trust`
 | Lets a request continue only when the downstream mTLS peer identity matches a configured trusted peer.
@@ -561,5 +572,3 @@ Feature `anthropic-mcp-connector-filter`.
 
 The generated references list more filters than these tables.
 xref:configurer/filter-catalog.adoc#other-filters[Filters this guide does not use] names further core filters and AI adapters with their images.
-`basic_auth` has no row either.
-The xref:configurer/filter-catalog.adoc#security[Security] section of the catalog gives the reason, and xref:developer/authenticate.adoc[Authenticate to the gateway] shows what a caller meets when a gateway uses it.
