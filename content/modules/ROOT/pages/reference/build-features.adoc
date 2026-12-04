@@ -1,0 +1,557 @@
+= Build features and image profiles
+
+// Sources:
+// praxis:crates/server/Cargo.toml:1-2,50-141
+// praxis:Containerfile:38-42,48
+// praxis:Containerfile.fips:18-24,37
+// praxis:Makefile:359-370
+// praxis:.github/workflows/release.yaml:363-373,388-400
+// praxis:docs/release.md:138-151
+// praxis:docs/operating/build-features.md:8-38,46-60,78-81,106-111,145-184,256-261
+// praxis:docs/operating/fips.md:17-31,88-103,248-253,276-289
+// praxis:docs/developing/getting-started.md:3-7
+// praxis:examples/configs/observability/tracing-otlp.yaml:15
+// praxis:crates/server/src/startup_checks.rs:430-436
+// praxis:Cargo.toml:77
+// praxis:Cargo.lock:3272-3273
+// praxis-ai-core:docs/operating/build-features.md:132-134,144,146-147,151-153
+// praxis-ai-core:crates/filter/src/registry.rs:577-578,584-585,606-611,626-631
+// ai:server/Cargo.toml:1-2,20-84,103-107
+// ai:filters/Cargo.toml:19-35,86-102,125-128
+// ai:apis/Cargo.toml:109-114
+// ai:Cargo.toml:122-132,135-136
+// ai:Cargo.lock:3878-3879,4035-4037
+// ai:Containerfile:9-11,107-110,116
+// ai:Containerfile.fips:19-25,38
+// ai:Makefile:36-38,104-105,122-123,560-566,602-603,650-652,827-829
+// ai:.github/workflows/release.yaml:118-121,127-129,169-179,235
+// ai:docs/developing/release.md:132-143,250
+// ai:docs/features.md:80-93,100-125
+// ai:docs/operations/fips.md:18-43,110-118,272
+// ai:docs/operations/README.md:15-20,22-23
+// ai:docs/architecture/opentelemetry.md:3-12
+// ai:docs/getting-started/build-from-source.md:12-19,33
+// ai:docs/getting-started/quickstart.md:13-15
+// ai:docs/filters/control/token_quota.md:3-5
+// ai:filters/src/register.rs:44-45,59-63,152-160,164-181,193-210,217-221,241-245,282-291,373-376,384-404,421-425,480-567,643-684
+// ai:server/src/lib.rs:112-123
+// url:https://git-scm.com/docs/git-clone
+// url:https://docs.podman.io/en/latest/markdown/podman-build.1.html
+
+Praxis and Praxis AI decide at build time, through Cargo features, which filters and subsystems a binary contains.
+This page lists the features that each published image builds, the features of the two server crates, and the source build for a feature that no image contains.
+xref:reference/filters.adoc[Filters] gives the images of each filter that this guide uses.
+
+[#image-profiles]
+== Published images
+
+[cols="2,2,3,3"]
+|===
+| Image | Built from | Cargo features | Policy engine
+
+| Standalone, `ghcr.io/praxis-proxy/praxis:{praxis-version}`
+| The Praxis `Containerfile`, on Alpine.
+| The defaults of the `praxis-proxy` crate: `pingora`, `config-reload`, `admin-api`, and `policy-builtins`.
+| Praxis Policy Engine `{praxis-ppe-version}` with every builtin and the experimental Limitador rate limiter.
+
+| Standalone FIPS, `ghcr.io/praxis-proxy/praxis:{praxis-version}-fips`
+| The Praxis `Containerfile.fips`, on `ubi9/ubi-minimal`.
+| `pingora`, `config-reload`, and `admin-api`.
+| None.
+
+| AI standard, `ghcr.io/praxis-proxy/ai:{ai-version}`
+| The Praxis AI `Containerfile`, on Alpine, with its default build argument.
+| `full`, which currently contains `standard`: `aws-sigv4-filter` and `policy-engine`.
+| Praxis Policy Engine `{ai-ppe-version}` with every stable builtin and without the Limitador rate limiter.
+
+| AI experimental, `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`
+| The same `Containerfile`, built with `PRAXIS_AI_FEATURES=full,openai-all,store-all`.
+| `full,openai-all,store-all`.
+It adds the experimental OpenAI groups (Responses, agentic loop, response store, Conversations, compaction, file resolve, and MCP tools) and the SQLite and PostgreSQL store backends, and no other experimental filters.
+| As in AI standard.
+
+| AI FIPS, `ghcr.io/praxis-proxy/ai:{ai-version}-fips`
+| The Praxis AI `Containerfile.fips`, on `ubi9/ubi-minimal`.
+| `aws-sigv4-filter`.
+| None.
+|===
+
+Every run that pushes a standard image also pushes its variants under the same tag, with the suffix `-fips` for Praxis and the suffixes `-experimental` and `-fips` for Praxis AI.
+Praxis publishes no experimental variant of the standalone image.
+
+The AI images run the Praxis snapshot at commit `{praxis-ai-core-commit-short}`, which the `Cargo.lock` file at the Praxis AI {ai-version} tag pins.
+The standalone image runs the Praxis {praxis-version} release.
+xref:overview/versions-and-support.adoc[Versions and support] explains this release skew.
+
+The Praxis AI quickstart states that the image is built for `linux/amd64` and that other hosts need AMD64 emulation in the container runtime.
+The experimental build in the release workflow sets no other platform.
+
+The standalone image logs the warning `experimental features are enabled that should not be used in production` at startup, followed by the names of the experimental features that it compiles in.
+The default feature `policy-builtins` causes the warning, because it compiles in the experimental Limitador rate limiter.
+
+xref:admin/deploy-proxy.adoc[Deploy the standalone proxy] and xref:admin/deploy-gateway.adoc#choose-the-image[Choose the image] run these images.
+xref:developer/index.adoc#which-image[Which image a page needs] maps the API paths of an application to the AI images.
+
+[#compiled-in-and-configured]
+== Compiled in and configured
+
+The Cargo features decide what a binary can run, and the configuration decides what it runs.
+
+A filter that the binary lacks:: A configuration that names a filter the binary was built without fails at startup with an unknown filter type error.
+The FIPS images reject a configuration that names the `policy` filter at startup.
+The Praxis AI operations checklist says to record the source revision or image digest and the enabled features with each configuration, and to run `praxis-ai --validate -c CONFIG` with the deployment binary before startup.
+A feature that the configuration does not use:: A compiled feature stays inactive until the configuration uses it.
+A binary built with `admin-api` binds the admin endpoints only when `admin.address` or `admin.metrics_address` is set.
+A listener's `hot_reload: true` takes effect only in a binary built with `config-reload`.
+The compiled Limitador rate limiter counts only for a policy that declares a `kind: ratelimit/limitador` plugin and lists it under `rate_limits:`.
+A filter that the configuration leaves out:: Leaving a filter out of the configuration does not remove it from the binary.
+`PRAXIS_REQUIRE_FIPS` is a check, not a switch, and it covers what the binary carries.
+The standard builds of both projects fail it whatever the configuration names, because their `policy` filter does cryptography outside the system OpenSSL.
+In Praxis AI, the response store fails it too, except in the certificate-only profile `store-postgres-cert-auth` without `store-postgres`, `store-sqlite`, `openai-compact`, or `openai-mcp-tools`.
+A feature that another crate turns on:: Cargo unions features across the whole dependency graph.
+One crate that depends on `praxis-proxy-filter` with its defaults turns `policy-builtins` back on, and the `policy` filter becomes nameable in a build that was meant to be policy-free.
+`cargo tree -e normal -i praxis-policy` prints nothing when the policy engine is out of the build.
+
+xref:configurer/configuration-model.adoc#build-features[Build features and runtime configuration] shows the same split from the configuration side, and xref:architecture/policy-evaluation.adoc#compiled-in-is-not-configured[Compiled in is not configured] applies it to policy plugins.
+
+[#praxis-ai-features]
+== Praxis AI features
+
+The crate `praxis-ai-proxy` builds the `praxis-ai` binary.
+Its default feature is `full`, and every feature outside `full` is opt-in.
+The tables below group its features by what they add.
+
+[cols="2,4,3"]
+|===
+| Feature | What it contains or adds | Published images
+
+| `full`
+| The default feature set.
+It holds every non-experimental filter, which is currently `standard`.
+| AI standard, AI experimental.
+
+| `standard`
+| `aws-sigv4-filter` and `policy-engine`.
+| AI standard, AI experimental.
+
+| `aws-sigv4-filter`
+| The filters `aws_sigv4_sign` and `openai_chat_completions_to_bedrock_converse`.
+The signature is computed through the system OpenSSL.
+| AI standard, AI experimental, AI FIPS.
+
+| `policy-engine`
+| The `policy` filter of Praxis core with Praxis Policy Engine `{ai-ppe-version}`.
+Praxis AI names the RustCrypto backend and every stable builtin one by one, so the experimental Limitador rate limiter stays out.
+| AI standard, AI experimental.
+|===
+
+[#experimental-openai-groups]
+=== Experimental OpenAI groups
+
+Responses, Conversations, their stores, and the agentic loop are experimental and off by default.
+Every group below depends on `openai-responses`.
+The store-backed groups need a store backend at runtime, so a build pairs them with `store-sqlite`, `store-postgres`, or `store-postgres-cert-auth`.
+
+[cols="2,4,3"]
+|===
+| Feature | What it adds | Published images
+
+| `openai-responses`
+| `openai_responses_request`, `openai_responses_proxy`, `openai_stream_events`, `openai_responses_to_chat_completions`, `openai_doc_extract`, `openai_client_tool_compat`, `openai_file_search_dispatch`, and `openai_web_search_dispatch`.
+| AI experimental.
+
+| `openai-agentic-loop`
+| `openai_agentic_loop`, for ephemeral multi-request agents.
+| AI experimental.
+
+| `openai-file-resolve-filter`
+| `openai_file_resolve`.
+| AI experimental.
+
+| `store`
+| The response store pipeline extension and the filters `openai_responses_store`, `openai_responses_rehydrate`, and `praxis_store_readiness_gate`.
+Each store backend feature turns it on.
+| AI experimental.
+
+| `store-sqlite`
+| The SQLite store backend.
+| AI experimental.
+
+| `store-postgres`
+| The PostgreSQL store backend, with native TLS through the system OpenSSL.
+| AI experimental.
+
+| `store-postgres-cert-auth`
+| The PostgreSQL store backend without password authentication.
+| None.
+The FIPS build can opt in to it.
+
+| `store-all`
+| `store-postgres` and `store-sqlite`.
+| AI experimental.
+
+| `openai-conversations`
+| `openai_conversations`.
+| AI experimental.
+
+| `openai-compact`
+| `openai_responses_compact`.
+| AI experimental.
+
+| `openai-mcp-tools`
+| `openai_mcp_connector` and `openai_mcp_streaming_selector`.
+| AI experimental.
+
+| `openai-all`
+| Every OpenAI group above except the store backends: `openai-agentic-loop`, `openai-file-resolve-filter`, `openai-conversations`, `openai-compact`, and `openai-mcp-tools`.
+| AI experimental.
+|===
+
+[#features-in-no-image]
+=== Features in no published image
+
+No published image builds the features below.
+A configuration that uses one of them needs a source build with the feature, as <<build-from-source>> describes.
+All of them are opt-in, and every feature except `opentelemetry` and `llmd-ext-proc` is experimental.
+
+[cols="3,4,3"]
+|===
+| Feature | What it adds | Explained in
+
+| `token-ceiling-filter`
+| `token_ceiling`.
+| xref:configurer/controls.adoc#token-limits-in-a-source-build[Request controls]
+
+| `token-rate-limit-filter`
+| `token_rate_limit`.
+| xref:configurer/controls.adoc#token-limits-in-a-source-build[Request controls]
+
+| `token-quota-filter`
+| The host plugin `ai/token-quota` of the policy engine, not an HTTP filter.
+| xref:configurer/controls.adoc#pick-the-build[Request controls]
+
+| `inflight-tracker-filter`
+| `inflight_tracker`.
+| xref:configurer/controls.adoc#pick-the-build[Request controls]
+
+| `http-callout-filter`
+| `http_callout`.
+| xref:reference/filters.adoc#ai-control[Filters]
+
+| `azure-ad-filter`
+| `azure_ad`.
+| xref:configurer/credentials.adoc#token-filters-in-a-source-build[Provider credentials]
+
+| `gcp-adc-filter`
+| `gcp_adc`.
+| xref:configurer/credentials.adoc#token-filters-in-a-source-build[Provider credentials]
+
+| `vertex-anthropic-filter`
+| `anthropic_messages_to_vertexai_anthropic`.
+| xref:reference/api-paths.adoc#model-api-paths[API paths]
+
+| `anthropic-mcp-connector-filter`
+| `anthropic_mcp_connector` and `openai_mcp_streaming_selector`.
+| xref:developer/tools-and-agents.adoc#the-anthropic-mcp-connector[Tools and agents]
+
+| `opentelemetry`
+| AI routing spans in the request trace, without an exporter.
+| <<opentelemetry>>
+
+| `llmd-ext-proc`
+| The `ext_proc` filter, a compatibility layer for the EPP protocol of llm-d.
+It is not a general-purpose `ext_proc` extension point.
+| Not covered in this guide.
+|===
+
+Every experimental feature turns on the marker feature `experimental`.
+Selecting `experimental` alone enables neither Responses nor the agentic loop.
+The manifest also defines `basic-auth-filter` as an experimental opt-in, but every Praxis AI build already registers `basic_auth`, as the next section shows.
+
+[#core-features-in-ai-builds]
+=== Praxis core features in every Praxis AI build
+
+Praxis AI takes the Praxis core filter and server crates without their default features, so the `policy` filter comes only through its own `policy-engine` feature.
+Its manifests turn on these Praxis core features for every build, the FIPS build included:
+
+[cols="3,3,4"]
+|===
+| Core feature | Turned on by | What it adds
+
+| `basic-auth-filter`
+| The workspace dependency on the Praxis filter crate.
+| `basic_auth`.
+
+| `spiffe`
+| `praxis-ai-proxy`.
+| `peer_identity_trust`.
+
+| `iterative-request-router`
+| `praxis-ai-apis`.
+| `iterative_request_router`.
+
+| `bound-upstream-request-body`
+| `praxis-ai-apis`.
+| The bound-upstream request-body hook of the filter API.
+
+| `chain-binding`
+| `praxis-ai-apis` and `praxis-ai-filters`.
+| The outbound callout API `register_chain_binding`, with deferred credentials and cluster-staged callouts.
+
+| `admin-api` and `config-reload`
+| `praxis-ai-proxy`.
+| The admin and health endpoints, and the hot reload of configuration files and TLS certificates.
+|===
+
+The first five features are experimental in Praxis core and off in the standalone image.
+The Praxis AI features page and the Praxis AI FIPS guide describe `basic-auth-filter` as an opt-in that is off unless enabled.
+The workspace dependency declaration turns it on wherever a crate inherits the Praxis filter dependency, so the code registers `basic_auth` in every Praxis AI build.
+The Praxis build documentation marks `basic_auth` deprecated, for development and testing only, because its credentials live in plaintext configuration.
+
+[#praxis-features]
+== Praxis features
+
+The crate `praxis-proxy` builds the standalone `praxis` binary.
+Its defaults are `pingora`, `config-reload`, `admin-api`, and `policy-builtins`.
+Every other feature is off, and both standalone images leave it out.
+
+[cols="3,2,5,3"]
+|===
+| Feature | Default | What it adds | Published images
+
+| `pingora`
+| On.
+| The Pingora network backend.
+A build needs a backend.
+| Standalone, Standalone FIPS.
+
+| `config-reload`
+| On.
+| Hot reload of the configuration file and TLS certificates.
+| Standalone, Standalone FIPS.
+
+| `admin-api`
+| On.
+| The management API on `admin.address`, and `/healthy`, `/ready`, and `/metrics` on `admin.metrics_address`.
+| Standalone, Standalone FIPS.
+
+| `policy-builtins`
+| On.
+| The `policy` filter with every builtin of the policy engine, the RustCrypto backend, and the experimental rate limiter.
+| Standalone.
+
+| `otel`
+| Off.
+| OpenTelemetry span export for traces over OTLP.
+| None.
+
+| `hyper`
+| Off, experimental.
+| The hyper network backend, not at parity with Pingora yet.
+The two backends are mutually exclusive.
+| None.
+
+| `basic-auth-filter`
+| Off, experimental.
+| `basic_auth`, deprecated and for development and testing only.
+| None.
+
+| `cloud-events-filter`
+| Off, experimental.
+| `cloud_events`, which sends requests as CloudEvents to an HTTP receiver.
+| None.
+
+| `upstream-binding`
+| Off, experimental.
+| Logical upstream binding for `bound_upstream` conditions and load balancers.
+| None.
+
+| `iterative-request-router`
+| Off, experimental.
+| `iterative_request_router`.
+It turns on `upstream-binding`.
+| None.
+
+| `spiffe`
+| Off, experimental.
+| SPIFFE X.509-SVID peer identity, the `require_named` listener mode, and `peer_identity_trust`.
+| None.
+
+| `slow-start`
+| Off, experimental.
+| The `slow_start` key of a cluster.
+| None.
+
+| `hedged-requests`
+| Off, experimental.
+| Hedging of idempotent requests across healthy endpoints.
+| None.
+
+| `tls-health-check`
+| Off, experimental.
+| TLS handshakes and HTTPS active health probes.
+| None.
+
+| `access-log-syslog`
+| Off, experimental.
+| The syslog sink of `access_log`.
+| None.
+
+| `forward-proxy`
+| Off, experimental.
+| The listener block `forward_proxy`, which validates but accepts no CONNECT requests yet.
+| None.
+
+| `router-json-aliases`, `bound-upstream-request-body`, `chain-binding`
+| Off, experimental.
+| Groundwork and filter API hooks with no in-tree filter that uses them.
+| None.
+
+| `dev`
+| Off.
+| A developer bundle that currently turns on `basic-auth-filter`.
+| None.
+|===
+
+Each experimental feature turns on the marker feature `experimental`, which makes the server log the experimental warning at startup.
+<<policy-engine>> covers the policy features.
+
+[#policy-engine]
+== The policy engine in each build
+
+[cols="2,3,4"]
+|===
+| Build | Policy features | What the `policy` filter contains
+
+| Standalone
+| `policy-builtins`.
+| Praxis Policy Engine `{praxis-ppe-version}`, every builtin, the RustCrypto backend, and the experimental rate limiter `ratelimit/limitador`.
+
+| AI standard and AI experimental
+| `policy-engine` of Praxis AI.
+| Praxis Policy Engine `{ai-ppe-version}`, the RustCrypto backend, and the builtin features `policy-api-key`, `policy-jwt`, `policy-oauth`, `policy-cedar`, `policy-cel`, `policy-opa`, `policy-valkey`, `policy-delegator-vault`, `policy-elicitation-ciba`, and `policy-secrets-vault`.
+No rate limiter.
+
+| Standalone FIPS and AI FIPS
+| None.
+| No `policy` filter.
+
+| Standalone FIPS policy profiles, local builds only
+| `engine`: `policy-engine,policy-crypto-fips`.
+`api-key`: `policy-api-key-fips`.
+`jwt`: `policy-jwt-fips`.
+`both`: `policy-api-key-fips,policy-jwt-fips`.
+| The policy engine on the system OpenSSL backend.
+`make container-fips FIPS_POLICY_PROFILE=<profile>` tags the image `<version>-fips-policy-<profile>`, apart from the published image.
+|===
+
+A granular standalone build selects exactly one crypto backend for the policy engine: `policy-crypto-default` (RustCrypto) or `policy-crypto-fips` (system OpenSSL).
+The engine refuses to compile with neither or both.
+A policy that names a plugin `kind:` the build did not compile in fails to load with an error that names the kind, at startup or on reload.
+
+[#fips-images]
+== FIPS images
+
+Both FIPS images run on `ubi9/ubi-minimal`, with the binary built by Red Hat's `rust-toolset` and linked against UBI's OpenSSL.
+Each FIPS build differs from the standard build of its project only in its Cargo features.
+
+Standalone FIPS:: Builds `pingora`, `config-reload`, and `admin-api`.
+It rejects a configuration that uses the `policy` filter at startup.
+TLS listeners, mTLS, SNI, the admin API, and hot reload work as in the standard build.
+AI FIPS:: Builds `aws-sigv4-filter`.
+It rejects a configuration that names an excluded filter at startup, as it would any unknown filter.
+Anthropic Messages translation, guardrails, metering, the identity and credential filters, the agentic protocol filters, TLS listeners, mTLS, SNI, the admin API, and hot reload behave as in the standard build.
+
+The Praxis AI FIPS guide lists which experimental capabilities a FIPS build of Praxis AI can add:
+
+[cols="3,4"]
+|===
+| Capability | In a FIPS build
+
+| Responses API and agentic loop
+| Experimental opt-in.
+
+| PostgreSQL response store and Conversations API
+| Experimental opt-in through the certificate-only profile `store-postgres-cert-auth`.
+
+| `openai_file_resolve`
+| Experimental opt-in.
+
+| SQLite store, context compaction, and MCP tools
+| Not cleared for the FIPS profile.
+
+| `azure_ad`, `gcp_adc`, and MCP tool dispatch
+| Not cleared for the FIPS profile.
+|===
+
+The Praxis AI Makefile shows an opt-in FIPS build: `make release-fips FIPS_FEATURES=aws-sigv4-filter,openai-responses,openai-file-resolve-filter,openai-conversations,store-postgres-cert-auth`.
+xref:admin/deploy-proxy.adoc#deploy-the-fips-variant[Deploy the FIPS variant], xref:admin/deploy-gateway.adoc#the-fips-image[The FIPS image], and xref:admin/upgrades.adoc#fips-images-across-upgrades[FIPS images across upgrades] cover running them.
+
+[#opentelemetry]
+== OpenTelemetry
+
+No published image exports traces.
+
+Standalone proxy:: The `otel` feature adds OpenTelemetry span export for traces over OTLP and is off by default.
+An upstream example builds it with `cargo run --features otel -p praxis-proxy`.
+AI gateway:: The `opentelemetry` feature adds AI routing decisions to the request trace that Praxis core creates and exports.
+It is off by default, installs no exporter, and parses no OpenTelemetry environment variables.
+The standard, experimental, and FIPS builds leave it out.
+Its design note leaves exporting, propagation, and sampling to Praxis core.
+The Praxis AI workspace takes the Praxis core crates without their `otel` feature, and no Praxis AI feature turns `otel` on.
+
+xref:admin/health-observability.adoc#traces-with-opentelemetry[Traces with OpenTelemetry] describes the spans and the `telemetry` settings.
+
+[#build-from-source]
+== Build with features that no image contains
+
+A feature in no published image needs a binary or an image that you build from source.
+In the commands, `<features>` stands for a comma-separated list of feature names from the tables above.
+xref:configurer/controls.adoc#token-limits-in-a-source-build[Token limits in a source build] runs this build with checks.
+
+[#build-praxis-ai]
+=== Praxis AI
+
+Clone the Praxis AI repository at the release tag, and build an image with the Containerfile:
+
+[source,bash,subs="attributes+"]
+----
+git clone --depth 1 --branch v{ai-version} {ai-repo}.git praxis-ai-src
+podman build -f praxis-ai-src/Containerfile \
+  --build-arg PRAXIS_AI_FEATURES=full,<features> \
+  -t praxis-ai-custom:{ai-version} \
+  praxis-ai-src
+----
+
+The Containerfile compiles `praxis-ai` with `--no-default-features` and the features in `PRAXIS_AI_FEATURES`, which is `full` unless you set it.
+Start the list with `full`, or the image loses the filters of the standard image, such as `policy` and `aws_sigv4_sign`.
+`make container` passes no build argument, so it always builds `full`.
+
+To build the binary instead, run `cargo build --release -p praxis-ai-proxy --features <features>` in the checkout.
+That command keeps the default feature `full`, as the upstream examples `--features openai-all,store-sqlite` and `--features opentelemetry` do.
+`make release` builds with `--no-default-features` and the make variable `PRAXIS_AI_FEATURES`, which is `full` unless you set it.
+The binary is `target/release/praxis-ai`.
+The upstream guide {ai-blob}/docs/getting-started/build-from-source.md[Build from source] lists the prerequisites: Git, Make, curl, and the native build requirements of the development setup.
+
+[#build-praxis]
+=== Praxis
+
+The standalone `Containerfile` runs `cargo build --release --locked -p praxis-proxy` and takes no feature argument, so it always builds the defaults.
+The upstream build features page builds the defaults and a policy-free set like this:
+
+[source,bash]
+----
+cargo build -p praxis-proxy --release
+cargo build -p praxis-proxy --release --no-default-features \
+    --features pingora,config-reload,admin-api
+----
+
+A `--no-default-features` build always names its network backend, `pingora` today.
+The upstream examples add an experimental feature to the defaults with `--features`, such as `--features otel`.
+The {praxis-blob}/docs/developing/getting-started.md#requirements[requirements of the Praxis development setup] list the Rust toolchain and CMake versions.
+
+== Where next
+
+* xref:reference/filters.adoc[Filters] gives the images of each filter, and xref:configurer/filter-catalog.adoc#which-image[Which image includes a filter] explains them for the gateway configurer.
+* xref:overview/deployment-shapes.adoc[Deployment shapes] compares the standard image, the experimental image, and a source build.
+* xref:developer/choose-api-path.adoc[Choose an API path] names the image for every pair of client API and backend.

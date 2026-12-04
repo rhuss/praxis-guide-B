@@ -434,3 +434,12 @@ rules:
       - '\{ai-experimental-image\}'
       - '(?i)native'
       - 'xref:developer/choose-api-path\.adoc'
+
+  # Task 50: reference/build-features
+  - glob: content/modules/ROOT/pages/reference/build-features.adoc
+    require:
+      - 'full,openai-all,store-all'
+      - '\{ai-experimental-image\}'
+      - '\{praxis-ppe-version\}'
+      - '\{ai-ppe-version\}'
+      - '(?i)fips'
