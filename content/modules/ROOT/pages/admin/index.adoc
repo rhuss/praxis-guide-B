@@ -140,6 +140,6 @@ Its security policy gives security updates only to the latest patch release of t
 The Praxis security policy lists every 0.x release as unsupported (Alpha).
 During its technical preview, AGN makes no general migration guarantee.
 The Praxis AI documentation states that Praxis, Praxis AI, and the policy engine are versioned independently, and that appearing together in its documentation does not make them a tested compatibility set.
-xref:admin/upgrades.adoc#why-the-pinned-versions-are-not-a-tested-matrix[Upgrades and version compatibility] explains what that means for an upgrade.
+xref:admin/upgrades.adoc#why-the-pinned-versions-are-not-a-tested-matrix[Upgrades and version compatibility] explains why the pinned versions are not a tested matrix.
 
 xref:overview/versions-and-support.adoc[Versions and support] explains the independent release lines, the release skew between the two images, and the support status of each product.
