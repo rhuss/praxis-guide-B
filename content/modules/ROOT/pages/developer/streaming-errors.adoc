@@ -19,12 +19,13 @@
 // ai:docs/conformance/coding-harness-compatibility.md:5-8,47-57
 // ai:docs/conformance/specs/openai-openapi.yaml:72948-72957,73441-73450,73488-73498,74118-74121,74131-74137,76072-76098
 // ai:docs/operations/store/schema-migration.md:12
-// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:37-42,99-115,323-341
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:37-42,66-68,99-115,226-237,323-341,429-433
 // praxis-ai-core:docs/filters/http/traffic_management/load_balancer.md:46-47,62,76
 // praxis-ai-core:crates/core/src/config/cluster/retry_policy.rs:384-399
+// praxis-ai-core:docs/filters/http/traffic_management/router.md:34
 // praxis-ai-core:docs/filters/http/traffic_management/rate_limit.md:6,10
 // praxis-ai-core:crates/filter/src/builtins/http/traffic_management/rate_limit/mod.rs:394-400
-// url:https://github.com/openai/openai-python/blob/main/README.md
+// url:https://github.com/openai/openai-python/blob/v3.63.0/README.md
 // url:https://www.rfc-editor.org/rfc/rfc9110#name-retry-after
 // url:https://curl.se/docs/manpage.html
 // url:https://docs.astral.sh/uv/guides/scripts/
@@ -35,7 +36,7 @@ A failure later in the stream therefore reaches your client in other ways, or no
 This page shows which events each API path streams through the Praxis AI gateway, what ends a stream, and how errors arrive before and during a stream.
 It also shows which retries the gateway makes and which ones it leaves to your client.
 
-The examples use the gateway of xref:admin/deploy-gateway.adoc[Deploy the AI gateway], which publishes its proxy port on `127.0.0.1:8080`.
+The examples use the gateway of xref:admin/deploy-gateway.adoc[Deploy the AI gateway], which publishes its proxy port on `127.0.0.1:8080` of the host that runs it.
 xref:developer/choose-api-path.adoc[Choose an API path] explains the native, translated, and managed paths that this page refers to.
 
 == What your client receives on each path
@@ -91,7 +92,7 @@ The Responses to Chat Completions translation belongs to the experimental `opena
 == What ends a stream
 
 A complete stream ends with the terminal event of its protocol.
-Upstream's coding-harness evidence uses the same test for a normal stream: the client observes the protocol's terminal event and exits successfully.
+Upstream's coding-harness page names the same criterion as the evidence that it still needs for normal stream completion: the client observes the protocol's terminal event and exits successfully.
 A stream that stops without its terminal event did not complete, even though its status was 200.
 
 A stream through the gateway can stop early for these reasons:
@@ -106,7 +107,7 @@ Before the first chunk, the cluster's `read_timeout_ms` applies instead.
 The filter also limits the accumulated output and the number of output items, and it fails the stream closed when a limit is exceeded.
 * On the Anthropic Messages to Chat Completions path, the backend stream ends without `[DONE]`.
 Your client then gets no `message_delta` and no `message_stop`, so a truncated response reads as a success (https://github.com/praxis-proxy/ai/issues/2044[ai#2044]).
-* On the same path, the translation cannot convert an upstream success after the gateway has sent the response headers.
+* On the same path, the translation fails to convert an upstream success after the response headers went out.
 The gateway then aborts the body, and your client may see a connection error or an incomplete HTTP 200 response.
 
 When the gateway hits an upstream or proxy error after the response headers went out, it writes no error body.
@@ -122,9 +123,10 @@ A failure before the response headers go out gets an ordinary HTTP error respons
 xref:developer/first-request.adoc#read-the-response[Read the response] lists the gateway's error codes and the order in which to check them.
 
 The shape of the error body depends on the filter chain.
-When `ai_operation`, `openai_responses_request`, or `anthropic_messages_request` installed an error formatter, the gateway's own failures arrive in the error envelope of your API.
+When `ai_operation`, `openai_responses_request`, or `anthropic_messages_request` installed an error formatter, the proxy errors that the gateway raises itself, such as an unreachable upstream, arrive in the error envelope of your API.
 Without a formatter, they arrive as RFC 9457 `application/problem+json`.
-An oversized request body gets status 413 with the generic body `{"error":"request body too large"}` on every translation path, not an error in the shape of your API.
+Explicit filter rejections, such as a `rate_limit` 429, carry their own bodies and bypass this formatting, and so does the body-size limit.
+An oversized request body gets status 413 with the generic body `{"error":"request body too large"}`, not an error in the shape of your API.
 
 On the Anthropic Messages to Chat Completions path, the translation turns an upstream 4xx or 5xx response that arrives before the stream into an Anthropic error envelope.
 It does so for streaming and non-streaming requests, and it keeps the upstream status and request ID.
@@ -132,7 +134,7 @@ An upstream success that the translation cannot convert can end in HTTP 500, as 
 
 === Inside the stream
 
-After the headers, an error can only arrive as an event in the stream, and only when the path produces one:
+After the headers, error details can only arrive as an event in the stream, and only when the path produces one:
 
 [cols="2,4"]
 |===
@@ -162,7 +164,7 @@ Any other `error.type` is replaced by a type mapped from the HTTP status, and on
 
 == Cancellation and replay
 
-On managed Responses paths, the gateway does not handle cancellation itself.
+On managed Responses paths, the gateway does not answer the cancel route itself.
 The store filter leaves `+POST /v1/responses/{id}/cancel+` alone, so the request goes to the backend, and upstream calls the route inert while background mode is unsupported.
 A managed path rejects `background: true` with status 400 and the message `background mode is not supported`.
 If the connection of the original request drops, upstream does not guarantee that generation and replay complete.
@@ -189,7 +191,7 @@ The Praxis AI schema upgrade guide calls response and conversation state disposa
 
 == Retries
 
-The gateway retries an upstream attempt only as the retry policy of the cluster allows.
+The gateway retries an upstream attempt only as the retry policy of the cluster or the route allows.
 Without a `retry_policy`, a cluster retries connect failures for idempotent methods only, on the same endpoint.
 Your model requests are `POST` requests, such as `POST /v1/responses`, and the gateway retries a `POST` only when a retry policy sets `allow_non_idempotent`.
 xref:architecture/routing-and-backends.adoc#fallback-and-failover[Fallback and failover] describes the policy and the narrower failover mechanisms, and xref:configurer/tune-traffic.adoc[Tune traffic] shows how the gateway configurer sets it.
@@ -235,7 +237,7 @@ These steps stream a native Responses request through the gateway of the deploy 
 The native route forwards `/v1/responses` with the provider's events unchanged.
 A complete Responses lifecycle ends in `response.completed`, the event that OpenAI emits when the model response is complete.
 
-You need the gateway of the deploy page, `curl`, `uv`, an OpenAI API key, and a model that your account can use, as in xref:developer/first-request.adoc[Send your first AI request].
+You need the gateway of the deploy page, `curl` and `uv` on the host that runs it, an OpenAI API key, and a model that your account can use, as in xref:developer/first-request.adoc[Send your first AI request].
 
 . Set your key and the model, in place of `<your-openai-api-key>` and `<model-available-to-your-account>`:
 +
