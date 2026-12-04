@@ -11,11 +11,18 @@
 // ai:docs/developing/cli-vllm-through-praxis.md:386-393,1084,1095-1101
 // ai:docs/conformance/translation-matrix.md:11-19,87
 // ai:docs/filters/agents/openai_agentic_loop.md:20-21
-// ai:AGENTS.md:296-301
+// ai:AGENTS.md:3-4,296-301
 // ai:apis/src/openai/error_response_formatter.rs:4-10
-// ai:apis/src/openai/responses/agentic_loop/controller.rs:587-602,997-1010
+// ai:apis/src/openai/responses/agentic_loop/controller.rs:365-373,587-602,997-1010
 // ai:apis/src/openai/responses/stream_events/mod.rs:2684-2700
-// ai:apis/src/openai/responses/rehydrate/mod.rs:1336-1344,1364-1369,1819-1826
+// ai:apis/src/openai/responses/rehydrate/mod.rs:1336-1344,1364-1369,1665-1667,1819-1826
+// ai:apis/src/openai/responses/responses_to_chat_completions/error.rs:61-78
+// ai:apis/src/openai/responses/responses_to_chat_completions/mod.rs:1041-1056
+// ai:apis/src/openai/responses/error.rs:17-21
+// ai:apis/src/openai/responses/store/filter.rs:729-736,1104-1108,1637-1652
+// ai:docs/filters/agents/openai_conversations.md:10,12
+// ai:apis/src/openai/conversations/rate_limit.rs:22-34
+// ai:docs/architecture/response-store.md:104-106
 // ai:server/src/store_provision.rs:1103-1109,1138-1143
 // ai:server/src/server.rs:715-724
 // ai:store-backends/src/sqlite.rs:113-116
@@ -23,7 +30,10 @@
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:15-30,55-80,200-221
 // praxis-ai-core:crates/filter/src/builtins/http/security/policy/filter.rs:2715-2718,2742-2745
 // praxis-ai-core:docs/filters/http/security/policy.md:50
-// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:37-42,92-111,323-342,429-447
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:37-42,92-111,198-217,257-281,323-342,429-447
+// praxis-ai-core:crates/protocol/src/http/pingora/handler/with_body.rs:250-280,760-776
+// praxis-ai-core:crates/filter/src/builtins/http/traffic_management/load_balancer/mod.rs:342-349
+// praxis-ai-core:docs/architecture/pingora-handler-lifecycle.md:113-115
 // praxis-ai-core:crates/filter/src/builtins/http/traffic_management/router/mod.rs:632-635
 // praxis-ai-core:crates/filter/src/actions.rs:328-340
 // praxis-ai-core:crates/protocol/src/http/pingora/convert.rs:178-198
@@ -37,7 +47,8 @@
 // praxis-ai-core:crates/filter/src/builtins/http/observability/request_id.rs:23-24,171-190
 // url:https://curl.se/docs/manpage.html
 
-A request through the Praxis AI gateway can fail at your client, at a filter of the gateway, at the `policy` filter, in the state that the gateway keeps, or at the provider.
+A request through the Praxis AI gateway can fail in several places.
+Your client, a filter of the gateway, the `policy` filter, the state that the gateway keeps, and the provider can each end it.
 Several of them answer with the same status code, and the gateway can write its own errors in the envelope that your API uses.
 This page takes a failing request through a fixed order of checks from your side of the connection.
 Each check names the layer that answered and links to the page that explains that layer.
@@ -53,7 +64,8 @@ You need:
 * The address of the gateway.
 * `curl`.
 
-The logs and metrics of the gateway stay on the host that runs it, and the Praxis AI operations checklist tells operators to keep the admin and metrics endpoints private.
+The deployment of the deploy page publishes only the proxy port, so the logs and the health and metrics listener of the gateway stay on the host that runs it.
+The Praxis AI operations checklist tells operators to keep the admin and metrics endpoints private.
 If you do not run the gateway yourself, the platform administrator reads them for you, with the request ID that you send in <<capture-the-answer>>.
 
 [#capture-the-answer]
@@ -125,7 +137,7 @@ The order matters, because the `policy` filter and the gateway itself can both a
 The gateway does not run, or it stopped during startup.
 | Check whether Praxis AI runs and whether its startup log shows a configuration error, as the upstream getting-started guide advises.
 A configuration that names a filter the image lacks fails at startup with an unknown filter type error.
-Both checks need the platform administrator, as <<when-to-escalate>> describes.
+If you do not run the gateway, both checks need the platform administrator, as <<when-to-escalate>> describes.
 
 | An `X-Policy-Violation` header, with any status
 | The `policy` filter.
@@ -140,8 +152,14 @@ For an OpenAI client, upstream names the missing `ai_operation` filter as the ca
 The `detail` field carries the message of the proxy error.
 
 | An error envelope whose `code` is `internal_proxy_error`, `proxy_status_error`, or `downstream_request_error`, or starts with `upstream_`
-| The gateway, on its way to the provider or inside the proxy.
+| The gateway.
+`downstream_request_error` answers a failure on the client side of the request, such as a body read timeout.
+The other codes answer a failure on the way to the provider or inside the proxy.
 | xref:developer/first-request.adoc#read-the-response[Read the response] maps these codes to their causes.
+
+| `400` for a request that carries an `x-praxis-`, `x-ext-protocol-`, or `x-ext-agent-` header
+| The gateway, which reserves these header prefixes.
+| xref:developer/authenticate.adoc#identity-headers[Identity headers].
 
 | `404` with an empty body
 | The `router` filter, when no route matches the path.
@@ -160,25 +178,50 @@ This rejection bypasses the error formatter, so its body has no OpenAI shape.
 | The `rate_limit` filter.
 | xref:developer/streaming-errors.adoc#retries[Retries], which lists the headers that tell your client how long to wait.
 
-| `503` with `Retry-After`
-| The gateway, which shed the request.
-| Overload protection sheds requests before any filter runs.
-A cluster at its `max_connections` ceiling answers with `Retry-After: 1`.
+| `503` with `Retry-After` and an empty body
+| The overload protection of the gateway, before any filter ran.
+| `Retry-After: 5` means memory pressure.
+`Retry-After: 1` means a file descriptor or connection limit of the process or the listener.
+
+| `503` with `Retry-After: 1` and the body `cluster at max_connections`
+| The load balancer, for a cluster at its `max_connections` ceiling.
+| The ceiling on requests in flight to that cluster.
 
 | `508 Loop Detected`
 | The agentic loop of a managed Responses request.
 | The loop reached `max_infer_iters`.
 <<streams-and-tool-loops>> lists the other answers of the loop.
 
-| On a managed Responses request, an error envelope with the `type` `invalid_request_error` or `server_error`, such as `400` with `conversation '<id>' not found` or `500` with `response store is not available`
+| On a managed Responses request, an error envelope with the message `model response mixed server-owned and client-owned tool calls in one round` or `The request exceeds a processing limit set by the platform administrator.`
+| The agentic loop of the gateway.
+| <<streams-and-tool-loops>>.
+
+| On a managed Responses request, an error envelope whose message names a response or a conversation that the store does not hold, such as `response '<id>' not found`
 | The store of the gateway.
 | xref:developer/conversation-state.adoc#when-stored-state-is-gone[When stored state is gone], which lists the answers of the store.
+
+| On a managed Responses request, `500` with the message `response store is not available` or `Internal server error.`
+| The store of the gateway, which is not provisioned.
+| xref:developer/conversation-state.adoc#when-stored-state-is-gone[When stored state is gone], which lists the answers of the store.
+
+| An error envelope from a `/v1/conversations` endpoint, including `429` with the `code` `rate_limit_exceeded`
+| The `openai_conversations` filter.
+It serves these endpoints from the gateway store and never forwards them to a provider.
+| xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Endpoints the gateway serves from its store].
 
 | An error envelope that matches none of the rows above, for example `401` for a bad key
 | The provider.
 | Your key, the model access, and the quota, checked without printing the key.
 The upstream quickstart reads such an error as proof that the gateway reached the provider, which holds once the rows above are ruled out.
+On the OpenAI Responses to Chat Completions path, the translation keeps the provider's status but sets `type` and `code` to one value.
+That value is `server_error` for a provider `401`, `403`, or `5xx`.
 |===
+
+On a managed Responses request, the `type` of an error envelope does not tell the layers apart.
+The loop and the store answer with `invalid_request_error` or `server_error`.
+The Responses to Chat Completions translation gives a provider `401`, `403`, or `5xx` the `type` `server_error` as well.
+The rows therefore match on the message and the status instead.
+An answer without an error envelope that matches no row goes to the platform administrator, together with the captured file.
 
 The rows follow the OpenAI path of the examples.
 xref:developer/streaming-errors.adoc#before-the-stream-starts[Before the stream starts] describes the error shapes on the other paths.
@@ -202,7 +245,7 @@ Of the published images, only the experimental image `ghcr.io/praxis-proxy/ai:{a
 The provider decides whether your account can use the model.
 A `policy` filter with `llm:` routes checks the model before that, and it fails closed by default.
 A body without a usable top-level `model` gets the violation code `llm.model_missing`, and a model that no route permits gets `llm.no_route`, both in `X-Policy-Violation`.
-For a vLLM backend, the model name is the exact served name without a slash, as xref:developer/coding-harnesses.adoc#when-a-harness-fails[When a harness fails] shows.
+For the vLLM backend of the coding-harness setup, the model name is the exact served name without a slash, as xref:developer/coding-harnesses.adoc#when-a-harness-fails[When a harness fails] shows.
 * *The headers.*
 xref:developer/authenticate.adoc#identity-headers[Identity headers] lists the header prefixes that your client must not send.
 
@@ -215,11 +258,14 @@ Read the last event in the file.
 xref:developer/streaming-errors.adoc#what-ends-a-stream[What ends a stream] lists how a complete stream ends on each path, and the translation gaps that make a truncated stream look complete.
 
 On a managed Responses request, the agentic loop answers some failures itself.
-A buffered request gets the status, and a streamed request gets an SSE `error` event instead:
+A buffered request gets the status.
+Once a stream has started, a streamed request gets an SSE `error` event instead, but an initial overflow of the retained-payload budget still gets `413`.
 
 * `508 Loop Detected`, with the message `agentic loop iteration limit exceeded`, when the loop reaches `max_infer_iters`.
-* `502` with the message `model response mixed server-owned and client-owned tool calls in one round`, when the model calls a tool that the gateway runs and a function of your client in the same round.
-* `413` or `502` when the exchange exceeds the retained-payload budget of the loop.
+* `502` with the message `model response mixed server-owned and client-owned tool calls in one round`.
+The model called a tool that the gateway runs and a function of your client in the same round.
+* `413` or `502` with the message `The request exceeds a processing limit set by the platform administrator.`
+The exchange exceeded the retained-payload budget of the loop.
 
 xref:developer/tools-and-agents.adoc#limits-of-the-loop-that-reach-your-client[Limits of the loop that reach your client] gives the defaults, and xref:developer/tools-and-agents.adoc#who-executes-a-tool[Who executes a tool] explains the mixed round.
 
@@ -235,12 +281,12 @@ Its `cluster` and `upstream` fields name the cluster and the upstream address of
 For a proxy error, such as an unreachable upstream, the gateway also logs an `upstream error` line with the error code and the upstream address.
 It logs that line as well when the response headers had already gone out, and your client then gets no error body.
 
-The log holds metadata, not content.
-The Praxis AI contributor guide requires log fields to carry sizes, counts, IDs, and the `type` and `code` classification.
-It keeps request, response, tool-argument, and provider error `message` text out of the logs, because providers echo user input in errors.
-The message of a provider error therefore reaches only your client, so keep the captured file.
+The guidance for coding agents in the Praxis AI repository sets the rules for log fields.
+They carry sizes, counts, IDs, and the `type` and `code` classification.
+Request, response, tool-argument, and provider error `message` text stays out of the logs, because providers echo user input in errors.
+So the message of a provider error is not in the log, and the captured file is where you keep it.
 
-The counter `praxis_errors_total` counts each failed request once, labeled by its cause in `type`: `filter_reject`, `timeout`, `upstream_unavailable`, `upstream_protocol`, `downstream`, or `internal`.
+The counter `praxis_errors_total` counts each request that ends in a proxy error once, labeled by its cause in `type`: `filter_reject`, `timeout`, `upstream_unavailable`, `upstream_protocol`, `downstream`, or `internal`.
 `downstream` means that the client connection failed, which points to your side.
 Requests that overload protection sheds count only in `praxis_overload_rejects_total`.
 `praxis_upstream_requests_total` counts only requests that reached an upstream endpoint, so its difference to `praxis_http_requests_total` is the number of answers that the gateway generated itself.
@@ -267,9 +313,13 @@ The xref:configurer/index.adoc[Gateway configuration guide] and the xref:admin/i
 | xref:admin/diagnose.adoc#symptoms-by-layer[Symptoms by layer].
 The upstream troubleshooting list checks DNS, outbound HTTPS, CA trust, and the cluster, `Host` header, and TLS SNI of the route.
 
-| A `503` with `Retry-After` that persists, or a `413` for a request body that your application must send
+| A `503` with an empty body that persists, or a `413` for a request body that your application must send
 | The platform administrator.
 | xref:admin/capacity.adoc[Capacity planning], which covers overload protection and the body limits of the process.
+
+| A `503` with the body `cluster at max_connections` that persists
+| The gateway configurer.
+| xref:configurer/tune-traffic.adoc[Tune traffic], which covers the `max_connections` of a cluster.
 
 | A `500` with `server_error` from the store on a managed request
 | The platform administrator.
@@ -277,7 +327,7 @@ The upstream troubleshooting list checks DNS, outbound HTTPS, CA trust, and the 
 
 | A stream that ends without its terminal event, on a path without a known gap
 | The platform administrator.
-| The `upstream error` line with your request ID, as <<find-the-record-of-the-request>> describes.
+| The `upstream error` line in the gateway log, as <<find-the-record-of-the-request>> describes.
 
 | An `X-Policy-Violation` code that denies a request you need
 | The gateway configurer.

@@ -131,7 +131,7 @@ The log level comes from `RUST_LOG` when the process starts, and it defaults to 
 Without a runtime log level route, and with `runtime.log_overrides` applied only at the next start, you raise the gateway's log level by starting it again, as <<reproduce-a-failure-with-debug-logging>> shows.
 Only the log records configuration reloads: the gateway writes `config reload complete` or `config reload failed`, and it exports no reload metric.
 
-The counter `praxis_errors_total` counts each failed request once, labeled by its cause in `type`.
+The counter `praxis_errors_total` counts each request that ends in a proxy error once, labeled by its cause in `type`.
 The cause points to a layer:
 
 [cols="1,2,1"]
