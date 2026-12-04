@@ -427,3 +427,10 @@ rules:
       - '\{ai-experimental-image\}'
       - '(?i)source build'
       - 'xref:configurer/filter-catalog\.adoc'
+
+  # Task 49: reference/api-paths
+  - glob: content/modules/ROOT/pages/reference/api-paths.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '(?i)native'
+      - 'xref:developer/choose-api-path\.adoc'

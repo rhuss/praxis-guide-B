@@ -1,0 +1,694 @@
+= API paths
+
+// Sources:
+// ai:apis/src/operation_classifier/mod.rs:4-10,27-31,33-37,45-47,232-265,267-284,290-319,385-422
+// ai:apis/src/operation_classifier/models.rs:13-19,47-67
+// ai:apis/src/operation.rs:111-122,394-411
+// ai:apis/src/openai/responses/routes/mod.rs:13-19,43,191-268,270-276
+// ai:apis/src/openai/conversations/routes.rs:47,289-433
+// ai:apis/src/openai/chat_completions/routes/mod.rs:10-13,29,112-161
+// ai:apis/src/anthropic/routes.rs:71,195-260
+// ai:apis/src/openai/files/routes/mod.rs:48,234-315
+// ai:apis/src/openai/vector_stores/routes/mod.rs:35,119-246
+// ai:apis/src/openai/decisions/routes.rs:32,117-124
+// ai:apis/src/gemini/routes.rs:43,162-209
+// ai:apis/src/bedrock/routes.rs:37,156-187
+// ai:filters/src/register.rs:43-68,131-149,152-160,184-189,346-371,397-409,411-438,480-533
+// ai:filters/src/agentic/mcp/broker/config.rs:204-206,275-278
+// ai:filters/src/agentic/mcp/mod.rs:123-125
+// ai:filters/src/agentic/mcp/broker/mod.rs:263-265,904-928,1945-1948
+// ai:filters/src/agentic/a2a/envelope.rs:79-134
+// ai:docs/filters/core/ai_operation.md:10
+// ai:docs/filters/agents/mcp.md:8,12,22
+// ai:docs/filters/agents/openai_conversations.md:10
+// ai:docs/filters/agents/a2a.md:25
+// ai:docs/architecture/agentic-protocols.md:9-11,27-31,62-73,81-104,257-280,297-306
+// ai:examples/configs/mcp-stateless-broker.yaml:3-13
+// ai:docs/conformance/translation-matrix.md:11-19,35,46-75,106,119-123,154-157,185,295-303
+// ai:docs/conformance/openai-responses-state-conformance.md:3-9,27,54-62,72-80,92,97,112-127
+// ai:docs/conformance/openresponses-translation.md:6-8,12-13,19-21
+// ai:docs/conformance/coding-harness-compatibility.md:3,5-8,66
+// ai:docs/getting-started/choose-client-and-provider.md:17-29,41-42
+// ai:docs/anthropic-messages.md:18-21,25-27
+// ai:docs/getting-started/quickstart.md:19-20,28-53
+// ai:docs/features.md:80-83,103
+// ai:docs/developing/release.md:132-133,138-142
+// ai:Containerfile:9-11
+// ai:.github/workflows/release.yaml:174
+// ai:server/Cargo.toml:25-27,57-59,63-68
+// ai:docs/operations/fips.md:18-28,38-42
+// ai:Containerfile.fips:38
+// ai:server/src/server.rs:317-320,343-351
+// ai:docs/guides/managed-responses.md:39-42
+// ai:docs/operations/store/schema-migration.md:12
+
+This page lists the client-facing API paths of the Praxis AI gateway.
+The first tables rate each client API path for streaming, tools, and state, and name the image that provides it.
+The operation tables list every path that the `ai_operation` classifier recognizes, with its method, operation ID, image, and the guide page that uses it.
+xref:developer/choose-api-path.adoc[Choose an API path] explains how to pick a path.
+
+The gateway serves its health, readiness, and metrics endpoints on a separate admin listener, not on the client paths.
+xref:reference/configuration.adoc#admin[Admin] lists them, and xref:admin/health-observability.adoc[Health and observability] explains them.
+
+[#reading-the-tables]
+== Reading the tables
+
+The Image column uses these labels:
+
+[cols="1,4"]
+|===
+| Label | Image
+
+| Standard
+| `ghcr.io/praxis-proxy/ai:{ai-version}`.
+It builds the default feature set `full`, which contains `aws-sigv4-filter` and `policy-engine`.
+
+| Experimental
+| `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`.
+It builds `full,openai-all,store-all`, which adds the experimental OpenAI groups and the SQLite and PostgreSQL stores, and no other experimental filters.
+
+| Source build
+| No published image has the filter.
+A build of Praxis AI with the named Cargo feature has it.
+|===
+
+The FIPS image `ghcr.io/praxis-proxy/ai:{ai-version}-fips` builds `aws-sigv4-filter` only.
+It has no policy engine and none of the experimental groups.
+Its other filters behave as in the standard build.
+
+The Mode column uses the terms of xref:developer/choose-api-path.adoc#native-translated-and-managed[Native, translated, and managed]:
+
+* Native: the backend serves the client API, and the gateway passes the request on without protocol conversion.
+* Translated: the gateway converts the request to the backend's API and the response back.
+* Managed: the gateway implements part of the API itself and keeps its state.
+
+Statuses in code format, such as `translated`, `lossy`, `gap`, and `passthrough`, are cell values of the upstream {ai-blob}/docs/conformance/translation-matrix.md[translation matrix].
+The matrix status `native` has another meaning: Praxis implements the operation locally and owns the payload.
+xref:developer/choose-api-path.adoc#read-the-translation-matrix[Read the translation matrix for your path] lists every status.
+
+For a path with matrix rows, the Streaming, Tools, and State columns give the statuses of these rows:
+
+* Streaming: the rows Streaming, Streaming terminates correctly (Termination), and Mid-stream upstream failure is surfaced (Mid-stream failure).
+* Tools: the rows Client function tools (Function tools), Tool choice, Parallel tool calls, and Provider-hosted tools (Hosted tools).
+* State: the row Server-side state continuation.
+`n/a` means that the client API has no such concept.
+
+"Not rated" means that the conformance material has no row for the path.
+
+[#model-api-paths]
+== Model API paths
+
+[cols="3,3,3,3,3,2"]
+|===
+| Client API and backend | Mode | Streaming | Tools | State | Image
+
+| Chat Completions, served by OpenAI or a compatible Chat Completions backend
+| Native.
+The matrix lists the surface as `passthrough`, outside its conformance scope.
+| Forwarded without protocol conversion.
+The backend must serve server-sent events (SSE) for streaming.
+| Forwarded without protocol conversion.
+The backend owns the semantics.
+| `n/a`
+| Standard
+
+| Chat Completions, served by Anthropic Messages
+| Translated by `openai_chat_completions_to_anthropic`.
+| `openai_chat_completions_to_anthropic_stream` is the streaming companion.
+Not rated.
+| Not rated.
+| `n/a`
+| Standard
+
+| Chat Completions, served by Azure OpenAI
+| Adapted for the provider by `openai_chat_completions_to_azureai_chat_completions`.
+| `passthrough` on all three rows.
+| `passthrough` on all four rows.
+| `n/a`
+| Standard.
+Entra ID injection needs a source build with `azure-ad-filter`.
+
+| Chat Completions, served by Vertex AI Gemini
+| Translated by `openai_chat_completions_to_vertexai_gemini`.
+| `translated` on all three rows.
+| Function tools `lossy`.
+Tool choice `translated`.
+Parallel tool calls `rejected`.
+Hosted tools `rejected`.
+| `n/a`
+| Standard.
+Token acquisition needs a source build with `gcp-adc-filter`.
+
+| Chat Completions, served by Bedrock Converse
+| Translated by `openai_chat_completions_to_bedrock_converse`.
+| `translated` on all three rows.
+| Function tools `lossy`.
+Tool choice `lossy`.
+Parallel tool calls `rejected`.
+Hosted tools `rejected`.
+| `n/a`
+| Standard, which includes the `aws_sigv4_sign` signer.
+
+| Anthropic Messages, served by Anthropic or by vLLM on `/v1/messages`
+| Native.
+The matrix lists the surface as `passthrough`, with no conformance gate.
+| Forwarded without protocol conversion.
+The backend owns the semantics.
+| Forwarded without protocol conversion.
+The backend owns the semantics.
+| `n/a`
+| Standard
+
+| Anthropic Messages, served by a Chat Completions backend
+| Translated by `anthropic_messages_to_chat_completions`, with `anthropic_messages_to_chat_completions_stream` for streamed responses.
+| Streaming `lossy`.
+Termination `gap`.
+Mid-stream failure `gap`.
+| Function tools `translated`.
+Tool choice `translated`.
+Parallel tool calls `translated`.
+Hosted tools `rejected`.
+| `n/a`
+| Standard
+
+| Anthropic Messages, served by Anthropic models on Vertex AI
+| Endpoint adaptation by `anthropic_messages_to_vertexai_anthropic`.
+| Not rated.
+| Not rated.
+| `n/a`
+| Source build with `vertex-anthropic-filter`, plus `gcp-adc-filter` for token acquisition.
+
+| OpenAI Responses, served by a Responses backend
+| Native.
+| Forwarded without protocol conversion.
+The backend owns the semantics.
+| Forwarded.
+The gateway executes no tools.
+| None.
+A chain without the managed filters claims no state behavior.
+| Standard, with a chain like the one of xref:developer/first-request.adoc[Send your first AI request].
+
+| OpenAI Responses, managed, with a Responses backend
+| Managed.
+The backend serves Responses (native).
+| `openai_stream_events` composes the streams of all agentic rounds into one Responses SSE stream.
+The store replays the events of a completed, stored response.
+| The agentic loop runs MCP, web search, and file search calls at the gateway.
+Function calls return to the client.
+| Claimed: `previous_response_id`, `conversation`, `store`, and the `GET`, `DELETE`, and `input_items` endpoints.
+The backend owns the generation flags.
+| Experimental
+
+| OpenAI Responses, managed, with a Chat Completions backend
+| Managed.
+The backend serves Chat Completions (translated) through `openai_responses_to_chat_completions`.
+| Streaming `translated`.
+Termination `translated`.
+Mid-stream failure `lossy`.
+| Function tools `translated`.
+Tool choice `translated`.
+Parallel tool calls `translated`.
+Hosted tools `lossy`.
+| `gap`
+| Experimental
+|===
+
+xref:developer/choose-api-path.adoc#gap-cells-on-the-client-translation-paths[Gap cells on the client translation paths] describes what a client sees on each `gap` cell of the Anthropic Messages and OpenAI Responses translations.
+
+[WARNING]
+====
+The upstream recipe that composes the managed Responses filters describes itself as a single-owner loopback lab without ingress authentication.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
+====
+
+[#conversations-mcp-and-a2a]
+== Conversations, MCP, and A2A
+
+[cols="2,4,3,1"]
+|===
+| Client API and path | What the gateway does | Conformance material | Image
+
+| OpenAI Conversations, `/v1/conversations` and its items
+| `openai_conversations` serves every matched request from the owner-scoped store and never forwards it upstream.
+`ai_operation` must precede it in the same chain.
+| The matrix lists the eight operations as `native`.
+| Experimental
+
+| MCP, on the paths that the route sends to the `mcp` filter
+| The `mcp` filter reads the JSON-RPC method and the tool, resource, or prompt name.
+With a `servers` key, it brokers a static tool catalog on its public `path`, `/mcp` by default.
+| None of the conformance documents rates this traffic.
+| Standard
+
+| A2A, on the paths that the route sends to the `a2a` filter
+| The `a2a` filter reads the method, its family, whether it streams, and the task ID.
+With task routing, it sends follow-ups to the agent that owns the task.
+It scans the SSE responses of streaming methods for task routes.
+| None of the conformance documents rates this traffic.
+| Standard
+|===
+
+These paths carry classification and routing, not a conformance claim.
+The `mcp` and `a2a` filters are always compiled, with no feature flag.
+
+[#conformance-material]
+== Conformance material
+
+[cols="2,4,4"]
+|===
+| Material | What it rates | What it leaves out
+
+| {ai-blob}/docs/conformance/translation-matrix.md[Translation matrix]
+| Five translation surfaces: Anthropic Messages to Chat Completions, Responses to Chat Completions, and Chat Completions to Gemini, Azure, and Bedrock.
+Its Native surfaces table lists Conversations and `POST /v1/responses` as `native`.
+It lists Chat Completions, Anthropic Messages, and three Responses lifecycle operations as `passthrough`.
+| Chat Completions to Anthropic Messages and Anthropic Messages to Vertex Anthropic are registered adapters without rows.
+The matrix states that the omission is not a claim that they are unsupported.
+Chat Completions is outside its conformance scope, and Anthropic Messages has no conformance gate.
+
+| {ai-blob}/docs/conformance/openai-responses-state-conformance.md[Responses state conformance]
+| The state that managed Responses implements: `previous_response_id`, `conversation`, `store`, and the lifecycle endpoints served from the store.
+| The backend owns the generation flags.
+A passthrough chain without the rehydrate, store, and agentic loop filters claims none of the state behavior.
+The Chat Completions translation profile is out of the page's scope.
+
+| {ai-blob}/docs/conformance/openresponses-translation.md[OpenResponses translation]
+| `openai_responses_to_chat_completions` against the external OpenResponses oracle.
+All 7 in-scope templates pass.
+| The suite never runs against native Responses passthrough.
+10 of 17 templates are out of scope, among them image input, compaction, and the WebSocket templates.
+
+| {ai-blob}/docs/conformance/coding-harness-compatibility.md[Coding harness compatibility]
+| Codex CLI through OpenAI Responses and Claude Code through Anthropic Messages, on native and translated vLLM routes.
+| Harnesses other than these two.
+The results come from Praxis AI build `55e32ba`, not from the {ai-version} release.
+xref:developer/coding-harnesses.adoc[Coding harnesses] lists them.
+|===
+
+[#operations-the-classifier-recognizes]
+== Operations the classifier recognizes
+
+The `ai_operation` filter classifies a request from its method, its path, and its protocol headers, and it never reads the body.
+It ignores the query string and accepts one trailing slash.
+Every image registers it.
+
+* It publishes the application protocol and the operation ID as filter results, which `on_result` branches read, as xref:configurer/route-ai.adoc#by-api-format[By API format] shows.
+* For a matched OpenAI or Anthropic operation, it installs the error formatter of that API, as xref:developer/streaming-errors.adoc#before-the-stream-starts[Before the stream starts] describes.
+* It leaves an unmatched request unchanged, and the routes of the chain decide what happens to it.
+
+The Mode column gives the handling mode of the operation in the classifier's registry:
+
+[cols="1,4"]
+|===
+| Mode | Meaning
+
+| `Passthrough`
+| Forward the operation without inspecting its payload.
+
+| `Inspect`
+| Read selected fields while preserving the forwarded payload.
+
+| `Transform`
+| Rewrite the operation between input and output contracts.
+
+| `Local`
+| Terminate the request and produce the response locally.
+|===
+
+The translation matrix calls the registry mode a classification default, not a transport guarantee.
+A filter in the chain can still answer a `Passthrough` operation locally, as the store filter does for the Responses lifecycle operations.
+
+[#openai-responses]
+=== OpenAI Responses
+
+Application protocol: `openai_responses`.
+
+[cols="3,2,1,4,2"]
+|===
+| Method and path | Operation ID | Mode | Image | Guide page
+
+| `POST /v1/responses`
+| `createResponse`
+| `Transform`
+| Standard forwards it on a native route, where the backend owns the contract.
+On Experimental, a managed chain rehydrates history, calls the backend, and persists the response.
+The mode reflects the translated profile, where Praxis owns the contract.
+| xref:developer/first-request.adoc[Send your first AI request], xref:developer/streaming-errors.adoc[Streaming and errors], xref:developer/tools-and-agents.adoc[Tools and agents], xref:developer/conversation-state.adoc[Conversation state]
+
+| `GET /v1/responses` with a WebSocket upgrade
+| `praxis_createResponseWebSocket`
+| `Passthrough`
+| Standard.
+Praxis defines this operation ID itself, because the pinned OpenAI specification has no HTTP operation for it.
+On the Responses to Chat Completions path, the upgrade reaches the Chat Completions backend unchanged.
+| xref:developer/choose-api-path.adoc#gap-cells-on-the-client-translation-paths[Choose an API path]
+
+| `+GET /v1/responses/{response_id}+`
+| `getResponse`
+| `Passthrough`
+| Standard forwards it to the backend.
+Experimental serves it from the store when `openai_responses_store` is in the chain.
+With `?stream=true`, the store replays the event log of a completed, stored response.
+| xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Conversation state], xref:developer/streaming-errors.adoc#cancellation-and-replay[Streaming and errors]
+
+| `+DELETE /v1/responses/{response_id}+`
+| `deleteResponse`
+| `Passthrough`
+| Standard forwards it to the backend.
+Experimental deletes the response from the store when `openai_responses_store` is in the chain.
+| xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Conversation state]
+
+| `+POST /v1/responses/{response_id}/cancel+`
+| `cancelResponse`
+| `Passthrough`
+| Standard and Experimental forward it to the backend, because the store filter does not handle it.
+Upstream calls it inert while background mode is unsupported.
+| xref:developer/streaming-errors.adoc#cancellation-and-replay[Streaming and errors]
+
+| `+GET /v1/responses/{response_id}/input_items+`
+| `listInputItems`
+| `Passthrough`
+| Standard forwards it to the backend.
+Experimental serves it from the store when `openai_responses_store` is in the chain.
+| xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Conversation state]
+
+| `POST /v1/responses/input_tokens`
+| `Getinputtokencounts`
+| `Passthrough`
+| Standard forwards it to the backend.
+On Experimental, the managed pipeline handles a history selector in the body like a create, and the backend counts the tokens.
+| None
+
+| `POST /v1/responses/compact`
+| `Compactconversation`
+| `Passthrough`
+| Standard forwards it to the backend.
+Experimental answers it locally when `openai_responses_compact` is in the chain.
+Without that filter, on the Responses to Chat Completions path, it reaches the Chat Completions backend unchanged.
+| xref:developer/choose-api-path.adoc#gap-cells-on-the-client-translation-paths[Choose an API path]
+|===
+
+[#openai-conversations]
+=== OpenAI Conversations
+
+Application protocol: `openai_conversations`.
+`openai_conversations` serves every operation when it is in the chain, and only the experimental image registers it.
+xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Endpoints the gateway serves from its store] lists what each endpoint returns.
+
+[cols="3,2,1,1,2"]
+|===
+| Method and path | Operation ID | Mode | Image | Guide page
+
+| `POST /v1/conversations`
+| `createConversation`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+
+| `+GET /v1/conversations/{conversation_id}+`
+| `getConversation`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+
+| `+POST /v1/conversations/{conversation_id}+`
+| `updateConversation`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+
+| `+DELETE /v1/conversations/{conversation_id}+`
+| `deleteConversation`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+
+| `+POST /v1/conversations/{conversation_id}/items+`
+| `createConversationItems`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+
+| `+GET /v1/conversations/{conversation_id}/items+`
+| `listConversationItems`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+
+| `+GET /v1/conversations/{conversation_id}/items/{item_id}+`
+| `getConversationItem`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+
+| `+DELETE /v1/conversations/{conversation_id}/items/{item_id}+`
+| `deleteConversationItem`
+| `Local`
+| Experimental
+| xref:developer/conversation-state.adoc[Conversation state]
+|===
+
+[#openai-chat-completions]
+=== OpenAI Chat Completions
+
+Application protocol: `openai_chat_completions`.
+Praxis proxies the Chat Completions contract rather than owning it.
+
+[cols="3,2,1,1,2"]
+|===
+| Method and path | Operation ID | Mode | Image | Guide page
+
+| `POST /v1/chat/completions`
+| `createChatCompletion`
+| `Passthrough`
+| Standard
+| xref:developer/authenticate.adoc[Authenticate to the gateway], xref:developer/coding-harnesses.adoc[Coding harnesses]
+
+| `GET /v1/chat/completions`
+| `listChatCompletions`
+| `Passthrough`
+| Standard
+| None
+
+| `+GET /v1/chat/completions/{completion_id}+`
+| `getChatCompletion`
+| `Passthrough`
+| Standard
+| None
+
+| `+POST /v1/chat/completions/{completion_id}+`
+| `updateChatCompletion`
+| `Passthrough`
+| Standard
+| None
+
+| `+DELETE /v1/chat/completions/{completion_id}+`
+| `deleteChatCompletion`
+| `Passthrough`
+| Standard
+| None
+
+| `+GET /v1/chat/completions/{completion_id}/messages+`
+| `getChatCompletionMessages`
+| `Passthrough`
+| Standard
+| None
+|===
+
+[#anthropic-messages]
+=== Anthropic Messages
+
+Application protocol: `anthropic_messages`.
+`anthropic_messages_request` processes only the create-message operation, whatever the shape of the body.
+
+[cols="3,2,1,2,2"]
+|===
+| Method and path | Operation ID | Mode | Image | Guide page
+
+| `POST /v1/messages`
+| `messages_post`
+| `Inspect`
+| Standard
+| xref:developer/coding-harnesses.adoc[Coding harnesses], xref:configurer/route-ai.adoc[Route model traffic]
+
+| `POST /v1/messages/count_tokens`
+| `messages_count_tokens_post`
+| `Passthrough`
+| Standard.
+The translation to Chat Completions has no count-tokens translation.
+| xref:developer/coding-harnesses.adoc[Coding harnesses], xref:configurer/route-ai.adoc[Route model traffic]
+
+| `POST /v1/messages/batches`
+| `message_batches_post`
+| `Passthrough`
+| Standard
+| None
+
+| `GET /v1/messages/batches`
+| `message_batches_list`
+| `Passthrough`
+| Standard
+| None
+
+| `+GET /v1/messages/batches/{message_batch_id}+`
+| `message_batches_retrieve`
+| `Passthrough`
+| Standard
+| None
+
+| `+DELETE /v1/messages/batches/{message_batch_id}+`
+| `message_batches_delete`
+| `Passthrough`
+| Standard
+| None
+
+| `+POST /v1/messages/batches/{message_batch_id}/cancel+`
+| `message_batches_cancel`
+| `Passthrough`
+| Standard
+| None
+
+| `+GET /v1/messages/batches/{message_batch_id}/results+`
+| `message_batches_results`
+| `Passthrough`
+| Standard
+| None
+|===
+
+[#models]
+=== Models
+
+Application protocol: `openai_models`, or `anthropic_models` when the request carries the `anthropic-version` header.
+A request with Google credential markers stays unclassified, so native Gemini requests keep their fallback route.
+
+[cols="3,3,1,1,2"]
+|===
+| Method and path | Operation ID | Mode | Image | Guide page
+
+| `GET /v1/models`
+| `listModels`, or `models_list` with `anthropic-version`
+| `Passthrough`
+| Standard
+| xref:developer/coding-harnesses.adoc[Coding harnesses], xref:configurer/policy-model.adoc[Policy model and a first policy]
+
+| `+GET /v1/models/{model}+`
+| `retrieveModel`, or `models_get` with `anthropic-version`
+| `Passthrough`
+| Standard
+| None
+|===
+
+[#other-classified-operations]
+=== Other classified operations
+
+The classifier also recognizes these operations, all with the mode `Passthrough`.
+No page of this guide uses them.
+
+[cols="2,5"]
+|===
+| Application protocol | Method and path
+
+| `openai_files`
+| `GET /v1/files` +
+`POST /v1/files` +
+`+GET /v1/files/{file_id}+` +
+`+DELETE /v1/files/{file_id}+` +
+`+GET /v1/files/{file_id}/content+`
+
+| `openai_vector_stores`
+| `GET /v1/vector_stores` +
+`POST /v1/vector_stores` +
+`+GET /v1/vector_stores/{vector_store_id}+` +
+`+POST /v1/vector_stores/{vector_store_id}+` +
+`+DELETE /v1/vector_stores/{vector_store_id}+` +
+`+POST /v1/vector_stores/{vector_store_id}/search+` +
+`+POST /v1/vector_stores/{vector_store_id}/file_batches+` +
+`+GET /v1/vector_stores/{vector_store_id}/file_batches/{batch_id}+` +
+`+POST /v1/vector_stores/{vector_store_id}/file_batches/{batch_id}/cancel+` +
+`+GET /v1/vector_stores/{vector_store_id}/file_batches/{batch_id}/files+` +
+`+GET /v1/vector_stores/{vector_store_id}/files+` +
+`+POST /v1/vector_stores/{vector_store_id}/files+` +
+`+GET /v1/vector_stores/{vector_store_id}/files/{file_id}+` +
+`+POST /v1/vector_stores/{vector_store_id}/files/{file_id}+` +
+`+DELETE /v1/vector_stores/{vector_store_id}/files/{file_id}+` +
+`+GET /v1/vector_stores/{vector_store_id}/files/{file_id}/content+`
+
+| `openai_decisions`
+| `POST /v1/decisions`
+
+| `google_gemini`
+| `+POST /v1/models/{model}:generateContent+` +
+`+POST /v1/models/{model}:streamGenerateContent+` +
+`+POST /v1/models/{model}:countTokens+` +
+`+POST /v1beta/models/{model}:generateContent+` +
+`+POST /v1beta/models/{model}:streamGenerateContent+` +
+`+POST /v1beta/models/{model}:countTokens+`
+
+| `amazon_bedrock`
+| `+POST /model/{model_id}/invoke+` +
+`+POST /model/{model_id}/invoke-with-response-stream+` +
+`+POST /model/{model_id}/converse+` +
+`+POST /model/{model_id}/converse-stream+`
+|===
+
+[#mcp-and-a2a-methods]
+== MCP and A2A methods
+
+The `ai_operation` classifier does not recognize MCP or A2A requests.
+The `mcp` and `a2a` filters read the JSON-RPC envelope of the request body on the paths that the route sends to them.
+
+=== MCP
+
+The `mcp` filter recognizes the methods `initialize`, `tools/call`, `tools/list`, `resources/read`, `resources/list`, `prompts/get`, `prompts/list`, and `ping`.
+In the stateless profile, clients discover capabilities with `server/discover`.
+An `mcp` filter with a `servers` key acts as the broker, and the broker answers only on its public `path`, `/mcp` by default:
+
+[cols="2,4"]
+|===
+| Request | What the broker does
+
+| `POST` on the public path
+| Handles the JSON-RPC request, from its catalog or by forwarding the call to the server that owns the tool.
+
+| `DELETE` on the public path
+| Terminates the session and cleans up its backend sessions.
+
+| Any other method on the public path
+| Answers 405, or the status of a session rejection, such as 404 for an ended session.
+
+| Any request on another path
+| Answers 404.
+|===
+
+xref:developer/tools-and-agents.adoc#mcp-clients-behind-the-broker[MCP clients behind the broker] describes the two protocol profiles and the answers of a session-based broker.
+xref:configurer/state-tools.adoc#broker-mcp-tools[Broker MCP tools] configures the broker.
+
+=== A2A
+
+The `a2a` filter recognizes eleven methods in four families.
+Configured `method_aliases` map other method names, such as slash-style names, to these methods.
+Any other method is classified as unknown.
+
+[cols="2,4,3"]
+|===
+| Family | Methods | Streaming methods
+
+| Message
+| `SendMessage`, `SendStreamingMessage`
+| `SendStreamingMessage`
+
+| Task
+| `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`
+| `SubscribeToTask`
+
+| Push notification
+| `CreateTaskPushNotificationConfig`, `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, `DeleteTaskPushNotificationConfig`
+| None
+
+| Agent card
+| `GetExtendedAgentCard`
+| None
+|===
+
+xref:developer/tools-and-agents.adoc#a2a-follow-ups[A2A follow-ups] describes which methods task routing sends to the owner of a task.
+xref:configurer/state-tools.adoc#route-a2a-follow-ups[Route A2A follow-ups to the task owner] configures it.
