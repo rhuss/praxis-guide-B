@@ -11,12 +11,16 @@
 // praxis:docs/operating/fips.md:17-31,88-103,248-253,276-289
 // praxis:docs/developing/getting-started.md:3-7
 // praxis:examples/configs/observability/tracing-otlp.yaml:15
-// praxis:crates/server/src/startup_checks.rs:430-436
+// praxis:crates/server/src/startup_checks.rs:404-436
 // praxis:Cargo.toml:77
 // praxis:Cargo.lock:3272-3273
 // praxis-ai-core:docs/operating/build-features.md:132-134,144,146-147,151-153
 // praxis-ai-core:crates/filter/src/registry.rs:577-578,584-585,606-611,626-631
-// ai:server/Cargo.toml:1-2,20-84,103-107
+// praxis-ai-core:crates/filter/Cargo.toml:39,42
+// praxis-ai-core:crates/protocol/Cargo.toml:42-50
+// ai:server/Cargo.toml:1-2,20-84,94,103-107
+// ai:server/src/server.rs:142,321-349
+// ai:server/src/watcher.rs:4-7
 // ai:filters/Cargo.toml:19-35,86-102,125-128
 // ai:apis/Cargo.toml:109-114
 // ai:Cargo.toml:122-132,135-136
@@ -100,8 +104,9 @@ The Cargo features decide what a binary can run, and the configuration decides w
 A filter that the binary lacks:: A configuration that names a filter the binary was built without fails at startup with an unknown filter type error.
 The FIPS images reject a configuration that names the `policy` filter at startup.
 The Praxis AI operations checklist says to record the source revision or image digest and the enabled features with each configuration, and to run `praxis-ai --validate -c CONFIG` with the deployment binary before startup.
-A feature that the configuration does not use:: A compiled feature stays inactive until the configuration uses it.
+A feature that the configuration does not use:: Runtime configuration still gates a compiled feature.
 A binary built with `admin-api` binds the admin endpoints only when `admin.address` or `admin.metrics_address` is set.
+The `praxis-ai` server wires its own admin endpoints and also binds each one only when its key is set.
 A listener's `hot_reload: true` takes effect only in a binary built with `config-reload`.
 The compiled Limitador rate limiter counts only for a policy that declares a `kind: ratelimit/limitador` plugin and lists it under `rate_limits:`.
 A filter that the configuration leaves out:: Leaving a filter out of the configuration does not remove it from the binary.
@@ -271,7 +276,7 @@ The manifest also defines `basic-auth-filter` as an experimental opt-in, but eve
 [#core-features-in-ai-builds]
 === Praxis core features in every Praxis AI build
 
-Praxis AI takes the Praxis core filter and server crates without their default features, so the `policy` filter comes only through its own `policy-engine` feature.
+Praxis AI takes the Praxis core filter and server crates without their default features, so the `policy` filter comes only through its own `policy-engine` feature or through `token-quota-filter`, which turns on the policy engine features of `praxis-ai-filters`.
 Its manifests turn on these Praxis core features for every build, the FIPS build included:
 
 [cols="3,3,4"]
@@ -300,7 +305,8 @@ Its manifests turn on these Praxis core features for every build, the FIPS build
 
 | `admin-api` and `config-reload`
 | `praxis-ai-proxy`.
-| The admin and health endpoints, and the hot reload of configuration files and TLS certificates.
+| The admin and health endpoints, and the TLS certificate watchers.
+The `praxis-ai` server watches its configuration file with its own watcher, outside this feature.
 |===
 
 The first five features are experimental in Praxis core and off in the standalone image.
@@ -313,7 +319,8 @@ The Praxis build documentation marks `basic_auth` deprecated, for development an
 
 The crate `praxis-proxy` builds the standalone `praxis` binary.
 Its defaults are `pingora`, `config-reload`, `admin-api`, and `policy-builtins`.
-Every other feature is off, and both standalone images leave it out.
+`policy-builtins` turns on `policy-engine` and the experimental `policy-experimental-ratelimit`, so the standalone image contains both, and its startup warning names `policy-experimental-ratelimit`.
+Every other feature is off by default, and both standalone images leave it out.
 
 [cols="3,2,5,3"]
 |===
@@ -547,7 +554,7 @@ cargo build -p praxis-proxy --release --no-default-features \
 ----
 
 A `--no-default-features` build always names its network backend, `pingora` today.
-The upstream examples add an experimental feature to the defaults with `--features`, such as `--features otel`.
+The upstream examples add a feature to the defaults with `--features`, such as `--features otel`.
 The {praxis-blob}/docs/developing/getting-started.md#requirements[requirements of the Praxis development setup] list the Rust toolchain and CMake versions.
 
 == Where next
