@@ -22,7 +22,9 @@
 // ai:docs/filters/README.md:35-38
 // ai:docs/getting-started/quickstart.md:112-115
 // ai:docs/getting-started/build-from-source.md:179-189
-// ai:docs/developing/cli-vllm-through-praxis.md:348-352,388-393,1095-1101
+// ai:docs/developing/cli-vllm-through-praxis.md:348-352,1095-1101
+// ai:store-backends/src/sqlite.rs:113-125
+// ai:docs/architecture/response-store.md:95-96,104-106
 // ai:docs/developing/release.md:135-142
 // ai:docs/conformance/translation-matrix.md:87,101-102
 // ai:docs/anthropic-messages.md:591-594,602-606
@@ -438,9 +440,7 @@ The Praxis AI schema upgrade guide calls response and conversation state disposa
 
 | The gateway exits at start with `fatal: initial response-store provisioning failed:`
 | The store could not be provisioned, and the gateway exits with code 1.
-
-| The first `/v1/responses` request fails with `500` and `unable to open database file`
-| The SQLite `database_url` points to a path that the container user cannot write.
+A SQLite `database_url` that points to a path the container user cannot write is one cause.
 Point it at `/var/lib/praxis`, the state directory that the image provides.
 
 | A request that needs the store fails closed
