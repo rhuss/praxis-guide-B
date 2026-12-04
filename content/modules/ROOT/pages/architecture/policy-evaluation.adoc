@@ -70,6 +70,7 @@ The build also decides which plugin kinds a policy can name.
 The AI image's `policy-engine` feature selects the stable plugins one by one, among them JWT and API-key identity, OAuth token exchange and Vault delegation, CIBA approval, the Cedar, CEL, and OPA decision points, and the Valkey session store.
 It leaves out the experimental Limitador rate limiter, the only rate-limit plugin that the policy engine ships.
 A policy that names a plugin kind the build did not compile in fails to load.
+xref:configurer/policy-model.adoc[Policy model and a first policy] writes a first policy for the gateway.
 
 == Where the filter sits
 
@@ -136,10 +137,12 @@ Identity resolution is a separate hook, `identity.resolve`, that runs ahead of t
 It turns verified credentials into the attributes that rules read.
 A request can carry three identities, and each identity plugin fills its own namespace: the end user in `subject.*`, the calling application or OAuth client in `client.*`, and the calling workload in `caller_workload.*`.
 A calling agent identifies itself through the workload identity, with its SPIFFE JWT-SVID.
+xref:configurer/policy-identity.adoc[Identity and delegation] configures these identities and delegation.
 
 === Authorization and delegation
 
 Authorization rules read those attributes in predicates, or they hand the decision to an embedded decision point: Cedar, CEL, or OPA/Rego.
+xref:configurer/policy-authorization.adoc[Authorize models and tools] writes such rules.
 
 Delegation is an explicit effect, not a side effect of forwarding.
 A `delegate` step in `pre_invocation` mints a downstream credential scoped to the target audience and permissions.
@@ -176,6 +179,7 @@ A policy that names an unregistered plugin kind fails at startup with an error t
 ====
 
 Without a sink, a denial is still visible in the `X-Policy-Violation` header of the response, and most denials also appear in the filter's log messages under the target `policy.filter`.
+xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing] covers the data controls and the audit records from the configurer's side.
 
 == Fail-closed defaults and denials
 
@@ -222,3 +226,4 @@ The filter answers a denial according to the protocol and the stage:
 
 Each of these responses carries the header `X-Policy-Violation` with the violation code.
 The code names the rule that fired but carries no user data or claims, and the filter source describes it as a stable identifier for audit and SIEM pipelines.
+xref:developer/troubleshoot.adoc#who-answered[Troubleshoot a failing request] shows how a caller tells such a denial from a provider error.

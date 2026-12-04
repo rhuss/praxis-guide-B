@@ -85,8 +85,8 @@ To proxy real traffic, a standalone deployment needs its own configuration file 
 This shape has no AI features.
 Praxis develops them in a separate repository, and its architecture overview points AI inference and agent use cases to the AI gateway on `praxis-ai`, not to the core `praxis` binary.
 
-First run, in this section, starts this image and sends a first request through it.
-After that, the Platform administration guide covers deploying the standalone proxy, and the Gateway configuration guide covers HTTP routing.
+xref:overview/first-run.adoc[First run], in this section, starts this image and sends a first request through it.
+After that, the xref:admin/index.adoc[Platform administration guide] covers xref:admin/deploy-proxy.adoc[deploying the standalone proxy], and the xref:configurer/index.adoc[Gateway configuration guide] covers xref:configurer/route-http.adoc[HTTP routing].
 
 == Single AI gateway
 
@@ -147,12 +147,13 @@ Examples are `token_rate_limit` (feature `token-rate-limit-filter`), `token_ceil
 |===
 
 A source build selects the features at compile time, either with `cargo build -p praxis-ai-proxy --features <features>` or with the `PRAXIS_AI_FEATURES` build argument of the Containerfile.
+xref:reference/build-features.adoc#build-from-source[Build features and image profiles] shows how to build with features that no published image contains.
 In this guide, the first AI request and basic routing use the standard image.
 Pages about managed state, the agentic loop, or managed MCP tool execution name the `{ai-experimental-image}` image.
 Pages about token limits name the source build and its Cargo feature.
 
-The Platform administration guide covers deploying the AI gateway and choosing between the standard and experimental images.
-The Gateway configuration guide covers routing model traffic to providers, and the Application developer guide covers calling the gateway from application code.
+The xref:admin/index.adoc[Platform administration guide] covers xref:admin/deploy-gateway.adoc[deploying the AI gateway] and choosing between the standard and experimental images.
+The xref:configurer/index.adoc[Gateway configuration guide] covers xref:configurer/route-ai.adoc[routing model traffic to providers], and the xref:developer/index.adoc[Application developer guide] covers calling the gateway from application code.
 
 == Multi-region gateways with AGN
 
@@ -191,4 +192,4 @@ AGN examples and qualifications that need them must document the required Cargo 
 The AGN README asks for gateway images with the filters that the deployment requires, and it notes that matching version numbers alone do not establish compatibility.
 This guide presents no chart and image combination as qualified.
 
-The multi-region page of the Platform administration guide documents the AGN flow, its prerequisites, and the preview limits, without an executed walkthrough.
+The xref:admin/multi-region.adoc[multi-region page] of the xref:admin/index.adoc[Platform administration guide] documents the AGN flow, its prerequisites, and the preview limits, without an executed walkthrough.

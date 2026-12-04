@@ -52,6 +52,7 @@ First a filter picks a cluster, a named group of backend endpoints.
 Then the `load_balancer` filter picks one endpoint of that cluster, using the cluster's strategy and the health state of its endpoints.
 The `router` filter makes the first decision from the path, the host, and the headers of the request.
 Praxis AI adds filters that make it from what the request contains: its API format, its model, or the MCP tool it calls.
+xref:architecture/life-of-a-request.adoc#the-request-phase-and-routing-stages-5-and-6[Life of a request] shows where in the pipeline both decisions happen.
 
 [NOTE]
 ====
@@ -144,6 +145,7 @@ A configuration can also declare clusters at the top level.
 The top-level `clusters:` section feeds health checks, never proxied traffic.
 Data-path settings such as `retry_policy`, connection timeouts, `load_balancer_strategy`, and `trusted_private_endpoints` take effect only on the inline cluster of a `load_balancer`.
 An inline cluster with the same name as a top-level cluster can leave out its endpoints, and validation fills them in from the top-level declaration, so the routed and the health-checked addresses stay together.
+xref:configurer/route-http.adoc[Route HTTP traffic] configures a router and a load balancer on the standalone proxy.
 
 == Endpoint health
 
@@ -163,6 +165,7 @@ Panic mode ends when health checks recover at least one endpoint.
 
 Health state works inside one cluster.
 The load balancer chooses among the endpoints of the cluster it was given, and in panic mode it falls back to all endpoints of that same cluster.
+xref:configurer/tune-traffic.adoc#endpoint-health[Tune traffic] configures health checks for a cluster.
 
 == Routing AI traffic
 
@@ -194,6 +197,7 @@ Routing does not translate protocols.
 It selects an endpoint and may rewrite the model string.
 Backends on a shared route must speak compatible protocols, or the route needs a supported adapter.
 A request that routes successfully says nothing about tool support, credential validity, or whether two providers behave the same.
+xref:configurer/route-ai.adoc[Route model traffic] configures routing by model, by API format, and by MCP tool name on the gateway.
 
 == Model rewriting
 
@@ -259,6 +263,7 @@ It runs a bounded series of steps with their own filters, and each step starts f
 In the Praxis AI fallback example, `on_result` moves the request to an Anthropic fallback step when the primary OpenAI-compatible step returns 429, 502, 503, or 504, and that step translates the request to Anthropic Messages.
 The `iterative-request-router` feature is off by default in the standalone proxy.
 The Praxis AI build turns it on for its Praxis filter crate, and with it `upstream-binding`.
+xref:configurer/route-ai.adoc#fall-back-to-a-second-backend[Route model traffic] configures such a fallback.
 
 == Routing with AGN
 
@@ -266,3 +271,5 @@ The AI Grid Network (AGN), a technical preview, publishes routing state for Prax
 On a consumer or edge gateway, `intelligent_route` selects a provider gateway from the loaded overlay.
 The selected value is a Praxis load-balancer cluster name.
 The overlay can switch a request from one cluster to another only when both clusters are already in the gateway's `load_balancer` configuration, and it creates no endpoint definitions.
+
+xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)] covers installing AGN and choosing its routing behavior.

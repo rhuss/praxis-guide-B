@@ -47,7 +47,7 @@ You run two containers from the same image on one podman network:
 That configuration answers the path `/` with status 200 and the JSON body `{"status": "ok", "server": "praxis"}`.
 * `praxis-proxy` runs your own configuration file, which forwards every request to `praxis-backend`.
 
-A Praxis configuration is a single YAML file.
+A Praxis xref:configurer/configuration-model.adoc[configuration] is a single YAML file.
 Its listeners accept connections, and each listener passes requests through the filter chains that it names.
 A filter chain is a named, reusable list of filters, and every behavior in Praxis is a filter.
 The proxy configuration in this tutorial runs four filters in this order:
@@ -252,9 +252,9 @@ xref:architecture/life-of-a-request.adoc[Life of a request] follows a request li
 
 The guide continues in three tracks:
 
-* The Platform administration guide covers deploying the standalone proxy and the AI gateway.
-* The Gateway configuration guide covers HTTP routing and routing model traffic to providers.
-* The Application developer guide covers calling the AI gateway from application code.
+* The xref:admin/index.adoc[Platform administration guide] covers xref:admin/deploy-proxy.adoc[deploying the standalone proxy] and xref:admin/deploy-gateway.adoc[the AI gateway].
+* The xref:configurer/index.adoc[Gateway configuration guide] covers xref:configurer/route-http.adoc[HTTP routing] and xref:configurer/route-ai.adoc[routing model traffic to providers].
+* The xref:developer/index.adoc[Application developer guide] covers xref:developer/first-request.adoc[calling the AI gateway from application code].
 
 Praxis AI, the AI gateway built on Praxis, ships as a separate image, `ghcr.io/praxis-proxy/ai:{ai-version}`.
 xref:overview/deployment-shapes.adoc[Deployment shapes] compares it with the standalone proxy.

@@ -39,6 +39,7 @@ Gateway-owned state is experimental, and the standard image builds without the R
 The `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` image adds the experimental OpenAI groups (Responses, the agentic loop, the response store, Conversations, compaction, file resolve, and MCP tools) and both the SQLite and the PostgreSQL store backends.
 It adds no other experimental filters.
 Upstream ties the graduation from experimental to workload and autoscaling coverage, tracked in https://github.com/praxis-proxy/ai/issues/1717[ai#1717].
+xref:reference/build-features.adoc#image-profiles[Build features and image profiles] compares the published images.
 
 [WARNING]
 ====
@@ -90,6 +91,7 @@ xref:architecture/life-of-a-request.adoc[Life of a request] shows the stages at 
 The server provisions the database pools before the store readiness gate admits traffic, and request-path filters never construct SQL pools.
 Responses and Conversations share one pool when their effective backend configuration matches.
 A configuration reload builds the replacement store generation before the pipelines swap, and an identical configuration reuses the cached pool.
+xref:configurer/state-tools.adoc#compose-the-managed-pipeline[State and tool exchanges] composes a managed pipeline with a SQLite store.
 
 === SQLite and PostgreSQL
 
@@ -122,6 +124,7 @@ Retention is opt-in.
 The store filters accept an optional `ttl`, and without it the reaper is disabled.
 The TTL counts from a record's creation, not from its last use, so a conversation older than the TTL is purged even when it was used recently.
 Deleting a response also removes its pending approvals and its event log, while deleting a conversation keeps its item rows.
+xref:admin/persistence.adoc[Persistence and recovery] covers where this state lives in a deployment, how long the gateway keeps it, and which failures lose it.
 
 == Conversations
 
@@ -133,6 +136,7 @@ When a managed `POST /v1/responses` names a conversation, the gateway appends th
 Incomplete or failed streams append no turn.
 Conversation items can persist even when the response itself uses `store: false`.
 On a direct OpenAI passthrough route, the provider owns the history instead.
+xref:developer/conversation-state.adoc[Conversation state] shows how a client continues a turn and which Conversations endpoints the gateway serves.
 
 == Agent traffic
 
@@ -143,6 +147,7 @@ Protocol discovery and routing do not execute model tools.
 
 Running tools on behalf of a model belongs to the managed Responses pipeline, through the agentic loop and the MCP connector.
 Both are experimental and part of the `{ai-experimental-image}` image.
+xref:developer/tools-and-agents.adoc[Tools and agents] goes through each exchange from the client's side.
 
 === Tool loops
 
@@ -239,4 +244,5 @@ Deleting a conversation keeps its item rows.
 
 The Praxis AI operations guide adds that a reload can reset local routing affinity, and that no filter should be assumed to coordinate across replicas.
 Current releases refuse to start against an older store schema, and a mixed-version rolling upgrade against the same conversation tables is not supported.
+xref:admin/upgrades.adoc#persisted-state-across-upgrades[Upgrades and version compatibility] covers persisted state across an upgrade.
 xref:architecture/listeners-chains-filters.adoc[Listeners, filter chains, and filters] covers the state that the filter pipeline itself keeps across requests.

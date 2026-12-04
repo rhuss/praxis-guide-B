@@ -143,6 +143,7 @@ The `policy` filter judges a request at the point where it reaches the filter, s
 
 Body-processing `policy` filters belong in the main pipeline, because branch chains do not run body hooks.
 The Praxis AI filter guide adds one more ordering rule: classify the operation before policy that depends on it.
+xref:architecture/policy-evaluation.adoc[Policy evaluation] explains how the filter reaches a decision.
 
 == The request phase and routing (stages 5 and 6)
 
@@ -209,6 +210,7 @@ For a streamed response, it captures each SSE event, and at the terminal event i
 
 The write completes synchronously before the filter returns to Pingora.
 Exchanges that the filter does not persist release their chunks, so pass-through traffic is not held.
+xref:architecture/state-and-agents.adoc#the-response-store[State and agent traffic] explains who owns this state and which state outlives a request.
 
 [WARNING]
 ====

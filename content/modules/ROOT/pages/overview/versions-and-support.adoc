@@ -98,6 +98,7 @@ include::ROOT:partial$baseline-note.adoc[]
 A pinned baseline is a record of what the guide checked, not a combination that the projects tested together.
 Upstream documentation can describe a later state than a release.
 The Praxis AI documentation, for example, describes the development state of `main` and asks readers to use the documentation snapshot that matches their binary or image.
+xref:admin/upgrades.adoc#why-the-pinned-versions-are-not-a-tested-matrix[Upgrades and version compatibility] explains what this means for an upgrade.
 
 == Release skew between the proxy and the gateway
 
@@ -205,6 +206,7 @@ Alpha and technical preview describe a whole product.
 Experimental marks single features of a build.
 In Praxis AI, Responses, Conversations, their stores, and the agentic loop are experimental and off by default.
 The `{ai-experimental-image}` image adds the experimental OpenAI groups (Responses, agentic loop, response store, Conversations, compaction, file resolve, and MCP tools) and the SQLite and PostgreSQL store backends to the standard build.
+xref:reference/build-features.adoc#image-profiles[Build features and image profiles] compares the published images.
 Graduating from experimental requires the workload and autoscaling coverage that Praxis AI tracks in https://github.com/praxis-proxy/ai/issues/1717[ai#1717].
 
 == What this guide does not cover
@@ -219,6 +221,7 @@ Praxis AI covers its own filters in {ai-blob}/docs/developing/adding-filters.md[
 The policy engine documents APL, the Authorization Policy Layer that defines its enforcement pipelines, in its {policy-blob}/docs/content/apl/index.md[APL documentation].
 * The full filter reference.
 Generated references list the built-in filters of {praxis-blob}/docs/filters/reference.md[Praxis {praxis-version}], of {praxis-ai-core-blob}/docs/filters/reference.md[the Praxis snapshot in the AI image], and the {ai-blob}/docs/filters/reference.md[filters that Praxis AI adds].
+xref:reference/filters.adoc[Filters used in this guide] lists the filters that the guide's pages configure or describe.
 
 Contributor development setup, release engineering, and multi-region approaches without Kubernetes are out of scope as well.
 

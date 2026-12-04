@@ -47,6 +47,7 @@ A Praxis configuration describes traffic handling with three building blocks.
 A listener accepts connections on an address.
 A filter is one processing step for a request, and a filter chain is a named, ordered list of filters.
 Each listener names the chains it runs, and at startup Praxis joins them into one pipeline for that listener.
+The xref:reference/glossary.adoc#configuration-and-pipeline[Glossary] defines these terms.
 
 [NOTE]
 ====
@@ -60,10 +61,11 @@ It inserts a store readiness gate into the pipeline of a listener whose store re
 
 == Listeners
 
-A listener has a required `name`, an `address`, an optional `tls` block, an optional `protocol` that defaults to `http`, and a list of `filter_chains`.
+A listener has a required `name`, an `address`, an optional `tls` block (see xref:admin/tls.adoc#listener-tls[TLS and mTLS]), an optional `protocol` that defaults to `http`, and a list of `filter_chains`.
 The `name` identifies the listener uniquely, and Praxis uses it to resolve the listener's pipeline at startup.
 An HTTP listener needs at least one filter chain.
 Only a `protocol: tcp` listener that routes through `upstream` or `cluster` may leave `filter_chains` out.
+xref:configurer/configuration-model.adoc#listeners[The configuration model] covers listeners from the configurer's side, and the xref:reference/configuration.adoc#listeners[Configuration quick reference] lists the listener keys.
 
 The protocol limits which filters a listener can run.
 HTTP filters such as `router` and `load_balancer` work only on HTTP listeners.
@@ -107,6 +109,7 @@ The internal listener skips security and shares the other two chains.
 The Praxis documentation calls this config-time assembly pipelining.
 Pipelining decides which processing a request receives.
 Routing is a separate step: the `router` filter picks an upstream cluster for each request.
+xref:architecture/routing-and-backends.adoc[Routing and backends] covers that step.
 
 Chains exist only in the configuration.
 The result of the concatenation is one flat pipeline per listener, built at startup, in which the chain boundaries disappear.
@@ -131,6 +134,7 @@ This guide sorts filter work into four kinds:
 
 The four kinds are a simplification for this guide.
 The Praxis filter documentation sorts the built-in HTTP filters into the categories `observability`, `payload_processing`, `security`, `traffic_management`, and `transformation`.
+The xref:configurer/filter-catalog.adoc[Filter catalog] explains the filters that this guide uses, grouped by task, and xref:reference/filters.adoc[Filters] lists them in tables.
 
 === Failure mode
 
@@ -148,6 +152,7 @@ On the request path, filters run forward, from the first filter in the pipeline 
 On the response path, they run in reverse, and only the filters that ran during the request phase take part.
 Request body filters run forward, and response body filters run in reverse.
 When a filter returns `Reject`, the pipeline stops and the client receives the error response.
+xref:architecture/life-of-a-request.adoc[Life of a request] follows both paths stage by stage.
 
 Praxis validates the order when it builds a pipeline.
 The checks include the router coming before the load balancer, cluster alignment, and the placement of security filters.
@@ -273,12 +278,14 @@ Branches on one filter are evaluated in order, the first match with a rejoin oth
 A filter inside a branch chain runs its `on_request` and `on_response` hooks but not its body hooks (`on_request_body`, `on_response_body`).
 It never runs the `on_request_head` hook either.
 The Praxis AI policy documentation draws the consequence for the AI image: keep body-processing `policy` filters in the main pipeline, because branch chains do not run body hooks.
+xref:architecture/policy-evaluation.adoc#where-the-filter-sits[Policy evaluation] explains where the `policy` filter sits in a chain.
 
 == State across requests
 
 Filters run per request, but some state outlives a single request.
 In the standalone proxy it includes rate limiter and circuit breaker state, sticky-session bindings, endpoint health, and key-value store entries.
 The `rate_limit` filter manages all of its state locally.
+xref:architecture/state-and-agents.adoc[State and agent traffic] covers Responses, conversation, and agent state in the AI gateway.
 
 Key-value stores are runtime caches, not durable storage.
 With the in-memory backend, entries live in process memory and are lost when the process exits.
@@ -286,6 +293,7 @@ With the in-memory backend, entries live in process memory and are lost when the
 Praxis watches its configuration file.
 When the file changes, Praxis validates the new configuration, rebuilds the pipelines, and swaps them in without a restart.
 Requests already in flight finish on the old pipeline.
+xref:admin/config-lifecycle.adoc[Configuration lifecycle] shows how to validate, apply, and confirm such a change.
 
 A reload resets rate limiters and circuit breakers.
 The Praxis documentation tells operators to expect a brief burst window for rate limiters and a closed circuit for circuit breakers right after a reload.
