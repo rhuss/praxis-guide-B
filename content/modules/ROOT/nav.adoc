@@ -15,6 +15,7 @@
 ** xref:developer/first-request.adoc[Send your first AI request]
 ** xref:developer/authenticate.adoc[Authenticate to the gateway]
 ** xref:developer/streaming-errors.adoc[Streaming and errors]
+** xref:developer/tools-and-agents.adoc[Tools and agents]
 * xref:configurer/index.adoc[Gateway configuration guide]
 ** xref:configurer/configuration-model.adoc[The configuration model]
 ** xref:configurer/route-http.adoc[Route HTTP traffic]

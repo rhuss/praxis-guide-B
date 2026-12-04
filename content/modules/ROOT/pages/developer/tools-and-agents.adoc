@@ -1,0 +1,470 @@
+= Tools and agents
+
+// Sources:
+// ai:docs/guides/managed-responses.md:3-7,15-17,39-42,122-127,151-172,195-207,226-231,235-243
+// ai:docs/getting-started/choose-client-and-provider.md:13,27,41-42,94-96
+// ai:docs/developing/release.md:138-142
+// ai:server/Cargo.toml:56-57,69-70
+// ai:docs/features.md:103,111
+// ai:docs/architecture/agentic-protocols.md:9-11,30-31,59-79,83-104,172-174,184-194,205-213,222-230,240-249,257-274,276-306
+// ai:docs/filters/README.md:24
+// ai:docs/operations/store/schema-migration.md:12
+// ai:docs/operations/README.md:72-74
+// ai:docs/filters/agents/openai_agentic_loop.md:10,20-21
+// ai:docs/filters/agents/openai_mcp_connector.md:12,14,16,24-25,30,37,39-40
+// ai:docs/filters/apis/openai_responses_request.md:14,16
+// ai:docs/filters/apis/openai_client_tool_compat.md:6,10
+// ai:docs/conformance/openai-responses-state-conformance.md:86,88,95-97,131-135
+// ai:docs/conformance/translation-matrix.md:56-59,105,123,133,136,171,184
+// ai:docs/conformance/specs/openai-openapi.yaml:54166-54206,85640-85666,87224-87264
+// ai:docs/anthropic-messages.md:88-100,110-112,566-568
+// ai:docs/filters/agents/anthropic_mcp_connector.md:6,12,14
+// ai:docs/filters/agents/mcp.md:18,20,22,24
+// ai:docs/filters/agents/a2a.md:10,30,32-34
+// ai:docs/developing/getting-started.md:120-127
+// ai:tests/integration/sdk/openai/test_openai_agents_sdk.py:97
+// ai:examples/configs/openai/responses/agentic-loop.yaml:8-14,29-30,121-129
+// ai:examples/configs/openai/responses/mcp-tool-admission.yaml:12-16,20-24,47-48,67-70
+// ai:examples/configs/anthropic/messages-native-vllm.yaml:47-54
+// ai:examples/configs/mcp-stateless-broker.yaml:3-13
+// ai:examples/configs/a2a-task-routing.yaml:8-10,12-27,66-70,78-80
+// ai:apis/src/openai/responses/agentic_loop/mod.rs:28-31,37-50,57-61
+// ai:apis/src/openai/responses/agentic_loop/controller.rs:587-603,996-1010,1050-1078
+// ai:apis/src/openai/responses/error.rs:78-80
+// ai:apis/src/mcp_client/subrequest_transport.rs:358-366
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/error.rs:30,86-125
+
+Your application can give a model tools to call, and it can talk to MCP servers and A2A agents through the Praxis AI gateway.
+Who executes a tool depends on the type of the tool and on the API path of the request, and the gateway executes only some types itself.
+This page goes through each exchange from the side of your client: what you send, what the gateway executes or forwards, and what your client keeps track of.
+
+xref:configurer/state-tools.adoc[State and tool exchanges] shows how the gateway configurer turns each exchange on, and xref:architecture/state-and-agents.adoc[State and agent traffic] explains where the gateway keeps its state.
+xref:developer/choose-api-path.adoc[Choose an API path] explains the native, translated, and managed paths that this page refers to.
+
+== Which image each exchange needs
+
+[cols="3,2"]
+|===
+| Exchange | Image
+
+| Function tools that your client runs, on a native or translated path
+| The image of the path, as xref:developer/choose-api-path.adoc#pick-the-path[Pick the path] lists it.
+
+| Tools that the gateway runs in a managed Responses request: the agentic loop, MCP tools, and hosted web and file search
+| Experimental, `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`.
+
+| MCP classification and brokering, and A2A routing
+| Standard, `ghcr.io/praxis-proxy/ai:{ai-version}`.
+The experimental image has them too.
+
+| The Anthropic MCP connector, run by the gateway with `anthropic_mcp_connector`
+| Neither image.
+It needs a source build with the Cargo feature `anthropic-mcp-connector-filter`.
+|===
+
+The experimental image builds the features `full,openai-all,store-all`.
+They add the experimental OpenAI groups, among them the agentic loop and MCP tools, and the SQLite and PostgreSQL stores, but no other experimental filters.
+The `mcp` and `a2a` filters are always compiled, with no feature flag.
+xref:configurer/state-tools.adoc#pick-the-image[Pick the image] lists the filters behind each exchange.
+
+[WARNING]
+====
+The tools that the gateway runs belong to managed Responses, which keeps history and state at the gateway.
+The upstream {ai-blob}/docs/guides/managed-responses.md[managed Responses recipe] describes the pipeline that composes this state as a single-owner loopback lab.
+It has no ingress authentication, and the recipe warns against exposing it as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design.
+====
+
+== Who executes a tool
+
+On a native path, the gateway forwards your request without protocol conversion and relies on the provider's own API.
+Forwarding supplies no local state, validation, or tool execution.
+The provider keeps its hosted tools, and the calls of your function tools reach your client as the provider returns them.
+
+On a managed Responses path, the agentic loop classifies the calls of each inference round by the dispatcher that can execute them.
+The gateway runs a call only when one of its dispatchers can:
+
+[cols="2,3,3"]
+|===
+| Tool in your request | What the managed path does | What your client does
+
+| `function`
+| Executes nothing.
+A round with only client function calls ends the loop, and the response returns the calls to your client.
+| Runs the function and sends the result in a follow-up request, as <<return-a-function-result>> shows.
+
+| `mcp`
+| `openai_mcp_connector` lists the tools of the server in the first round and executes the calls that the model makes.
+| Approves the calls that need approval, as <<mcp-tools-that-the-gateway-runs>> describes.
+
+| `web_search` and `file_search`
+| `openai_web_search_dispatch` runs web searches against an external provider, and `openai_file_search_dispatch` runs file searches against a vector store.
+| Reads the `web_search_call` and `file_search_call` items in the response.
+
+| `code_interpreter`
+| Rejects the request with HTTP 400, because the gateway does not implement it.
+| Leaves the tool out of managed requests.
+|===
+
+A tool declaration that the gateway recognizes does not mean that the gateway has an executor for it.
+The web and file search dispatchers also need their own services, such as a vector store for file search, which the gateway configurer provides.
+
+The loop cannot split one round between the gateway and your client.
+When the model calls a tool that the gateway runs and a function of your client in the same round, the loop fails the request before any tool runs.
+A buffered request gets HTTP 502 with the type and code `server_error` and the message `model response mixed server-owned and client-owned tool calls in one round`.
+A streamed request ends with an SSE error instead.
+
+Two request fields behave differently across rounds:
+
+* From the second round on, the loop resets `tool_choice` to `auto`, so a tool choice that you force applies to the first round only.
+* The loop keeps your `parallel_tool_calls` value in every round, and the MCP connector runs calls concurrently only when `parallel_tool_calls` is enabled.
+
+For a backend that accepts only function tools, the gateway configurer can place `openai_client_tool_compat` in the pipeline.
+It lowers your richer client tool declarations to private function tools and restores the typed items in the response.
+
+[#return-a-function-result]
+== Return a function result
+
+On the managed path, the gateway stores each response, so your client continues an exchange by naming the earlier response instead of sending the history again.
+These steps declare a function tool, take the call that the model makes, and return a fixed result for it, as your application would after it ran the function.
+
+You need the managed gateway of xref:configurer/state-tools.adoc#compose-the-managed-pipeline[Compose the managed pipeline], which publishes its listener on `127.0.0.1:8080`, and `MODEL` set to a model that its backend serves.
+The upstream recipe asks for a backend that supports function tools.
+
+. Write a request that declares the function `get_weather`, and send it.
++
+Check: when the model selects the function, the response contains a `function_call` item with a `call_id`, the `name`, and the `arguments` as a JSON string.
++
+[source,bash]
+----
+cat > function-request.json <<EOF
+{
+  "model": "$MODEL",
+  "input": "What is the weather in Paris? Use the get_weather function.",
+  "tools": [{
+    "type": "function",
+    "name": "get_weather",
+    "description": "Get the current weather for a city.",
+    "parameters": {
+      "type": "object",
+      "properties": {"city": {"type": "string"}},
+      "required": ["city"]
+    }
+  }]
+}
+EOF
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H 'content-type: application/json' -d @function-request.json
+----
+// expect: exit 0 and contains "function_call"
++
+No dispatcher in the gateway can run `get_weather`, so the loop ends after this round and the response returns the call to you.
+
+. Set `RESPONSE_ID` to the `id` of the response and `CALL_ID` to the `call_id` of the `function_call` item.
+Then send the result of the function with the earlier response and the same tools declaration.
++
+Check: the gateway answers with a completed Responses object that contains the model's answer.
++
+[source,bash]
+----
+export RESPONSE_ID='<response-id>'
+export CALL_ID='<call-id>'
+cat > function-result.json <<EOF
+{
+  "model": "$MODEL",
+  "previous_response_id": "$RESPONSE_ID",
+  "tools": [{
+    "type": "function",
+    "name": "get_weather",
+    "description": "Get the current weather for a city.",
+    "parameters": {
+      "type": "object",
+      "properties": {"city": {"type": "string"}},
+      "required": ["city"]
+    }
+  }],
+  "input": [{
+    "type": "function_call_output",
+    "call_id": "$CALL_ID",
+    "output": "{\"city\": \"Paris\", \"temperature_c\": 18, \"conditions\": \"cloudy\"}"
+  }]
+}
+EOF
+curl --fail-with-body http://127.0.0.1:8080/v1/responses \
+  -H 'content-type: application/json' -d @function-result.json
+----
+// expect: exit 0 and contains "completed"
++
+The gateway looks up the earlier response in its store, puts its history in front of your `function_call_output` item, and strips `previous_response_id` from the body that the backend receives.
+
+. Remove the request files and the variables:
++
+[source,bash]
+----
+rm function-request.json function-result.json
+unset RESPONSE_ID CALL_ID
+----
+
+=== What your client keeps track of
+
+* The `id` of each response that it continues from, and the `call_id` of each call that it answers.
+A `function_call_output` item names its call by `call_id`.
+* One history selector per request.
+A request may name `previous_response_id` or `conversation`, and with both, the gateway answers HTTP 400 with `mutually_exclusive_parameters`.
+* The status of the earlier response.
+`previous_response_id` must name a stored response with the status `completed`, and any other status gets HTTP 400.
+* The `store` field.
+With `store: false`, the gateway does not persist the response, so a later `previous_response_id` cannot resolve it.
+To send earlier items yourself, put them in `input`.
+The gateway rejects a `previous_input_messages` value other than `null` or `[]` with HTTP 400.
+
+[NOTE]
+====
+Upstream tests the function-calling loop of the OpenAI Agents SDK through the Responses API.
+In that test, the SDK runs a local Python tool once, and its continuation request carries the matching `function_call_output`.
+The test runs on a Responses proxy route, not on the managed pipeline, and the OpenAI Agents API itself is not implemented.
+====
+
+[#mcp-tools-that-the-gateway-runs]
+== MCP tools that the gateway runs
+
+In a managed Responses request, an MCP tool entry asks the gateway to connect to an MCP server and run its tools for the model.
+xref:configurer/state-tools.adoc#call-an-mcp-tool-with-approval[Call an MCP tool with approval] sends such a request and its approval with `curl`.
+
+=== What you send
+
+A tool entry of the type `mcp` names the server with `server_label` and either a `server_url` or a `connector_id`.
+It limits the tools with `allowed_tools` and sets `require_approval`.
+
+* A `server_url` that your client chooses never receives the ambient headers of your request.
+Put the credential for the MCP server into the `authorization` field of the tool entry.
+* A `connector_id` names an MCP server that the gateway configurer set up.
+Connector IDs stay in the gateway pipeline and never reach the inference backend.
+* With `require_connector: true`, the gateway rejects tool entries that do not reference a connector.
+In the protected admission mode, a direct `server_url` is denied: the gateway does not contact it, and its tools never reach the model.
+* `allowed_tools.read_only` in your request is advisory.
+It filters by the `readOnlyHint` that the server supplies and cannot override the policy that the operator configured.
+A model call to a tool that this policy excludes is rejected without a `tools/call` request.
+* The gateway refuses to dial an MCP server at a private or reserved address unless the configurer allowed private upstreams.
+
+=== What the gateway does
+
+In the first round, the connector lists the tools of each server and records an `mcp_list_tools` item for it.
+When the model calls one of those tools, the gateway executes the call and appends the result under the original call ID, and the loop runs the next round.
+The response shows each executed call as an `mcp_call` item, with the result in its `output`.
+
+=== Approvals
+
+With `"require_approval": "always"`, the model's choice of the tool pauses the loop and returns an `mcp_approval_request` item instead of executing the call.
+The `id` of that item equals the `call_id` of the model's call.
+To decide, your client sends a new request with these parts:
+
+* `previous_response_id` set to the `id` of the response.
+* The same tools declaration, so that the gateway resolves the server again.
+* An `mcp_approval_response` input item with the `approval_request_id` and `approve`.
+
+With `"approve": true`, the gateway runs the tool exactly once.
+With `"approve": false`, it runs no tool call and gives the model a truthful denial.
+An approval is single-use: replaying it fails closed and never runs the tool a second time.
+
+The gateway configurer can set an approval floor with `minimum_approval: always`.
+Every MCP call then needs approval, and `"require_approval": "never"` in your request cannot lift it.
+Pending approvals resume through the store, so with that floor a request with `store: false` gets HTTP 400, and a gateway without a store answers HTTP 500.
+
+Output text alone does not prove that a tool ran.
+Upstream advises checking the records of the MCP server and the number of inference rounds.
+
+== Limits of the loop that reach your client
+
+The rounds of the loop run inside your one request, and the gateway configurer sets their bounds.
+xref:configurer/state-tools.adoc#bounds-in-the-managed-pipeline[Bounds in the managed pipeline] lists all of them, and these reach your client:
+
+[cols="2,2,4"]
+|===
+| Limit | Default | What your client gets
+
+| `max_infer_iters` of `openai_agentic_loop`
+| 10 rounds.
+The maximum is 100.
+| A buffered request gets HTTP 508 Loop Detected with the message `agentic loop iteration limit exceeded`.
+A streamed request ends with an SSE error with the same message.
+
+| `max_retained_bytes` of `openai_agentic_loop`
+| 64 MiB.
+| HTTP 413 when the initial payload exceeds it, and HTTP 502 when a buffered provider response does.
+A stream that has already started gets one SSE error event.
+
+| `max_calls_per_round` of `openai_mcp_connector`
+| 32.
+| The gateway processes at most this many MCP calls from one model response.
+One resume request may carry at most this many approval responses.
+
+| `max_tool_calls` in your request
+| Set by your request.
+| The gateway forwards the field and also counts it as a budget for the hosted tools that it dispatches across the loop.
+Web search calls over the budget are marked failed, and file search and other locally dispatched calls stay incomplete.
+|===
+
+The retained-payload reserves count several times the raw bytes, so a request can fail well below the configured `max_retained_bytes`.
+xref:configurer/state-tools.adoc#when-a-check-fails[When a check fails] maps further statuses of the managed path to their causes.
+
+== Tools on translated paths
+
+A translated path converts your tool declarations to the API of the backend, and only the documented mapping works.
+The upstream translation matrix rates the tool features of each translation surface:
+
+[cols="3,2,2,2,2"]
+|===
+| Path | Client function tools | Tool choice | Parallel tool calls | Provider-hosted tools
+
+| Anthropic Messages to Chat Completions
+| `translated`
+| `translated`
+| `translated`
+| `rejected`
+
+| OpenAI Responses to Chat Completions
+| `translated`
+| `translated`
+| `translated`
+| `lossy`
+
+| Chat Completions to Vertex AI Gemini
+| `lossy`
+| `translated`
+| `rejected`
+| `rejected`
+
+| Chat Completions to Azure OpenAI
+| `passthrough`
+| `passthrough`
+| `passthrough`
+| `passthrough`
+
+| Chat Completions to Bedrock Converse
+| `lossy`
+| `lossy`
+| `rejected`
+| `rejected`
+|===
+
+In the matrix, provider-hosted tools are web search, file search, MCP, and code interpreter.
+xref:developer/choose-api-path.adoc#read-the-translation-matrix[Read the translation matrix for your path] explains the statuses.
+The two paths that start from a client API other than Chat Completions handle tools like this:
+
+OpenAI Responses to Chat Completions::
+`web_search` becomes a synthesized private function that takes a bounded array of queries, and `file_search` becomes one that takes a single query.
+Their options `search_context_size`, `user_location`, `vector_store_ids`, `max_num_results`, `filters`, and `ranking_options` are validated but never reach the backend.
+MCP, `code_interpreter`, and `computer_use` tools get HTTP 400 unless dispatch filters lower them first.
+On a continuation, the gateway skips every stored output item whose type it does not replay, so the model loses its hosted-tool history without an error (https://github.com/praxis-proxy/ai/issues/2048[ai#2048]).
+The upstream Responses-to-Chat configuration provides translation and state, but not the model and tool loop.
+
+Anthropic Messages to Chat Completions::
+A tool must have no `type` or the type `custom`, so typed server tools such as `web_search`, `bash`, `computer`, and `code_execution` get HTTP 400.
+For client tools, the translation moves `input_schema` unchanged, forwards `strict`, and sets a missing description to an empty string.
+It rejects unknown tool keys with HTTP 400.
+The MCP connector, `mcp_servers` or any `mcp_toolset` tool, gets HTTP 400 as well, unless `anthropic_mcp_connector` resolved it earlier in the step.
+
+== The Anthropic MCP connector
+
+Anthropic runs its server-side MCP connector, `mcp_servers` with `mcp_toolset` tools, itself.
+A route to a cluster that is tagged `application_provider: anthropic`, or that is untagged, forwards the connector unchanged.
+For a cluster with another `application_provider`, such as `vllm`, the `anthropic_messages_protocol` filter refuses the request with HTTP 400 and `invalid_request_error`.
+Claude Code is not affected, because it runs its MCP servers itself and sends their tools as ordinary client tools.
+
+For the gateway to run the connector for such a backend, the deployment needs `anthropic_mcp_connector`, which is in no published image.
+With it, the gateway matches each server in your `mcp_servers` to an operator connector by URL and rejects an unmatched URL unless `allow_client_servers` is set.
+The final response carries `mcp_tool_use` and `mcp_tool_result` blocks for every call.
+Unlike the Responses loop, a round that mixes MCP calls and client tools returns the MCP results and leaves the client tools to your client.
+
+== MCP clients behind the broker
+
+When your application is an MCP client itself, it sends MCP JSON-RPC requests to the gateway.
+The `mcp` filter reads the method and the tool, resource, or prompt name from the body.
+With a `servers` configuration, it acts as a broker with a static tool catalog.
+`tools/list` then returns the tools of all configured servers as one catalog, and `tools/call` goes to the server that owns the tool.
+The broker runs no model and executes no model tools.
+The gateway configurer sets it up as in xref:configurer/state-tools.adoc#broker-mcp-tools[Broker MCP tools].
+
+The broker runs one of two protocol profiles, and they ask different things of your client:
+
+Stateless profile::
+No protocol sessions and no `initialize` handshake.
+Your client discovers capabilities with `server/discover` and sends the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers on every request.
+Your client calls a tool by its name in the catalog, and the broker strips the prefix of the server, such as `weather_`, before it forwards the call.
+
+Current profile, the default::
+Session-based.
+`tools/call` works only when the broker has `backend_sessions`, and otherwise it returns the JSON-RPC error `-32601`.
+With `backend_sessions`, `initialize` issues a signed gateway `Mcp-Session-Id`, and your client sends it on later requests.
+
+The broker checks the `Mcp-Method` and `Mcp-Name` headers against the body, and depending on its configuration, it rejects a mismatch.
+With backend sessions, your client gets these answers:
+
+[cols="2,4"]
+|===
+| Answer | Meaning
+
+| HTTP 404 on any method
+| The gateway session ID is unknown or ended, which includes every ID after a configuration reload or a restart.
+Your client sends a new `initialize` without the `Mcp-Session-Id` header.
+
+| HTTP 400
+| The session ID is malformed, or the broker does not support the `MCP-Protocol-Version` of your client.
+
+| HTTP 204 for `DELETE`
+| The session ended.
+
+| HTTP 409 for `DELETE`
+| The session still holds backend sessions that were created with other credentials.
+Only the backend sessions of your credential end, and the session stays usable.
+A refreshed or re-minted token counts as another credential.
+
+| The error `session_capacity`
+| Every backend session mapping of the broker is in use.
+|===
+
+Several broker replicas behind one gateway address are not supported yet, so your client must reach the same replica for the lifetime of a session.
+
+When a `policy` filter denies an MCP call, the answer is HTTP 200 with a JSON-RPC error that carries the `id` of your request.
+Its code is `-32001`, `data.violation` holds the violation code, and the `X-Policy-Violation` header repeats it.
+The code `-32120` marks a call that waits for a human approval instead of a flat denial.
+xref:configurer/policy-authorization.adoc#authorize-mcp-tools-prompts-and-resources[Authorize MCP tools, prompts, and resources] shows how the gateway configurer writes such rules.
+
+== A2A follow-ups
+
+When your application is an A2A client, the `a2a` filter reads each JSON-RPC request.
+It extracts the method, its family, whether the method streams, the task ID, and the version from the `A2A-Version` header.
+Like the MCP broker, it runs no model tools.
+
+With task routing, the gateway sends your follow-ups to the agent that owns a task:
+
+* The filter records which agent answered with a task ID or a context ID, from JSON responses and from SSE streams.
+* `GetTask`, `CancelTask`, `SubscribeToTask`, and the push-notification configuration methods for a known task go to the agent that created the task.
+* `ListTasks`, `SendMessage`, and `SendStreamingMessage` with a known `contextId` go to the agent that owns the context.
+A task route wins over a context route.
+
+Your client keeps the task ID and the context ID from the first response, and it sends its follow-ups through the same gateway process:
+
+* The task routes live in a map in the memory of one gateway process, and `local` is the only store at this version.
+The upstream example says that routing with several replicas needs an external state store.
+* A configuration reload rebuilds the pipelines and can reset local routing affinity.
+* A task route expires after `ttl_seconds`, 3600 seconds by default, while the task is not terminal.
+Once the task is `completed`, `failed`, `canceled`, or `rejected`, it expires after `terminal_ttl_seconds`, 300 seconds by default.
+A context route always expires after `ttl_seconds`.
+
+When the gateway does not know a task ID or a context ID, the request takes the static routes, which need not lead to the agent that created the task.
+In the upstream example, a new `SendMessage` goes to `agent-a`, while a `GetTask` for an unknown task falls through to the default route, `agent-b`.
+xref:configurer/state-tools.adoc#route-a2a-follow-ups[Route A2A follow-ups to the task owner] configures this route.
+
+== Where next
+
+* xref:configurer/state-tools.adoc[State and tool exchanges] composes the managed pipeline, the MCP broker, and the A2A route that this page uses.
+* xref:architecture/state-and-agents.adoc[State and agent traffic] explains how the loop, the store, the broker, and task routing keep their state.
+* xref:configurer/policy-authorization.adoc[Authorize models and tools] restricts the tools of a request and the MCP tools that an agent calls.
+* xref:developer/streaming-errors.adoc[Streaming and errors] shows how a managed stream ends and how errors reach your client.
+
+Further pages continue from here:
+
+* Conversation state covers `previous_response_id`, `conversation`, and `store` for application developers.
+* Coding harnesses covers Codex, Claude Code, OpenCode, and pi through the gateway.

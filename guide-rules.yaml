@@ -370,3 +370,10 @@ rules:
       - 'problem\+json'
       - '\[DONE\]'
       - '(?i)retr(y|ies)'
+
+  # Task 42: developer/tools-and-agents
+  - glob: content/modules/ROOT/pages/developer/tools-and-agents.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - 'mcp_approval_request'
+      - 'max_infer_iters'
