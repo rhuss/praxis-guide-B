@@ -228,6 +228,7 @@ After a broken stream, your code decides whether to send the request again.
 [NOTE]
 ====
 Upstream's coding-harness page lists normal stream completion, failed streams and provider errors, interrupted or idle streams, and oversized requests as not validated for Codex CLI and Claude Code.
+xref:developer/coding-harnesses.adoc#what-upstream-verified[Coding harnesses] states what upstream verified for each harness.
 ====
 
 == Stream a response and check its end
@@ -321,6 +322,6 @@ unset OPENAI_API_KEY OPENAI_MODEL
 
 Further pages continue from here:
 
-* Troubleshoot a failing request works from a status code to the failing layer.
-* Conversation state covers gateway-managed Responses state and the Conversations endpoints.
-* Coding harnesses covers Codex, Claude Code, OpenCode, and pi through the gateway.
+* xref:developer/troubleshoot.adoc[Troubleshoot a failing request] works from a status code to the failing layer.
+* xref:developer/conversation-state.adoc[Conversation state] covers gateway-managed Responses state and the Conversations endpoints.
+* xref:developer/coding-harnesses.adoc[Coding harnesses] covers Codex, Claude Code, OpenCode, and pi through the gateway.

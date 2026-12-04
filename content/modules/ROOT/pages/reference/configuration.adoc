@@ -132,7 +132,7 @@ The standalone proxy rejects the key.
 Export needs the core `otel` build feature, which no published image enables.
 The gateway's own `opentelemetry` feature installs no exporter, and no Praxis AI feature turns on `otel`.
 | Not set
-| xref:admin/health-observability.adoc#traces-with-opentelemetry[Health and observability]
+| xref:admin/health-observability.adoc#traces-with-opentelemetry[Health and observability], xref:reference/build-features.adoc#opentelemetry[Build features and image profiles]
 |===
 
 [#listeners]
@@ -221,7 +221,7 @@ Every key of a filter entry that this table does not list goes to the filter as 
 | `filter` (entry)
 | The filter type.
 | None, required
-| xref:configurer/filter-catalog.adoc[Filter catalog]
+| xref:configurer/filter-catalog.adoc[Filter catalog], xref:reference/filters.adoc[Filters]
 
 | `name` (entry)
 | An entry name, which branch chains use as a rejoin target.

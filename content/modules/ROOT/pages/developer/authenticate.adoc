@@ -232,6 +232,7 @@ client = Anthropic(
 SDK v1 sends the `Authorization` header next to `x-api-key`, which the `headers` filter of those examples removes.
 According to the same guide, Claude Code supplies the header through `ANTHROPIC_CUSTOM_HEADERS`.
 The Praxis AI coding harness report leaves Claude Code authentication with bearer and `x-api-key` credentials not validated, on both of its Messages routes.
+xref:developer/coding-harnesses.adoc#claude-code[Coding harnesses] states what upstream verified for Claude Code.
 
 [#who-refused-the-call]
 == Tell a gateway refusal from a provider refusal
@@ -285,5 +286,5 @@ On a deployment that owns the provider key, the provider checked the key that th
 
 Further pages continue from here:
 
-* Coding harnesses runs Codex, Claude Code, OpenCode, and pi through the gateway.
-* Troubleshoot a failing request works from a status code to the failing layer.
+* xref:developer/coding-harnesses.adoc[Coding harnesses] runs Codex, Claude Code, OpenCode, and pi through the gateway.
+* xref:developer/troubleshoot.adoc[Troubleshoot a failing request] works from a status code to the failing layer.

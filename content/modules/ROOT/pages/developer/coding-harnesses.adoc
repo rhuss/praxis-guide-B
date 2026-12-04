@@ -882,4 +882,4 @@ rm -f praxis-harness.yaml praxis-vllm-check.txt
 
 Further pages continue from here:
 
-* Troubleshoot a failing request works from a status code to the failing layer.
+* xref:developer/troubleshoot.adoc[Troubleshoot a failing request] works from a status code to the failing layer.

@@ -483,5 +483,5 @@ xref:configurer/state-tools.adoc#route-a2a-follow-ups[Route A2A follow-ups to th
 
 Further pages continue from here:
 
-* Conversation state covers `previous_response_id`, `conversation`, and `store` for application developers.
-* Coding harnesses covers Codex, Claude Code, OpenCode, and pi through the gateway.
+* xref:developer/conversation-state.adoc[Conversation state] covers `previous_response_id`, `conversation`, and `store` for application developers.
+* xref:developer/coding-harnesses.adoc[Coding harnesses] covers Codex, Claude Code, OpenCode, and pi through the gateway.

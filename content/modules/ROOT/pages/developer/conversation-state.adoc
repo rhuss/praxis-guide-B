@@ -359,5 +359,5 @@ unset MODEL
 
 Further pages continue from here:
 
-* Coding harnesses covers Codex, Claude Code, OpenCode, and pi through the gateway.
-* Troubleshoot a failing request works from a status code to the failing layer.
+* xref:developer/coding-harnesses.adoc[Coding harnesses] covers Codex, Claude Code, OpenCode, and pi through the gateway.
+* xref:developer/troubleshoot.adoc[Troubleshoot a failing request] works from a status code to the failing layer.

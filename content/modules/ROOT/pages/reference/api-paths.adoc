@@ -70,6 +70,7 @@ It builds `full,openai-all,store-all`, which adds the experimental OpenAI groups
 | Source build
 | No published image has the filter.
 A build of Praxis AI with the named Cargo feature has it.
+xref:reference/build-features.adoc#features-in-no-image[Build features] lists the features that no published image builds.
 |===
 
 The FIPS image `ghcr.io/praxis-proxy/ai:{ai-version}-fips` builds `aws-sigv4-filter` only.
@@ -83,6 +84,8 @@ The Mode column uses the terms of xref:developer/choose-api-path.adoc#native-tra
 * Adapted: the gateway changes the request for the provider without converting the protocol.
 The translation matrix rates the Azure AI adaptation like a translation and has no row for the Vertex Anthropic adaptation.
 * Managed: the gateway implements part of the API itself and keeps its state.
+
+xref:reference/glossary.adoc#api-path-modes[Glossary] defines each mode.
 
 Statuses in code format, such as `translated`, `lossy`, `gap`, and `passthrough`, are cell values of the upstream {ai-blob}/docs/conformance/translation-matrix.md[translation matrix].
 The matrix status `native` has another meaning: Praxis implements the operation locally and owns the payload.

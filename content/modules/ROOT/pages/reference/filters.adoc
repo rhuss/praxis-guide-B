@@ -71,7 +71,7 @@ The column "Images" uses these labels:
 A source build of Praxis AI with the Cargo feature in the row does.
 |===
 
-xref:configurer/filter-catalog.adoc#which-image[Which image includes a filter] lists the Cargo features that each image builds.
+xref:configurer/filter-catalog.adoc#which-image[Which image includes a filter] and xref:reference/build-features.adoc#image-profiles[Build features] list the Cargo features that each image builds.
 AI experimental builds every feature of AI standard, so it registers every filter that AI standard registers.
 
 [#proxy-routing-and-transformation]

@@ -400,4 +400,4 @@ unset OPENAI_API_KEY OPENAI_MODEL
 
 Further pages continue from here:
 
-* API paths, a page of the Reference, lists the client API paths with the image that serves each.
+* xref:reference/api-paths.adoc[API paths], a page of the Reference, lists the client API paths with the image that serves each.

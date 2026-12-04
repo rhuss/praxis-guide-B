@@ -379,6 +379,6 @@ The gateway keeps running, now with the access log in its chain.
 
 Further pages continue from here:
 
-* Authenticate to the gateway covers credentials and the difference between a gateway rejection and a provider rejection.
-* Streaming and errors covers streamed responses and how errors arrive in them.
-* Troubleshoot a failing request works from a status code to the failing layer.
+* xref:developer/authenticate.adoc[Authenticate to the gateway] covers credentials and the difference between a gateway rejection and a provider rejection.
+* xref:developer/streaming-errors.adoc[Streaming and errors] covers streamed responses and how errors arrive in them.
+* xref:developer/troubleshoot.adoc[Troubleshoot a failing request] works from a status code to the failing layer.

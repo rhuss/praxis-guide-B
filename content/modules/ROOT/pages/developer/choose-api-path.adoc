@@ -141,6 +141,7 @@ To choose a path:
 
 . Start from the API that your client speaks.
 For coding harnesses, upstream runs Codex through OpenAI Responses, Claude Code through Anthropic Messages, and OpenCode and pi through Chat Completions.
+xref:developer/coding-harnesses.adoc[Coding harnesses] runs all four through the gateway.
 . Find the row for the backend that serves your model on the route, and read its mode and image.
 . If the row needs the experimental image, the deployment must run `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`, because a configuration for that path fails at startup on the standard image.
 <<managed-state>> states the upstream limits of managed paths.
@@ -186,6 +187,7 @@ Praxis forwards them without validating or transforming them.
 * The Conversations endpoints are a `native` surface in the matrix: Praxis handles all eight operations locally and owns the payload.
 
 xref:architecture/state-and-agents.adoc[State and agent traffic] explains how the gateway keeps and replays that state.
+xref:developer/conversation-state.adoc[Conversation state] shows how your client continues a turn with `previous_response_id` or `conversation`.
 
 [WARNING]
 ====
@@ -207,10 +209,13 @@ The experimental image contains the group and both store backends.
 * Anthropic runs its server-side MCP connector (`mcp_servers`) itself.
 The Messages to Chat Completions translation always refuses it, and serving it with another backend needs the experimental `anthropic_mcp_connector` filter, which is in neither image.
 
+xref:developer/tools-and-agents.adoc[Tools and agents] goes through each tool, MCP, and A2A exchange from the side of your client.
+
 [#read-the-translation-matrix]
 == Read the translation matrix for your path
 
 The upstream {ai-blob}/docs/conformance/translation-matrix.md[translation matrix] rates the features of five translation surfaces with one status per cell.
+xref:reference/api-paths.adoc[API paths] rates each client API path for streaming, tools, and state, and names the image that provides it.
 Find the column for your path first:
 
 [cols="3,2"]
@@ -327,6 +332,8 @@ So does `POST /v1/responses/compact`, unless `openai_responses_compact` in the c
 On every translation surface, an oversized request body gets status 413 with the generic body `{"error":"request body too large"}` instead of an error in your API's shape (https://github.com/praxis-proxy/praxis/issues/1564[praxis#1564]).
 The Chat Completions provider columns have `gap` cells of their own: structured output strictness for Gemini, safety metadata for Azure, and multi-turn history, prompt-cache token accounting, and reasoning content for Bedrock.
 
+xref:developer/streaming-errors.adoc[Streaming and errors] shows how a truncated stream and a mid-stream failure on the Anthropic Messages path reach your client.
+
 == Where next
 
 * xref:configurer/route-ai.adoc[Route model traffic] shows how the gateway configurer sets up native and translated routes and picks the image.
@@ -336,8 +343,8 @@ The Chat Completions provider columns have `gap` cells of their own: structured 
 
 Further pages continue from here:
 
-* Send your first AI request sends a native Responses request through the gateway.
-* Tools and agents covers tool calls, MCP, and A2A from the client's side.
-* Conversation state covers gateway-managed Responses state and the Conversations endpoints.
-* Coding harnesses covers Codex, Claude Code, OpenCode, and pi.
-* API paths lists every path with its streaming, tool, and state support.
+* xref:developer/first-request.adoc[Send your first AI request] sends a native Responses request through the gateway.
+* xref:developer/tools-and-agents.adoc[Tools and agents] covers tool calls, MCP, and A2A from the client's side.
+* xref:developer/conversation-state.adoc[Conversation state] covers gateway-managed Responses state and the Conversations endpoints.
+* xref:developer/coding-harnesses.adoc[Coding harnesses] covers Codex, Claude Code, OpenCode, and pi.
+* xref:reference/api-paths.adoc[API paths] lists every path with its streaming, tool, and state support.
