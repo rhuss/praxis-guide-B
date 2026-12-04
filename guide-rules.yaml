@@ -377,3 +377,11 @@ rules:
       - '\{ai-experimental-image\}'
       - 'mcp_approval_request'
       - 'max_infer_iters'
+
+  # Task 43: developer/conversation-state
+  - glob: content/modules/ROOT/pages/developer/conversation-state.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '^\[WARNING\]'
+      - '(?i)disposable by design'
+      - 'previous_response_id'

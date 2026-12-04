@@ -1,0 +1,363 @@
+= Conversation state
+
+// Sources:
+// ai:docs/guides/managed-responses.md:3-7,21-22,39-42,52-54,218-223,235-237
+// ai:docs/developing/release.md:138-142
+// ai:docs/features.md:80-83
+// ai:docs/conformance/openai-responses-state-conformance.md:13-19,23-25,64-70,86-88,114-124,131-137,141-149
+// ai:docs/conformance/translation-matrix.md:105,184
+// ai:docs/architecture/response-store.md:89-91,217,336-342,357-366,368-375,380-390,392-396
+// ai:docs/operations/store/schema-migration.md:3-5,12-23
+// ai:docs/filters/agents/openai_conversations.md:10,12,14
+// ai:docs/filters/agents/openai_responses_store.md:10-12,32-33
+// ai:docs/filters/core/state_owner.md:10
+// ai:apis/src/openai/conversations/routes.rs:188-195,289-431
+// ai:apis/src/openai/conversations/contracts.rs:25-26,31-49,332-341
+// ai:apis/src/openai/conversations/handlers.rs:143-149,235-256,689-702,753-761
+// ai:apis/src/openai/conversations/filter.rs:225-233,1064-1077
+// ai:apis/src/service/conversations/mod.rs:39-45
+// ai:apis/src/openai/responses/request/mod.rs:752-764
+// ai:apis/src/openai/responses/rehydrate/mod.rs:1306-1324,1336-1344,1359-1370,1636-1644,1665-1686,1819-1826
+// ai:apis/src/openai/responses/store/filter.rs:13-17,447,751-760,785-789,1105-1107,1650-1651
+// ai:tests/integration/sdk/openai/test_openai_conversations.py:767-775,1414-1471,1473-1504
+// ai:tests/integration/sdk/openai/test_openai_responses_vllm.py:2914-2934,2949-2950,3118-3141,3367-3453
+// url:https://docs.astral.sh/uv/guides/scripts/
+
+The Praxis AI gateway can keep the history of an OpenAI Responses exchange for your application.
+Each request then names an earlier turn instead of sending the whole history again.
+This page shows how your client continues a turn with `previous_response_id` or `conversation`, what the `store` field changes, and which Conversations endpoints the gateway serves.
+It also lists what your client gets when stored state is gone.
+
+xref:configurer/state-tools.adoc[State and tool exchanges] shows how the gateway configurer turns on managed state and Conversations.
+xref:architecture/state-and-agents.adoc[State and agent traffic] explains how the gateway replays history from its store, and xref:admin/persistence.adoc[Persistence and recovery] covers the store backends from the platform administrator's side.
+
+== Before you start
+
+Gateway-managed state needs the experimental image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`.
+It builds the features `full,openai-all,store-all`, which add Responses, the response store, Conversations, and both store backends, SQLite and PostgreSQL.
+Upstream calls Responses, Conversations, and their stores experimental and leaves them out of the default build.
+
+Your requests also need a route through the managed pipeline.
+Native forwarding leaves state with the upstream provider.
+On a direct OpenAI passthrough route in a managed configuration, the request goes straight to the provider, and the provider owns the history.
+
+[WARNING]
+====
+The upstream {ai-blob}/docs/guides/managed-responses.md[managed Responses recipe], which composes gateway-managed state, describes itself as a single-owner loopback lab.
+It has no ingress authentication, and it warns against exposing it as a multi-tenant service without authenticated owner scoping.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: upgrades are recreate-only, and Praxis does not migrate a store in place.
+====
+
+== Two ways to continue
+
+A Responses request names its history with one of two selectors, `previous_response_id` or `conversation`.
+The gateway resolves the selector in its own store, replays the stored history in front of your new input, and strips the selector from the body that the backend receives.
+The backend therefore runs statelessly with either selector.
+
+[cols="2,3,3"]
+|===
+| | `previous_response_id` | `conversation`
+
+| What it names
+| One earlier response, by its `id`.
+| A conversation that you created with `POST /v1/conversations`.
+You send its ID as a string or as `{"id": "<conversation-id>"}`.
+
+| What the gateway replays
+| The stored history of that response.
+The response must have the status `completed`.
+| The history of the conversation.
+
+| What the gateway keeps after the turn
+| The new response, unless the request sets `store: false`.
+| The input and output items of the completed turn, appended to the conversation.
+The gateway appends them even when the request sets `store: false`.
+An incomplete or failed stream appends no turn.
+
+| What the response carries
+| Your `previous_response_id`, which the gateway restores after it stripped the field.
+| No restored `conversation` field.
+The gateway restores only `previous_response_id`.
+
+| What your client keeps track of
+| The `id` of the latest response, to send as the next `previous_response_id`.
+| The conversation ID.
+|===
+
+Some details decide whether a continuation works:
+
+* A request carries one selector at most.
+With both, the gateway answers HTTP 400 with the code `mutually_exclusive_parameters`.
+* The store keys each response on the `id` in the response body, which is the backend's ID, and your client sends that `id` back as `previous_response_id`.
+A streamed response that spans several agentic rounds shows one stable `id`, the ID of its first round.
+* The gateway restores `previous_response_id` in a buffered `200 OK` JSON response and in the lifecycle events of a stream.
+A streamed response with `Content-Encoding`, `Content-Range`, or a validator or integrity digest passes through without the restore.
+* On the OpenAI Responses to Chat Completions path, both selectors rehydrate, but the replay skips every stored output item of a type that the translation does not replay.
+The model then loses its hosted-tool history without an error (https://github.com/praxis-proxy/ai/issues/2048[ai#2048]).
+
+xref:developer/tools-and-agents.adoc#return-a-function-result[Return a function result] uses `previous_response_id` to send a function result back.
+
+== What `store` changes
+
+`store` defaults to `true`, as in the OpenAI specification.
+A request that omits it is persisted once it completes, buffered or streamed, together with its original input.
+The upstream managed recipe notes that history and tool output may hold sensitive content.
+
+[cols="2,3,3"]
+|===
+| Effect | `store: true`, or no `store` field | `store: false`
+
+| Persistence in the gateway store
+| The gateway stores the completed response.
+| The gateway does not persist the response.
+
+| A later `previous_response_id`
+| Resolves to the stored response.
+| Finds no response and gets HTTP 400.
+
+| `+GET /v1/responses/{id}+`
+| Returns the stored response.
+| Returns HTTP 404.
+
+| Replay of a stream
+| Available for a completed stream, as xref:developer/streaming-errors.adoc#cancellation-and-replay[Cancellation and replay] describes.
+| No replay source exists.
+
+| A turn in a conversation
+| Appended.
+| Appended as well.
+
+| A gateway without a provisioned store
+| HTTP 500, because the request needs the store to persist the response.
+| HTTP 500 only when the request carries `previous_response_id` or `conversation`.
+|===
+
+The gateway does not strip `store` from the request.
+The backend receives the value and may honor it on its own.
+
+== Endpoints the gateway serves from its store
+
+The store filter answers these Responses endpoints from the gateway store, and the requests never reach the backend:
+
+[cols="2,4"]
+|===
+| Endpoint | What it returns
+
+| `+GET /v1/responses/{id}+`
+| The stored response, or HTTP 404 before the response is stored.
+
+| `+GET /v1/responses/{id}?stream=true+`
+| The replay of the completed SSE event log of a stored stream.
+It does not follow a generation in progress.
+
+| `+GET /v1/responses/{id}/input_items+`
+| The input items of the stored response.
+
+| `+DELETE /v1/responses/{id}+`
+| Deletes the response together with its pending approvals and its event log.
+|===
+
+The `openai_conversations` filter serves every `/v1/conversations` endpoint locally, from the owner-scoped store.
+It never forwards these requests upstream, so they never reach a provider.
+The filter handles eight operations:
+
+[cols="3,4"]
+|===
+| Endpoint | What it does
+
+| `POST /v1/conversations`
+| Creates a conversation, with optional `metadata` and initial `items`.
+The initial items commit atomically with the new conversation.
+
+| `+GET /v1/conversations/{conversation_id}+`
+| Returns the conversation.
+
+| `+POST /v1/conversations/{conversation_id}+`
+| Replaces the metadata of the conversation.
+The body requires `metadata`.
+
+| `+DELETE /v1/conversations/{conversation_id}+`
+| Deletes the conversation and returns an object of the type `conversation.deleted`.
+
+| `+POST /v1/conversations/{conversation_id}/items+`
+| Adds items to the conversation.
+
+| `+GET /v1/conversations/{conversation_id}/items+`
+| Lists the items, newest first unless `order=asc` asks for the oldest first.
+`limit` sets the page size, 20 by default, and `after` names the item to continue after.
+
+| `+GET /v1/conversations/{conversation_id}/items/{item_id}+`
+| Returns one item.
+
+| `+DELETE /v1/conversations/{conversation_id}/items/{item_id}+`
+| Deletes one item and returns the conversation.
+|===
+
+A create request accepts at most 20 items, and a request with more gets HTTP 400 with the message `items may contain at most 20 entries`.
+
+The filter answers in OpenAI JSON error envelopes with `message`, `type`, `code`, and `param`, where `code` and `param` may be null.
+A local validation error gets HTTP 400, a conversation or item that your owner does not have gets HTTP 404, and a storage failure gets a generic HTTP 500.
+If the gateway configurer set the optional `rate_limit` admission, one budget covers all eight operations, and a rejected request gets HTTP 429 in an OpenAI JSON body.
+
+Deleting a conversation removes only the conversation row and keeps its item rows in the store.
+After the delete, your client gets HTTP 404 for the conversation and for its items, and it cannot add items to the conversation.
+Your client can no longer delete the kept items, and with a `ttl`, the retention sweep of <<when-stored-state-is-gone>> removes them.
+
+== Who can read your state
+
+Every read, write, and delete in the store is scoped by the complete owner identity: `tenant_id`, `owner_issuer`, and `owner_subject`.
+A lookup under another owner returns nothing.
+For a client of another owner, your conversation therefore answers HTTP 404 on the Conversations endpoints, and a Responses request that names it gets HTTP 400.
+
+The `state_owner` filter sets the owner from trusted identity sources, and the gateway configurer chooses its mode:
+
+* `single_tenant` gives every request the same tenant, issuer, and `shared` subject.
+It cannot provide per-user attribution or state isolation.
+The upstream managed recipe and the pipeline of xref:configurer/state-tools.adoc[State and tool exchanges] use this mode.
+* `trusted_owner` and `trusted_headers` read the owner from headers that a trusted boundary in front of the gateway must govern.
+The filter validates and strips those headers, but it does not authenticate whoever set them.
+xref:developer/authenticate.adoc[Authenticate to the gateway] explains why an identity header that your client sets proves nothing.
+
+xref:architecture/state-and-agents.adoc[State and agent traffic] describes the owner modes in more detail.
+
+[#when-stored-state-is-gone]
+== When stored state is gone
+
+A stored response or conversation can disappear in these ways:
+
+Retention:: The store filters accept an optional `ttl`.
+Without it, the reaper is off.
+With it, the reaper deletes records whose creation time is older than the `ttl`, and it sweeps responses, conversations, conversation items, events, and approvals.
+The TTL counts from creation, not from the last access, so a conversation older than the TTL is purged even when your client used it recently.
+The reaper sweeps each table on its own, so a conversation item can outlive its purged conversation until the item itself passes the TTL.
+Deletion:: `DELETE` on a response or a conversation removes it, as <<endpoints-the-gateway-serves-from-its-store>> describes.
+A recreated store:: Store upgrades are recreate-only.
+The replacement, an empty PostgreSQL database or a new SQLite database file, starts empty, so no earlier response or conversation ID resolves in it.
+A transient store:: An in-memory SQLite store is transient, and its state is lost with the database.
+
+Once a record is gone, your client gets these answers:
+
+[cols="3,4"]
+|===
+| Request | Answer
+
+| `previous_response_id` names a response that the store does not hold for your owner
+| HTTP 400 with the type `invalid_request_error` and the message `response '<id>' not found`.
+OpenAI answers HTTP 404 in this case.
+
+| `previous_response_id` names a stored response whose status is not `completed`
+| HTTP 400 with the message `cannot continue from response with status '<status>'`.
+
+| `conversation` names a conversation that the store does not hold for your owner
+| HTTP 400 with the message `conversation '<id>' not found`.
+The gateway does not fall back to history at the provider.
+
+| `conversation` is neither a string ID nor an object with `id`
+| HTTP 400 with the message `invalid conversation value: expected a string ID or {"id": "..."}`.
+
+| `GET`, `DELETE`, or `input_items` for a response that the store does not hold
+| HTTP 404.
+
+| A Conversations endpoint for a conversation that the store does not hold
+| HTTP 404 with the message `No conversation found with id: '<id>'.`
+
+| A request that needs the store, on a gateway whose store is not provisioned
+| HTTP 500 with the type `server_error`.
+|===
+
+A request needs the store when it would persist its response, because it does not set `store: false`, or when it carries `previous_response_id` or `conversation`.
+xref:admin/persistence.adoc[Persistence and recovery] describes the store readiness gate, the retention fields, and the recreate-only upgrade.
+
+== Continue an exchange with the OpenAI Python SDK
+
+The OpenAI Python SDK has methods for each step of a stateful exchange, and upstream's integration tests call the gateway through the same methods.
+These steps run a short script against the managed gateway: it chains two responses with `previous_response_id`, runs two turns in a conversation, lists the items, and deletes the conversation.
+Upstream exercises its Responses state cases with OpenAI Python 2.x and 3.x against a PostgreSQL-backed gateway.
+For the cases that passed at a given checkout, it points to its published run evidence.
+
+You need the gateway of xref:configurer/state-tools.adoc#compose-the-managed-pipeline[Compose the managed pipeline], which publishes its listener on `127.0.0.1:8080`, and `uv` on the host that runs it.
+
+. Set `MODEL` to a model that the backend of the gateway serves, in place of `<backend-model>`:
++
+[source,bash]
+----
+export MODEL='<backend-model>'
+----
+
+. Save this script as `conversation_state.py`:
++
+[source,python]
+----
+import os
+import sys
+
+from openai import NotFoundError, OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="not-needed")
+model = os.environ["MODEL"]
+
+# Chain two responses. The second names the first by its id.
+first = client.responses.create(model=model, input="My name is Ada. Reply with OK.")
+second = client.responses.create(
+    model=model,
+    input="What is my name?",
+    previous_response_id=first.id,
+)
+print("chained:", second.status, second.output_text)
+print("previous_response_id restored:", second.previous_response_id == first.id)
+
+# Run two turns in a conversation. Only the conversation ID travels.
+conversation = client.conversations.create(metadata={"topic": "demo"})
+for text in ["My name is Ada. Reply with OK.", "What is my name?"]:
+    turn = client.responses.create(model=model, input=text, conversation=conversation.id)
+    print("turn:", turn.status, turn.output_text)
+
+items = client.conversations.items.list(conversation.id, order="asc")
+print("items:", [item.type for item in items.data])
+
+# Delete the conversation and confirm that it is gone.
+client.conversations.delete(conversation.id)
+try:
+    client.conversations.retrieve(conversation.id)
+except NotFoundError:
+    print("conversation deleted")
+else:
+    sys.exit("conversation still readable after delete")
+----
++
+The managed pipeline has no ingress authentication, so the script passes the placeholder key `not-needed`, as upstream's Conversations tests do.
+None of the requests repeats earlier input: the gateway replays the history from its store.
+
+. Run the script in the shell where you set `MODEL`.
+`uv run --with openai` runs it with the `openai` package installed.
++
+Check: the script prints the chained response, both turns, the items of the conversation, and `conversation deleted`, and it exits with code 0.
++
+[source,bash]
+----
+uv run --with openai conversation_state.py
+----
+// expect: exit 0 and contains "conversation deleted"
++
+The four responses stay in the store, because the script sent no `store: false`, and so do the item rows of the deleted conversation.
+
+. Remove the script and the variable:
++
+[source,bash]
+----
+rm conversation_state.py
+unset MODEL
+----
+
+== Where next
+
+* xref:configurer/state-tools.adoc[State and tool exchanges] composes the managed pipeline, the store, and the Conversations filter.
+* xref:architecture/state-and-agents.adoc[State and agent traffic] explains replay, owners, and which state outlives a request.
+* xref:admin/persistence.adoc[Persistence and recovery] covers the store backends, retention, and the recreate-only upgrade.
+* xref:developer/tools-and-agents.adoc[Tools and agents] continues function calls and MCP approvals with `previous_response_id`.
+* xref:developer/streaming-errors.adoc[Streaming and errors] shows how a managed stream ends and what the replay serves.
+
+Further pages continue from here:
+
+* Coding harnesses covers Codex, Claude Code, OpenCode, and pi through the gateway.
+* Troubleshoot a failing request works from a status code to the failing layer.
