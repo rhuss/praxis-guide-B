@@ -1,0 +1,378 @@
+= Glossary
+
+// Sources:
+// praxis:README.md:11
+// praxis:Containerfile:41-42
+// praxis:Containerfile.fips:18-20
+// praxis:Makefile:359
+// praxis:docs/release.md:122,141,147-151
+// praxis:SECURITY.md:3-7
+// praxis:Cargo.lock:3271-3273
+// praxis:docs/architecture/pipeline-concepts.md:13-18,38-40,61-62
+// praxis:docs/architecture/overview.md:110-117
+// praxis:docs/architecture/life-of-a-request.md:18-22,38-39
+// praxis:docs/operating/configuration.md:63-74,274-279,296-297,439-441,912-916
+// praxis:docs/operating/build-features.md:3-6
+// praxis:docs/filters/branch-chains.md:3-6
+// praxis:docs/filters/http/traffic_management/router.md:6,12,25-29
+// praxis:crates/filter/src/builtins/http/traffic_management/router/mod.rs:633-635
+// praxis:docs/filters/http/traffic_management/load_balancer.md:6,16-17,26-28
+// praxis-ai-core:docs/architecture/pipeline-concepts.md:11-14
+// praxis-ai-core:docs/architecture/life-of-a-request.md:18-19
+// praxis-ai-core:docs/operating/configuration.md:216-222
+// praxis-ai-core:docs/filters/http/security/policy.md:6,107
+// praxis-ai-core:docs/filters/http/traffic_management/iterative_request_router.md:14
+// praxis-ai-core:crates/filter/src/builtins/http/security/policy/host_plugins.rs:4-11,24-27
+// ai:README.md:9-12,157-160
+// ai:server/Cargo.toml:20-22,25,27,59
+// ai:Cargo.lock:3877-3879,4034-4037
+// ai:Containerfile:9-11
+// ai:Containerfile.fips:38
+// ai:.github/workflows/release.yaml:174
+// ai:docs/developing/release.md:107,133,138-144
+// ai:docs/features.md:80-83,106,113,120-125
+// ai:docs/operations/fips.md:18-28
+// ai:server/src/watcher.rs:4-7
+// ai:server/src/reload.rs:24-29
+// ai:apis/src/operation_classifier/mod.rs:4-9,33-37,41-43
+// ai:docs/filters/core/ai_operation.md:6
+// ai:docs/filters/routing/intelligent_route.md:7-15
+// ai:docs/filters/routing/provider_route.md:6,10,21
+// ai:docs/filters/README.md:17
+// ai:docs/getting-started/choose-client-and-provider.md:23,25,28-29,41-44
+// ai:docs/conformance/translation-matrix.md:3-8,11-19,33
+// ai:docs/conformance/openai-responses-state-conformance.md:12-14
+// ai:docs/guides/managed-responses.md:3-7,39-42
+// ai:docs/operations/store/schema-migration.md:3-5,12
+// ai:docs/architecture/response-store.md:3-4,336-337
+// ai:docs/filters/core/state_owner.md:6,10
+// ai:docs/filters/agents/openai_conversations.md:6,10,14
+// ai:docs/filters/agents/openai_agentic_loop.md:6,10,12,20
+// ai:docs/architecture/agentic-protocols.md:59-60,83-84,103-104,259-260
+// ai:docs/filters/agents/mcp.md:6,8
+// ai:docs/filters/agents/a2a.md:6,10
+// policy:README.md:15-17
+// policy:docs/content/configuration.md:3-5,14-24
+// policy:docs/content/builtins.md:3-6,12-19,25-27
+// policy:docs/content/apl/index.md:32-34,36-46,48-51
+// policy:docs/content/llm-routes.md:3
+// policy:docs/content/apl/pdp.md:3-7
+// policy:docs/content/apl/delegation.md:3-7
+// policy:docs/content/apl/tainting.md:3-7,34-40
+// policy:docs/content/auditing.md:12-25,29-32
+// grid:README.md:3-10,17-21,37-39,45-49,138-139
+// grid:docs/technical-preview-scope.md:1-7
+// grid:docs/architecture/overview.md:3-6,15-17,28-37,42-50,65-69,201-208,221,324-326,354-368,393-396,516-517
+
+This page defines the terms that the guide uses, grouped by area and sorted alphabetically within each area.
+Each entry links the page that explains the term in context.
+Where the upstream documentation uses a term in another sense, the entry names both senses.
+
+[#products-and-status]
+== Products and status
+
+[[agn]]AI Grid Network (AGN)::
+The control plane that connects inference providers across Kubernetes clusters, cloud services, and external APIs, and publishes routing state for Praxis AI gateways.
+Each gateway selects a provider for each request from that local state, and the AGN operator stays outside the request path.
+AGN is a technical preview.
+See xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)].
+
+[[alpha]]Alpha::
+The status that Praxis and Praxis AI give their releases.
+Praxis AI is alpha software whose APIs, configuration, and operational behavior may change before `v1.0.0`.
+The Praxis security policy lists every 0.x release as not supported, with the label Alpha.
+See xref:overview/versions-and-support.adoc#support-status[Support status].
+
+[[experimental]]Experimental::
+A label for single features of a build, not for a whole product.
+In Praxis AI, Responses, Conversations, their stores, and the agentic loop are experimental and off by default, and the image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` adds them.
+See xref:overview/versions-and-support.adoc#alpha-technical-preview-and-experimental[Alpha, technical preview, and experimental].
+
+[[praxis]]Praxis::
+A Rust-based framework for building proxy servers.
+Its release includes the standalone `praxis` proxy server, published as the image `ghcr.io/praxis-proxy/praxis:{praxis-version}`, which this guide calls the standalone proxy.
+See xref:overview/versions-and-support.adoc#independent-release-lines[Independent release lines].
+
+[[praxis-ai]]Praxis AI::
+An AI gateway built on Praxis that adds provider-aware routing, protocol translation, stateful OpenAI APIs, and agent traffic to a configurable proxy.
+Its server binary is `praxis-ai`, and its images are published as `ghcr.io/praxis-proxy/ai`.
+See xref:overview/versions-and-support.adoc#independent-release-lines[Independent release lines].
+
+[[ppe]]Praxis Policy Engine (PPE)::
+A policy evaluator for agent traffic that decides who may call which tool, what data comes back, and where that data may go next.
+The `policy` filter embeds it.
+The standalone Praxis image embeds Policy Engine {praxis-ppe-version}, and the standard and experimental Praxis AI images embed Policy Engine {ai-ppe-version}.
+See xref:architecture/policy-evaluation.adoc[Policy evaluation].
+
+[[praxis-snapshot]]Praxis snapshot::
+The Praxis commit that the Praxis AI images run instead of a Praxis release.
+Praxis AI takes its Praxis dependencies from the Praxis `main` branch, and the `Cargo.lock` file at the Praxis AI {ai-version} tag pins them to commit `{praxis-ai-core-commit-short}`.
+This guide pins that commit as the source `praxis-ai-core`.
+See xref:overview/versions-and-support.adoc#release-skew-between-the-proxy-and-the-gateway[Release skew between the proxy and the gateway].
+
+[[technical-preview]]Technical preview::
+The status of AGN, which documents its scope and limitations.
+The deployment owner supplies the clusters, inference backends, credentials, gateway deployments, and connectivity between sites.
+AGN makes no general migration or mixed-version gossip compatibility guarantee during the preview.
+See xref:overview/versions-and-support.adoc#alpha-technical-preview-and-experimental[Alpha, technical preview, and experimental].
+
+[#configuration-and-pipeline]
+== Configuration and pipeline
+
+[[branch-chain]]Branch chain::
+A conditional path in a pipeline.
+A branch on a filter entry reads the result that its host filter wrote and decides whether to divert, short-circuit, skip ahead, or loop back.
+See xref:architecture/listeners-chains-filters.adoc#branch-chains[Branch chains].
+
+[[configuration-reload]]Configuration reload::
+The way a running server applies a changed configuration file without a restart: it validates the new configuration, rebuilds its filter pipelines, and swaps them in.
+When the new configuration is invalid, the server logs the error and keeps serving the old one.
+The `praxis-ai` server runs its own watcher and reload code.
+See xref:admin/config-lifecycle.adoc#how-a-reload-works[How a reload works].
+
+[[filter]]Filter::
+A processing unit that runs once per request, such as `router`, `headers`, or `policy`.
+In a chain, an entry such as `filter: router` selects the filter type, and an optional `name:` gives the entry its own name.
+See xref:architecture/listeners-chains-filters.adoc#filters[Filters].
+
+[[filter-chain]]Filter chain::
+A named, ordered list of filters under the top-level `filter_chains` key.
+Listeners refer to chains by name, so one chain can serve several listeners.
+Chains exist only in the configuration.
+See xref:architecture/listeners-chains-filters.adoc#filter-chains[Filter chains].
+
+[[listener]]Listener::
+A named entry under `listeners` that accepts connections on its `address`.
+It has an optional `tls` block, a `protocol` that defaults to `http`, and the list of `filter_chains` that it runs.
+See xref:architecture/listeners-chains-filters.adoc#listeners[Listeners].
+
+[[pipeline]]Pipeline::
+The flat list of filters that Praxis builds at startup for each listener by concatenating the listener's filter chains in order.
+Chain boundaries disappear in it.
+The Praxis documentation calls this assembly pipelining, a separate step from routing.
+See xref:architecture/listeners-chains-filters.adoc#filter-chains[Filter chains].
+
+[#routing]
+== Routing
+
+[[cluster]]Cluster::
+A named group of backend endpoints.
+Proxied traffic uses the clusters defined inline in a `load_balancer` or `tcp_load_balancer` filter.
+The top-level `clusters:` section feeds health checks, never proxied traffic.
+See xref:architecture/routing-and-backends.adoc[Routing and backends].
+
+[[endpoint]]Endpoint::
+One backend address of a cluster, written as a `host:port` string or as an object with an `address` and a relative `weight`.
+The `load_balancer` filter selects one endpoint for a request with the cluster's strategy.
+See xref:architecture/routing-and-backends.adoc[Routing and backends].
+
+[[operation-classifier]]Operation classifier::
+The Praxis AI filter `ai_operation`, which identifies the AI operation of a request from the HTTP method, the normalized path, and the protocol headers, without reading the body.
+It publishes the match in several forms, including filter results that branch chains match on.
+See xref:architecture/routing-and-backends.adoc#routing-ai-traffic[Routing AI traffic].
+
+[[provider-route]]Provider route::
+The Praxis AI filter `provider_route`, which maps a candidate that an edge gateway selected with `intelligent_route` to a private backend cluster on the provider side.
+Its listener requires downstream mTLS, and `peer_identity_trust` must run before it.
+This guide does not use "provider route" for routing a model request to a provider in general, which xref:configurer/route-ai.adoc[Route model traffic] covers.
+See xref:configurer/route-ai.adoc#choose-the-filter-that-selects-the-backend[Choose the filter that selects the backend].
+
+[[route]]Route::
+An entry in the `routes` list of the `router` filter, which names the cluster for the requests that it matches.
+A route matches by exact `path` or by `path_prefix`, and optionally by `host` and `headers`, and a request that no route matches gets status 404.
+The policy engine uses the word for a different concept, the <<policy-route,policy route>>.
+See xref:architecture/routing-and-backends.adoc[Routing and backends].
+
+[[routing-snapshot]]Routing snapshot::
+The validated candidate set from which the Praxis AI filter `intelligent_route` selects an upstream cluster for an inference model or an MCP tool.
+The producer of the snapshot, such as the AGN operator through an <<overlay,overlay>>, owns candidate ordering, admission, and scoring.
+The filter does not scrape metrics or query a controller while it handles a request.
+See xref:architecture/routing-and-backends.adoc#routing-ai-traffic[Routing AI traffic].
+
+[[upstream]]Upstream::
+The backend side of a request.
+In the request context, `ctx.upstream` holds the endpoint that the load balancer selected from the cluster in `ctx.cluster`.
+This guide also says upstream for the Praxis projects' own repositories and documentation, as in "the upstream routing guide".
+See xref:architecture/life-of-a-request.adoc[Life of a request].
+
+[#api-path-modes]
+== API path modes
+
+The modes describe how the Praxis AI gateway handles a model API path.
+
+[[adapted]]Adapted::
+A path on which the gateway changes a request for one provider without converting the protocol.
+Examples are the Azure OpenAI adaptation, which handles the API version and normalizes the response, and the endpoint adaptation of Anthropic Messages to Vertex AI `rawPredict`.
+See xref:developer/choose-api-path.adoc#native-translated-and-managed[Native, translated, and managed].
+
+[[managed]]Managed::
+A path on which the gateway implements part of the API itself and keeps its state, such as stored Responses history or the local Conversations endpoints.
+Managed Responses still has a backend, which serves Responses natively or Chat Completions through a translation.
+Every managed path is experimental.
+See xref:developer/choose-api-path.adoc#native-translated-and-managed[Native, translated, and managed].
+
+[[native]]Native::
+A path on which the backend serves the client API, and the gateway passes the request on without protocol conversion, so the backend owns the semantics.
+The translation matrix status `native` has another meaning: Praxis implements the operation locally and owns the payload.
+See xref:developer/choose-api-path.adoc#native-translated-and-managed[Native, translated, and managed].
+
+[[translated]]Translated::
+A path on which the gateway converts the request to the backend's API and the response back to the client's API.
+Only the documented mapping works, and buffered and streamed responses each need their own evidence and filters.
+See xref:developer/choose-api-path.adoc#native-translated-and-managed[Native, translated, and managed].
+
+[[translation-matrix]]Translation matrix::
+The generated Praxis AI table that rates, feature by feature, how the gateway handles each translation surface that it covers.
+This guide writes its statuses in code format: `passthrough` means forwarded unchanged with backend semantics, `lossy` means converted with something approximated, and `gap` marks a known defect.
+See xref:developer/choose-api-path.adoc#read-the-translation-matrix[Read the translation matrix for your path].
+
+[#state-and-agents]
+== State and agents
+
+[WARNING]
+====
+The upstream recipe that composes gateway-managed state describes itself as a single-owner loopback lab without ingress authentication.
+The Praxis AI schema upgrade guide calls response and conversation state disposable by design: upgrades are recreate-only.
+====
+
+[[a2a]]A2A::
+The Agent-to-Agent protocol, carried in JSON-RPC request bodies.
+The `a2a` filter extracts its metadata, and with task routing enabled it sends follow-up requests for a task to the backend that created the task.
+See xref:architecture/state-and-agents.adoc#a2a-follow-ups[A2A follow-ups].
+
+[[agentic-loop]]Agentic loop::
+The server-side loop of the managed Responses pipeline, which runs several inference rounds within one client request.
+The experimental `openai_agentic_loop` filter evaluates loop control at the end of each response and writes the results that send the `iterative_request_router` into another round, up to `max_infer_iters` rounds, 10 by default.
+See xref:architecture/state-and-agents.adoc#tool-loops[Tool loops].
+
+[[conversation]]Conversation::
+A conversation object that the `openai_conversations` filter keeps in the gateway's owner-scoped store and serves on the `/v1/conversations` endpoints, without forwarding these requests upstream.
+A managed `POST /v1/responses` that names a conversation appends the input and output items of each completed turn to it.
+See xref:architecture/state-and-agents.adoc#conversations[Conversations].
+
+[[mcp]]MCP::
+The Model Context Protocol, carried in JSON-RPC request bodies.
+The `mcp` filter promotes the method and the tool, resource, or prompt name of a request to headers and filter results.
+With a `servers` key, it acts as a broker that returns the tools of several MCP servers as one catalog.
+See xref:architecture/state-and-agents.adoc#mcp-brokering[MCP brokering].
+
+[[owner]]Owner::
+The trusted identity that scopes every read, write, and delete in the response store: `tenant_id`, `owner_issuer`, and `owner_subject`.
+The `state_owner` filter establishes it from trusted identity sources, and in its `single_tenant` mode every request gets the same tenant, issuer, and `shared` subject.
+See xref:architecture/state-and-agents.adoc#owners-and-retention[Owners and retention].
+
+[[response-store]]Response store::
+The Praxis AI store that keeps Responses records durable, so that retrieval, deletion, and input-item pagination survive proxy restarts.
+It runs on SQLite or PostgreSQL.
+Only the image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}` or a source build with a store feature contains it.
+See xref:architecture/state-and-agents.adoc#the-response-store[The response store].
+
+[#policy]
+== Policy
+
+[[audit-record]]Audit record::
+A record that the policy engine hands to a sink plugin.
+A decision record says how the policy pipeline ruled on one request, and an effect record says what a plugin did outside the gateway, such as minting a token at an identity provider.
+Both are off until configured, and the sink, which the embedding host must register, decides their format and destination.
+See xref:architecture/policy-evaluation.adoc#audit-records[Audit records].
+
+[[decision-point]]Decision point::
+An embedded engine that a policy hands an authorization decision to: Cedar, CEL, or OPA with Rego.
+The policy engine documentation calls it a Policy Decision Point (PDP) and uses it for questions that attribute predicates answer poorly, such as relationship checks.
+See xref:architecture/policy-evaluation.adoc#authorization-and-delegation[Authorization and delegation].
+
+[[delegation]]Delegation::
+A policy effect that mints a fresh, narrowly scoped credential for a downstream call instead of forwarding the caller's own token.
+The policy engine obtains the credential through OAuth token exchange (RFC 8693) or from Vault KV v2.
+See xref:architecture/policy-evaluation.adoc#authorization-and-delegation[Authorization and delegation].
+
+[[policy-decision]]Policy decision::
+How the policy pipeline ruled on one request: which plugins ran, what each did, and whether the request was allowed or blocked.
+With auditing configured, the policy engine emits one decision record per invocation, so an allowed, a denied, and a modified request each produce one record.
+See xref:architecture/policy-evaluation.adoc#audit-records[Audit records].
+
+[[policy-document]]Policy document::
+The YAML document that holds the rules of the `policy` filter, named by the `config_path` of the filter entry and kept separate from the gateway configuration.
+It has up to six optional top-level keys, `engine_settings`, `global`, `plugins`, `groups`, `routes`, and `secrets`, and any other key fails the load.
+See xref:configurer/policy-model.adoc#the-policy-document[The policy document].
+
+[[policy-plugin]]Policy plugin::
+A plugin instance that a policy document declares under `plugins`, with a name and a `kind` such as `identity/jwt`.
+The build decides which kinds exist, and a policy that names a kind that the build neither compiled in nor registered fails to load.
+See xref:configurer/policy-model.adoc#plugins[Plugins].
+
+[[policy-route]]Policy route::
+An entry under `routes` in a policy document that selects one operation, such as a tool call or the inference requests for a model, and carries its policy.
+It runs the phases `args`, `authorization.pre_invocation`, `result`, and `authorization.post_invocation` in order, and the first `deny` halts that phase and every later one.
+See xref:architecture/policy-evaluation.adoc#inside-a-policy-route[Inside a policy route].
+
+[[session-taint]]Session taint::
+Labels that a `taint` effect attaches to a session and that later policy can read, which is how the policy engine enforces information-flow control across requests.
+Labels are monotonic: once set, they persist, for the whole session with the scope `session` or for the current message with the scope `message`.
+The default session store keeps them in process memory, where they do not survive a reload or reach a second replica.
+See xref:configurer/policy-data-audit.adoc#session-taint[Session taint].
+
+[#images-and-builds]
+== Images and builds
+
+[[cargo-feature]]Cargo feature::
+A build-time switch that decides which filters and subsystems a Praxis or Praxis AI binary contains.
+A configuration that names a filter the binary was built without fails at startup with an unknown filter type error.
+See xref:reference/build-features.adoc#compiled-in-and-configured[Compiled in and configured].
+
+[[experimental-image]]Experimental image::
+The image `ghcr.io/praxis-proxy/ai:{ai-experimental-image}`, which builds Praxis AI with the features `full,openai-all,store-all`.
+It adds the experimental OpenAI groups (Responses, agentic loop, response store, Conversations, compaction, file resolve, and MCP tools) and the SQLite and PostgreSQL store backends, and no other experimental filters.
+See xref:reference/build-features.adoc#image-profiles[Published images].
+
+[[fips-image]]FIPS image::
+An image variant with the tag suffix `-fips`, built from the `Containerfile.fips` of Praxis or Praxis AI on UBI 9.
+Neither FIPS image contains the policy engine, and the Praxis AI FIPS image builds only the feature `aws-sigv4-filter`.
+See xref:reference/build-features.adoc#fips-images[FIPS images].
+
+[[source-build]]Source build::
+A binary built from a source checkout with Cargo features that no published image selects.
+Examples are `token-rate-limit-filter`, `token-ceiling-filter`, `inflight-tracker-filter`, `http-callout-filter`, `azure-ad-filter`, `gcp-adc-filter`, `vertex-anthropic-filter`, and `opentelemetry`.
+See xref:reference/build-features.adoc#build-from-source[Build with features that no image contains].
+
+[[standard-image]]Standard image::
+The image `ghcr.io/praxis-proxy/ai:{ai-version}`, which builds Praxis AI with the default feature set `full`, currently `standard`: `aws-sigv4-filter` and `policy-engine`.
+It contains no Responses filters, stores, or agentic loop.
+See xref:reference/build-features.adoc#image-profiles[Published images].
+
+[#agn-terms]
+== AGN
+
+[[consumer-gateway]]Consumer gateway::
+The Praxis AI gateway that receives client requests in an AGN network and selects a provider from the local overlay with `intelligent_route`.
+It reaches a private inference backend through a provider gateway over mTLS, and it can call external APIs and non-private local backends directly.
+An edge gateway is the gateway that external clients reach through a managed DNS, Anycast, or global traffic manager, and it selects providers the same way.
+See xref:architecture/deployment-topologies.adoc#what-each-gateway-decides[What each gateway decides].
+
+[[control-plane]]Control plane::
+In AGN, the part that prepares routing state: in each site, the AGN operator watches the Grid custom resources, exchanges provider state with peer operators, scores candidates, and publishes versioned routing overlays.
+The control plane stays outside the request path, and AGN does not proxy HTTP traffic.
+See xref:architecture/deployment-topologies.adoc#control-plane-and-data-plane[Control plane and data plane].
+
+[[data-plane]]Data plane::
+In AGN, the gateways that carry the requests.
+The AGN architecture overview assigns request parsing and `intelligent_route` to Praxis AI, and listeners, filter pipelines, and load balancing to the Praxis core runtime.
+AGN does not parse OpenAI requests, inject provider credentials, terminate data-plane TLS, or call model backends.
+See xref:architecture/deployment-topologies.adoc#control-plane-and-data-plane[Control plane and data plane].
+
+[[overlay]]Overlay::
+The routing state that the AGN operator writes into a ConfigMap for each gateway reference of a `GridNetwork`.
+Its envelope, `routing-overlay.json`, carries a schema version, a content-addressed revision with a SHA-256 digest, the scope, the provenance, and the routing payload, with credential references but never tokens.
+The `grid-overlay-sync` containers deliver it as a file, and Praxis AI validates it, serves requests from the accepted snapshot, and keeps the last-known-good snapshot when a replacement is invalid.
+See xref:admin/multi-region.adoc#what-the-control-plane-decides[What the control plane decides].
+
+[[provider-gateway]]Provider gateway::
+The gateway in front of private inference backends, which consumer gateways call over gateway-to-gateway mTLS, even within the same site.
+It is a security boundary rather than a transparent proxy.
+It authenticates the calling gateway, validates the selected candidate against provider-local policy, removes untrusted internal headers, injects any provider-owned final-hop credential, and forwards only to an authorized private backend.
+See xref:architecture/deployment-topologies.adoc#what-each-gateway-decides[What each gateway decides].
+
+[[site]]Site::
+A participating site or cluster of an AGN network, represented by a `GridSite` resource.
+Each site runs its own AGN operator, which is the site's single SWIM node and exchanges membership and provider state with the operators of other sites.
+See xref:architecture/deployment-topologies.adoc#control-plane-and-data-plane[Control plane and data plane].

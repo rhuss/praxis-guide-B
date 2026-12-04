@@ -443,3 +443,10 @@ rules:
       - '\{praxis-ppe-version\}'
       - '\{ai-ppe-version\}'
       - '(?i)fips'
+
+  # Task 51: reference/glossary
+  - glob: content/modules/ROOT/pages/reference/glossary.adoc
+    require:
+      - '(?i)technical preview'
+      - '(?i)session taint'
+      - '(?i)overlay'

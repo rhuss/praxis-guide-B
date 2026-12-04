@@ -48,3 +48,4 @@
 ** xref:reference/filters.adoc[Filters]
 ** xref:reference/api-paths.adoc[API paths]
 ** xref:reference/build-features.adoc[Build features and image profiles]
+** xref:reference/glossary.adoc[Glossary]
