@@ -39,6 +39,13 @@
 // grid:docs/architecture/overview.md:3-6,11-12,15-17,21-23,25-26,36-37
 // grid:docs/technical-preview-scope.md:1-4
 
+[NOTE]
+====
+This guide is version B of an A/B experiment.
+Two versions of this Praxis guide were written from the same pinned sources, each with a different AI model: https://ro14nd.de/praxis-guide-A/[version A] and https://ro14nd.de/praxis-guide-B/[version B], the one you are reading.
+Please read both and tell me in the https://github.com/rhuss/praxis-guide-B/discussions/1[feedback discussion] which one serves you better, and why.
+====
+
 Your applications call language models, and each of them solves the same problems on its own.
 A client speaks one provider API, while the model that it needs is served through another.
 Each application holds its own provider key.

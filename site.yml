@@ -4,7 +4,7 @@
 # playbook that tools/guide/playbook.py generates from this file instead (build/).
 site:
   title: "Praxis Guide"
-  url: https://ro14nd.de/praxis-guide-new/
+  url: https://ro14nd.de/praxis-guide-B/
   start_page: guide::index.adoc
 content:
   sources:
