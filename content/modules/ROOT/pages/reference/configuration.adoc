@@ -1,0 +1,574 @@
+= Configuration quick reference
+
+// Sources:
+// praxis:docs/operating/configuration.md:3-5,12-22,26-42,46-61,63-74,82-121,169-172,174-187,198-204,218-221,230-236,274-279,290-297,301-306,350-352,368-375,385-386,395-398,408-411,439-441,471-473,505-510,541-558,571-590,624-626,635-659,674-681,716-728,735-743,815-829,912-932,998-1000,1007-1009
+// praxis:docs/operating/security-hardening.md:41-48,70-71
+// praxis:docs/operating/build-features.md:153
+// praxis:docs/developing/getting-started.md:188-208,212-220,222
+// praxis:crates/core/src/config.rs:107-148,279-285
+// praxis:crates/core/src/config/bootstrap.rs:109-111
+// praxis:crates/core/src/config/admin.rs:38-56
+// praxis:crates/core/src/config/listener.rs:41-45,55-61,76-87,125-129,169-171
+// praxis:crates/core/src/config/filters.rs:17-25,31-43,69-82,159-160,214-249
+// praxis:crates/core/src/config/telemetry.rs:85-89,104-108
+// praxis:crates/core/src/config/validate/cluster.rs:127-157
+// praxis:crates/core/src/connectivity/trusted_private.rs:48-52
+// praxis:crates/server/src/main.rs:35-58,74-83
+// praxis:crates/server/src/server.rs:191-198
+// praxis:crates/server/src/watcher.rs:36-40,141,253-277,357-367,391-394,432-437,480-496,524-528,586-596
+// praxis:crates/server/src/reload.rs:155-156
+// praxis:crates/server/Cargo.toml:53
+// praxis:Containerfile:41,87-88,90
+// praxis:Containerfile.fips:37
+// praxis-ai-core:docs/operating/configuration.md:3-6,10-21,25-39,43-52,54-60,77-93,135-153,171-180,216-223,307-311,376-390,481-519,610-627,685-704
+// praxis-ai-core:docs/operating/reload.md:42-43,64-66
+// praxis-ai-core:docs/developing/getting-started.md:183-184,204-212,214
+// praxis-ai-core:crates/core/src/config.rs:112-113,154-157
+// praxis-ai-core:crates/core/src/config/admin.rs:12-21,73-74
+// praxis-ai-core:crates/core/src/config/filters.rs:18-25
+// praxis-ai-core:crates/core/src/config/validate/cluster.rs:127-157
+// praxis-ai-core:crates/core/Cargo.toml:27,64
+// praxis-ai-core:crates/protocol/src/http/pingora/health/pingora_glue.rs:231-246
+// praxis-ai-core:crates/protocol/src/http/pingora/health/service.rs:204-234
+// praxis-ai-core:crates/core/src/logging.rs:100-103,846-848,1429-1434
+// ai:server/src/main.rs:32-46,61-78,82
+// ai:server/src/server.rs:37-43,103,111,121,324-337,343-350
+// ai:server/src/lib.rs:62-76
+// ai:server/src/reload.rs:64-67,147,164-179,197-211,239-247
+// ai:server/src/watcher.rs:111,126-152,172-214,221-245
+// ai:server/Cargo.toml:82
+// ai:filters/Cargo.toml:102
+// ai:Cargo.toml:127-131
+// ai:Cargo.lock:4035-4037
+// ai:Containerfile:107-110,152,156-157,159
+// ai:Containerfile.fips:38
+// ai:.github/workflows/release.yaml:174
+// ai:docs/architecture/opentelemetry.md:10-12
+// ai:docs/operations/capacity-planning.md:45
+
+This page lists the configuration blocks and keys that this guide uses, with their defaults and the guide page that explains each one in context.
+A configuration is one YAML file.
+The standalone proxy runs Praxis {praxis-version}, and the AI gateway runs its own server, `praxis-ai`, on the Praxis snapshot at commit `{praxis-ai-core-commit-short}`.
+Where the two servers differ, the row says so.
+Field-level detail is in the configuration reference of each Praxis version: {praxis-blob}/docs/operating/configuration.md[standalone proxy] and {praxis-ai-core-blob}/docs/operating/configuration.md[gateway snapshot].
+
+[#top-level-blocks]
+== Top-level blocks
+
+`listeners` is the only required key.
+Both servers reject a top-level key that they do not know.
+
+[cols="2,4,2,2"]
+|===
+| Key | What it does | Default | Explained in
+
+| `listeners`
+| The addresses that the server binds, and the filter chains that each listener runs.
+| None, required
+| xref:configurer/configuration-model.adoc#listeners[The configuration model]
+
+| `filter_chains`
+| Named, ordered lists of filters that listeners reference by name.
+| Empty
+| xref:configurer/configuration-model.adoc#filter-chains[The configuration model]
+
+| `clusters`
+| Cluster declarations for active health checks and startup key-permission checks, and on the standalone proxy for the `/api/stats` view of the admin API.
+Proxied traffic never uses them.
+| Empty
+| xref:configurer/configuration-model.adoc#clusters[The configuration model]
+
+| `admin`
+| The health and metrics listener and the admin API listener.
+| Neither listener bound
+| xref:admin/health-observability.adoc#the-two-admin-listeners[Health and observability]
+
+| `body_limits`
+| Process-wide ceilings on request, response, and buffered body sizes.
+| See <<body-limits-and-metrics>>
+| xref:admin/capacity.adoc#buffered-and-streamed-bodies[Capacity planning]
+
+| `metrics`
+| Toggles for Prometheus metric collection.
+| See <<body-limits-and-metrics>>
+| xref:admin/health-observability.adoc#metrics[Health and observability]
+
+| `runtime`
+| Worker threads, process-wide limits, upstream TLS trust, and per-module log levels.
+| See <<runtime>>
+| xref:admin/capacity.adoc#settings-that-bound-descriptors-and-concurrency[Capacity planning]
+
+| `shutdown_timeout_secs`
+| The shutdown budget in seconds.
+On the standalone proxy with the default Pingora backend, in-flight requests get `min(shutdown_timeout_secs, 5)` seconds after SIGTERM.
+| `30`
+| xref:admin/capacity.adoc#long-lived-streams-and-shutdown[Capacity planning]
+
+| `shutdown_drain_delay_secs`
+| Gateway only.
+The seconds after SIGTERM during which the listeners keep accepting connections before graceful shutdown begins.
+The delay counts against `shutdown_timeout_secs` and must not exceed it.
+In-flight requests then get `min(shutdown_timeout_secs - shutdown_drain_delay_secs, 5)` seconds.
+The standalone proxy rejects the key.
+| `0`
+| xref:admin/capacity.adoc#long-lived-streams-and-shutdown[Capacity planning]
+
+| `insecure_options`
+| Development and test overrides, each of which demotes a security check from an error to a warning.
+| Every flag off
+| <<insecure-options>>, xref:configurer/route-http.adoc#private-backends[Route HTTP traffic]
+
+| `telemetry`
+| OpenTelemetry trace export settings, such as `otlp_endpoint` and `sampling_rate`.
+Export needs the core `otel` build feature, which no published image enables.
+The gateway's own `opentelemetry` feature installs no exporter, and no Praxis AI feature turns on `otel`.
+| Not set
+| xref:admin/health-observability.adoc#traces-with-opentelemetry[Health and observability]
+|===
+
+[#listeners]
+== Listeners
+
+Each entry under `listeners` takes these keys.
+
+[cols="2,4,2,2"]
+|===
+| Key | What it does | Default | Explained in
+
+| `name`
+| The unique name of the listener.
+The server resolves the listener's pipeline by this name at startup.
+| None, required
+| xref:configurer/configuration-model.adoc#listeners[The configuration model]
+
+| `address`
+| The address and port that the listener binds.
+`0.0.0.0` or `[::]` exposes the listener on all network interfaces.
+The built-in default configuration binds `127.0.0.1:8080`.
+| None, required
+| xref:configurer/configuration-model.adoc#listeners[The configuration model]
+
+| `protocol`
+| The listener protocol, `http` or `tcp`.
+| `http`
+| xref:configurer/configuration-model.adoc#listeners[The configuration model]
+
+| `filter_chains`
+| The names of the chains whose filters, concatenated in the listed order, form the listener's pipeline.
+An HTTP listener needs at least one chain.
+| Empty
+| xref:configurer/configuration-model.adoc#filter-chains[The configuration model]
+
+| `tls`
+| The TLS settings of the listener, such as its `certificates` with `cert_path` and `key_path`.
+| Not set
+| xref:admin/tls.adoc#listener-tls[TLS and mTLS]
+
+| `max_connections`
+| Caps the concurrent use of the listener: an HTTP request or a TCP connection holds a slot until it completes, fails, or times out.
+Excess HTTP requests get `503 Service Unavailable` with `Retry-After: 1`.
+| Not set, no limit
+| xref:admin/capacity.adoc#settings-that-bound-descriptors-and-concurrency[Capacity planning]
+
+| `downstream_read_timeout_ms`
+| How long the proxy waits for data from a client during body reads on an HTTP listener.
+| Not set
+| xref:configurer/configuration-model.adoc#listeners[The configuration model]
+
+| `downstream_keepalive_timeout_ms`
+| Closes an idle HTTP/1.x keep-alive client connection once it has waited this long for its next request.
+It takes 1 to 3600000 ms and applies the value in whole seconds, rounded up.
+HTTP/2 connections are not affected.
+| Not set, so idle connections stay open until the client closes them
+| xref:admin/capacity.adoc#settings-that-bound-descriptors-and-concurrency[Capacity planning]
+|===
+
+[#filter-chains-and-filters]
+== Filter chains and filters
+
+A chain under `filter_chains` takes the first three keys.
+Each entry in a chain's `filters` takes the others.
+Every key of a filter entry that this table does not list goes to the filter as its configuration.
+
+[cols="2,4,2,2"]
+|===
+| Key | What it does | Default | Explained in
+
+| `name` (chain)
+| The unique name of the chain, which listeners use in `filter_chains`.
+| None, required
+| xref:configurer/configuration-model.adoc#filter-chains[The configuration model]
+
+| `filters` (chain)
+| The ordered filter entries of the chain.
+| Empty
+| xref:configurer/configuration-model.adoc#filter-chains[The configuration model]
+
+| `conditions` (chain)
+| Request conditions that the server puts in front of the conditions of every filter in the chain.
+| Empty
+| xref:configurer/configuration-model.adoc#filter-chains[The configuration model]
+
+| `filter` (entry)
+| The filter type.
+| None, required
+| xref:configurer/filter-catalog.adoc[Filter catalog]
+
+| `name` (entry)
+| An entry name, which branch chains use as a rejoin target.
+| Not set
+| xref:architecture/listeners-chains-filters.adoc#branch-chains[Listeners, filter chains, and filters]
+
+| `conditions` (entry)
+| Request conditions that decide whether the filter runs.
+| Empty, so the filter always runs
+| xref:configurer/configuration-model.adoc#filters[The configuration model]
+
+| `response_conditions` (entry)
+| Response conditions that decide whether the filter runs on the response.
+| Empty, so the filter always runs on responses
+| xref:configurer/configuration-model.adoc#filters[The configuration model]
+
+| `failure_mode` (entry)
+| What an error in the filter does to the request.
+`closed` rejects the request, and `open` logs the error and continues with the next filter.
+Security filters reject `open` unless `insecure_options.allow_open_security_filters` is set.
+| `closed`
+| xref:configurer/configuration-model.adoc#filters[The configuration model]
+
+| `branch_chains` (entry)
+| Conditional sub-pipelines that run after the filter, based on its result.
+| Not set
+| xref:architecture/listeners-chains-filters.adoc#branch-chains[Listeners, filter chains, and filters]
+|===
+
+[#clusters]
+== Clusters
+
+Proxied traffic goes to the clusters that the `load_balancer` filter defines inline.
+The top-level `clusters` section never carries proxied traffic.
+
+[cols="2,4,2,2"]
+|===
+| Key | What it does | Default | Explained in
+
+| `clusters` of the `load_balancer` filter
+| The inline clusters that the data path builds its upstreams from.
+Data-path settings, such as `retry_policy`, connection timeouts, `load_balancer_strategy`, and `trusted_private_endpoints`, belong here.
+An inline cluster with the same name as a top-level declaration may omit its endpoints, and validation fills them in from the declaration.
+| None
+| xref:configurer/route-http.adoc#spread-traffic-over-several-backends[Route HTTP traffic]
+
+| `health_check` (top-level cluster)
+| The active probe settings of a cluster declared under the top-level `clusters`.
+A probe uses that cluster's `endpoints` and `health_check` block.
+Validation rejects a `health_check` on an inline cluster.
+| Not set
+| xref:configurer/tune-traffic.adoc#endpoint-health[Tune traffic]
+
+| `trusted_private_endpoints` (inline cluster)
+| Host names of the cluster's endpoints that may resolve to private addresses.
+It relaxes only the listed hosts, and only to RFC 1918 and IPv6 unique-local addresses.
+Each entry must be a host name that matches one of the cluster's endpoint hosts, and validation rejects an IP address.
+On a top-level cluster, it does not configure proxied traffic.
+| Empty
+| xref:configurer/route-http.adoc#private-backends[Route HTTP traffic]
+|===
+
+[#admin]
+== Admin
+
+Neither admin listener has authentication.
+
+[cols="2,4,2,2"]
+|===
+| Key | What it does | Default | Explained in
+
+| `admin.metrics_address`
+| Binds the health and metrics listener, which serves `/healthy`, `/ready`, and `/metrics`.
+Validation has no loopback check for this address.
+The image health checks probe `/healthy` on `127.0.0.1:9902` in the standalone image and on `127.0.0.1:9901` in the gateway image, so the deploy pages bind `metrics_address` to those addresses.
+| Not set, no listener
+| xref:admin/deploy-proxy.adoc[Deploy the standalone proxy], xref:admin/deploy-gateway.adoc[Deploy the AI gateway]
+
+| `admin.address`
+| Binds the admin API, which serves routes under `/api/`.
+It must be a loopback address unless `insecure_options.allow_public_admin: true` is set.
+| Not set, no listener
+| xref:admin/health-observability.adoc#the-two-admin-listeners[Health and observability]
+
+| `admin.verbose`
+| Adds per-cluster detail, with cluster names and health counts, to the `/ready` response.
+| `false`
+| xref:admin/health-observability.adoc#ready-on-the-standalone-proxy[Health and observability]
+
+| `admin.readiness`
+| Gateway snapshot only, with the values `serving` and `upstreams`.
+`praxis-ai` ignores the key and always registers the health listener in `serving` mode.
+The standalone proxy rejects the key.
+| `serving`
+| xref:admin/health-observability.adoc#ready-on-the-ai-gateway[Health and observability]
+|===
+
+The two servers answer differently on these listeners:
+
+[cols="2,3,3"]
+|===
+| Endpoint | Standalone proxy | AI gateway
+
+| `/healthy` on `admin.metrics_address`
+2+| Returns `200 OK` with `{"status":"ok"}` once the server accepts connections.
+
+| `/ready` on `admin.metrics_address`
+| Returns cluster health counts when active health checks are configured.
+Returns `503` when any cluster has zero healthy endpoints.
+Without health checks, returns `{"status":"ok"}`.
+| Returns `200` while the listener answers, also when a cluster has zero healthy endpoints, because `praxis-ai` fixes the readiness mode to `serving`.
+Does not report that the gateway is initializing, draining, or stopped.
+After the first configuration reload, its cluster counts no longer follow the health checks.
+
+| `/metrics` on `admin.metrics_address`
+2+| Returns the Prometheus text exposition format.
+
+| `/api/*` on `admin.address`
+| Serves `/api/kv/*`, `/api/pipelines`, `/api/log-level`, and `/api/stats`.
+| Serves `/api/kv/*`.
+`praxis-ai` registers no handler for pipelines, log levels, or stats.
+|===
+
+[#body-limits-and-metrics]
+== Body limits and metrics
+
+[cols="2,4,2,2"]
+|===
+| Key | What it does | Default | Explained in
+
+| `body_limits.max_request_bytes`
+| Caps the cumulative bytes of a request.
+A request over the limit gets `413`, and when a filter declares its own `max_bytes`, the smaller limit applies.
+`null` removes the ceiling, but only together with `insecure_options.allow_unbounded_body: true`.
+| `10485760` (10 MiB)
+| xref:admin/capacity.adoc#buffered-and-streamed-bodies[Capacity planning]
+
+| `body_limits.max_response_bytes`
+| Caps the cumulative bytes of a response.
+`null` needs `insecure_options.allow_unbounded_body: true`, as for requests.
+| `10485760` (10 MiB)
+| xref:admin/capacity.adoc#buffered-and-streamed-bodies[Capacity planning]
+
+| `body_limits.max_buffer_bytes`
+| Caps each accumulated body: static and runtime-selected buffering, nested pipelines, buffered sub-request responses, and iterative-router state.
+On the gateway, startup, validation, and reload reject a pipeline that statically buffers requests when a finite `max_request_bytes` exceeds this cap.
+| `67108864` (64 MiB)
+| xref:admin/capacity.adoc#buffered-and-streamed-bodies[Capacity planning]
+
+| `metrics.filter_duration`
+| Records the wall-clock duration of each HTTP filter hook as `praxis_filter_duration_seconds`.
+`/metrics` exposes the histogram only when `admin.metrics_address` is set.
+| `false`
+| xref:admin/health-observability.adoc#metrics[Health and observability]
+|===
+
+[#runtime]
+== Runtime
+
+These are the `runtime` keys that this guide uses.
+A change to any of them except `log_overrides` takes effect only after a restart.
+
+[cols="2,4,2,2"]
+|===
+| Key | What it does | Default | Explained in
+
+| `runtime.threads`
+| The number of worker threads per service.
+`0` detects the count from the available CPUs.
+| `0`
+| xref:admin/capacity.adoc#descriptor-budget[Capacity planning]
+
+| `runtime.max_connections`
+| A process-wide concurrency limit across all listeners, separate from the `max_connections` of each listener.
+| Not set, no limit
+| xref:admin/capacity.adoc#settings-that-bound-descriptors-and-concurrency[Capacity planning]
+
+| `runtime.max_memory_bytes`
+| A resident memory threshold above which new requests get `503 Service Unavailable`.
+| Not set, no limit
+| xref:admin/capacity.adoc#settings-that-bound-descriptors-and-concurrency[Capacity planning]
+
+| `runtime.max_open_files`
+| The soft limit on open file descriptors that the process sets for itself at startup.
+A value above the hard limit is clamped to it.
+| Not set, which raises the soft limit to the hard limit
+| xref:admin/capacity.adoc#file-descriptors[Capacity planning]
+
+| `runtime.shed_on_fd_pressure`
+| Rejects new requests with `503 Service Unavailable` when open file descriptors near the process limit, keeping a reserve for health probes, DNS, and logs.
+| `true`
+| xref:admin/capacity.adoc#file-descriptors[Capacity planning]
+
+| `runtime.upstream_keepalive_pool_size`
+| The maximum number of idle upstream connections kept per thread.
+`null` selects the Pingora default of 128.
+| `64`
+| xref:admin/capacity.adoc#descriptor-budget[Capacity planning]
+
+| `runtime.subrequest_max_connections`
+| Caps concurrent callouts on the shared sub-request client.
+| Unbounded, per the Praxis AI capacity guide
+| xref:admin/capacity.adoc#callouts-and-tool-execution[Capacity planning]
+
+| `runtime.upstream_ca_file`
+| A PEM CA file that serves as the root certificate store for all upstream TLS connections.
+It replaces the system trust store instead of adding to it, and a cluster's `tls.ca` overrides it.
+| Not set
+| xref:admin/tls.adoc#cluster-tls-and-verification[TLS and mTLS]
+
+| `runtime.log_overrides`
+| Log levels per module.
+A reload applies a change on the standalone proxy.
+The gateway validates a change on reload and applies it at the next start.
+| Not set
+| xref:admin/config-lifecycle.adoc#which-changes-a-reload-applies[Configuration lifecycle]
+|===
+
+[#insecure-options]
+== Insecure options
+
+Every flag under `insecure_options` is off by default, and the server logs warnings at startup for the active ones.
+
+[CAUTION]
+====
+The Praxis developer documentation says that these flags are for development and testing only and never to enable them in production, because each flag demotes a security check from an error to a warning.
+====
+
+[cols="2,4,2,2"]
+|===
+| Flag | What it allows | Default | Explained in
+
+| `allow_private_endpoints`
+| Cluster endpoints that resolve to loopback, link-local, or cloud metadata addresses.
+The check runs when the server loads the configuration.
+| `false`
+| xref:configurer/route-http.adoc#private-backends[Route HTTP traffic]
+
+| `allow_private_upstreams`
+| Upstream connections to host names that resolve, at connect time, into the RFC 1918, loopback, link-local, CGNAT, or IPv6 unique-local ranges, for every upstream.
+| `false`
+| xref:configurer/route-http.adoc#private-backends[Route HTTP traffic]
+
+| `allow_private_health_checks`
+| Health check endpoints that resolve to loopback, link-local, or cloud metadata addresses.
+The probed endpoints also need `allow_private_endpoints`.
+| `false`
+| xref:configurer/tune-traffic.adoc#endpoint-health[Tune traffic]
+
+| `allow_public_admin`
+| An `admin.address` that is not a loopback address.
+It does not affect `admin.metrics_address`.
+| `false`
+| xref:admin/health-observability.adoc#the-two-admin-listeners[Health and observability]
+
+| `allow_unbounded_body`
+| `null` for `body_limits.max_request_bytes` or `max_response_bytes`, and `StreamBuffer` body mode without a `max_bytes` limit.
+| `false`
+| xref:admin/capacity.adoc#buffered-and-streamed-bodies[Capacity planning]
+
+| `allow_open_security_filters`
+| `failure_mode: open` on security filters, such as `ip_acl` and `forwarded_headers`.
+| `false`
+| xref:configurer/configuration-model.adoc#filters[The configuration model]
+
+| `allow_tls_no_verify`
+| `tls.verify: false` on a cluster.
+| `false`
+| xref:admin/tls.adoc#cluster-tls-and-verification[TLS and mTLS]
+
+| `allow_tls_without_sni`
+| Upstream TLS verification on a cluster with neither `tls.sni` nor `authority: { from: endpoint }`.
+| `false`
+| xref:admin/tls.adoc#cluster-tls-and-verification[TLS and mTLS]
+
+| `allow_root`
+| Starting as root (UID 0), which Praxis refuses by default.
+| `false`
+| xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]
+
+| `skip_pipeline_checks`
+| Turns off single pipeline validation checks by name, such as `conditional_security`.
+| `{}`, no check skipped
+| xref:configurer/configuration-model.adoc#filters[The configuration model]
+|===
+
+[#command-line-options]
+== Command-line options
+
+The command line of `praxis-ai` defines three options: `-c`, `-t`, and `-T`.
+The standalone `praxis` also has `--version`.
+
+[cols="2,4,2,2"]
+|===
+| Option | What it does | Server | Explained in
+
+| `-c`, `--config`
+| Reads the configuration from the given path.
+Without it, the server reads the path in the `PRAXIS_CONFIG` variable, then `praxis.yaml` in its working directory, and otherwise its built-in default configuration.
+The standalone image starts `praxis -c /etc/praxis/config.yaml`.
+The gateway image starts `praxis-ai` without a path, in the working directory `/etc/praxis`.
+| Both
+| xref:configurer/configuration-model.adoc#validate[The configuration model]
+
+| `-t`, `--validate`
+| Runs the parsing and validation path of startup, including filter pipeline construction, and exits without binding listener ports.
+It exits with code 0 on success.
+On failure, it prints `invalid configuration:` and the error to stderr and exits with a non-zero code.
+Warnings go to stderr in both cases.
+| Both
+| xref:configurer/configuration-model.adoc#validate[The configuration model]
+
+| `-T`, `--dump`
+| Runs the same validation and then writes the effective configuration to stdout as YAML, with defaults applied and the chains of each listener resolved.
+It cannot be combined with `--validate`.
+| Both
+| xref:configurer/configuration-model.adoc#validate[The configuration model]
+
+| `--version`
+| Prints the version, the network backend, and the policy features of the build.
+| Standalone only
+| xref:admin/deploy-proxy.adoc[Deploy the standalone proxy]
+|===
+
+[#reload]
+== Reload
+
+Neither server has a command-line option that triggers a reload.
+A running server watches the directory of its configuration file, and a change to the file starts a reload.
+xref:admin/config-lifecycle.adoc#where-the-two-reload-paths-differ[Configuration lifecycle] explains each case and applies a change to a running container.
+
+[cols="2,3,3"]
+|===
+| Aspect | Standalone proxy | AI gateway
+
+| What starts a reload
+| A change to the configuration file, or to a document that a configured filter reads.
+| Any file created, changed, or removed in the directory of the configuration file.
+
+| An invalid file
+2+| The server logs `config reload failed` and keeps serving its previous configuration.
+
+| After a failed reload
+| Retries after one second, and doubles the wait after each further failure, up to 60 seconds.
+| Waits for the next file event.
+
+| Restart-only changes
+2+| Adding, removing, or rebinding a listener, the per-listener limits, the `tls` settings of a listener, the `admin` section, and the startup-only `runtime` settings take effect only after a restart.
+
+| How a restart-only change is reported
+| Logs a warning and leaves the change unapplied.
+Some changes, such as a protocol change on an existing listener, make the whole reload fail.
+| Logs a `requires restart` warning for some of these changes and swaps the new pipelines in.
+Several restart-only changes log no warning.
+
+| Container mounts
+2+| Mount the configuration directory, not the single file.
+A tool that replaces a file swaps its inode, and a container that bind-mounts the single file keeps seeing the old one.
+|===

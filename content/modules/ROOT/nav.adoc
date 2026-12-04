@@ -43,3 +43,5 @@
 ** xref:admin/upgrades.adoc[Upgrades and version compatibility]
 ** xref:admin/multi-region.adoc[Multi-region with AGN (technical preview)]
 ** xref:admin/diagnose.adoc[Diagnose a failing gateway]
+* Reference
+** xref:reference/configuration.adoc[Configuration quick reference]

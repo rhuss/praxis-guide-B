@@ -411,3 +411,12 @@ rules:
       - 'xref:developer/first-request\.adoc'
       - 'xref:developer/troubleshoot\.adoc'
       - 'xref:admin/index\.adoc'
+
+  # Task 47: reference/configuration
+  - glob: content/modules/ROOT/pages/reference/configuration.adoc
+    require:
+      - '--validate'
+      - '--dump'
+      - 'metrics_address'
+    forbid:
+      - '--reload\b'
