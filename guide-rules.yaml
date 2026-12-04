@@ -402,3 +402,12 @@ rules:
       - 'xref:admin/diagnose\.adoc'
     forbid:
       - '(^|\s)praxis --(validate|dump|version)'
+
+  # Task 46: developer/index
+  - glob: content/modules/ROOT/pages/developer/index.adoc
+    require:
+      - '\{ai-experimental-image\}'
+      - '(?i)\balpha\b'
+      - 'xref:developer/first-request\.adoc'
+      - 'xref:developer/troubleshoot\.adoc'
+      - 'xref:admin/index\.adoc'

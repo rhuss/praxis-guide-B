@@ -10,7 +10,7 @@
 ** xref:architecture/policy-evaluation.adoc[Policy evaluation]
 ** xref:architecture/state-and-agents.adoc[State and agent traffic]
 ** xref:architecture/deployment-topologies.adoc[Deployment topologies]
-* Application developer guide
+* xref:developer/index.adoc[Application developer guide]
 ** xref:developer/choose-api-path.adoc[Choose an API path]
 ** xref:developer/first-request.adoc[Send your first AI request]
 ** xref:developer/authenticate.adoc[Authenticate to the gateway]
