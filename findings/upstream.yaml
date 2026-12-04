@@ -1,0 +1,978 @@
+# Upstream findings collected by cc-guide runs; file them with /guide:upstream.
+findings:
+  - id: UF-1
+    source: praxis-ai-core
+    kind: stale-reference
+    locations:
+      - ref: docs/architecture/overview.md:28
+        quote: '[ai-overview]: https://github.com/praxis-proxy/ai/blob/main/docs/overview.md'
+      - ref: docs/README.md:5
+        quote: '[praxis-ai overview](https://github.com/praxis-proxy/ai/blob/main/docs/overview.md).'
+      - ref: docs/features.md:201
+        quote: '[praxis-ai overview](https://github.com/praxis-proxy/ai/blob/main/docs/overview.md).'
+    summary: Core docs link the AI gateway overview at ai/blob/main/docs/overview.md, a file the ai repository does not have.
+    evidence: ai v0.13.0 (4581abd) has no docs/overview.md; its docs index is ai:docs/README.md. The same link is in praxis v0.8.0 docs/README.md:5-6 and docs/architecture/overview.md:35, and in praxis-ai-core docs/architecture/payload-processing.md:35.
+    status: collected
+  - id: UF-2
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/architecture/life-of-a-request.md:151
+        quote: '| No cluster set | 502 Bad Gateway (no router matched) |'
+      - ref: crates/filter/src/builtins/http/traffic_management/router/mod.rs:634-635
+        quote: "debug!(path = %path, \"no route matched\");\n            return Ok(FilterAction::Reject(Rejection::status(404)));"
+    summary: The life-of-a-request failure table says an unmatched route returns 502 Bad Gateway, but the router rejects it with 404.
+    evidence: router/mod.rs:633-635 returns Rejection::status(404) after logging "no route matched". The same table row and router code are in praxis v0.8.0 (docs/architecture/life-of-a-request.md:221, router/mod.rs:634-635). Guide ruling R19.
+    status: collected
+  - id: UF-3
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/architecture/life-of-a-request.md:13-17
+        quote: "4. Request filters execute forward (index 0 to N):\n   conditions are checked, `on_request` runs,\n   branches are evaluated.\n5. If any filter declares body access, request body\n   chunks pass through body filters in forward order."
+      - ref: docs/architecture/body-buffering.md:212-213
+        quote: the request phase, before upstream selection, so body filters can influence
+    summary: The request overview lists request filters before body filters and body-buffering.md places the StreamBuffer pre-read in the request phase, while other pages say the pre-read runs before the request filters.
+    evidence: 'docs/architecture/life-of-a-request.md:97-99 ("A `StreamBuffer` pre-read runs before the request filters"), docs/architecture/pingora-handler-lifecycle.md:140-142 (whole body read "before the header-phase pipeline runs") and docs/filters/README.md:62-63 (pre-read runs body hooks "*before* the request phase"). Same split in praxis v0.8.0: life-of-a-request.md:14-18 and body-buffering.md:262-264 vs pingora-handler-lifecycle.md:180-183.'
+    status: collected
+  - id: UF-4
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/operating/configuration.md:121-122
+        quote: "- sticky-session bindings for a cluster whose `max_entries`, `ttl` and\n  eviction policy did not change (changing any of them starts that cluster's"
+      - ref: crates/filter/src/builtins/http/traffic_management/sticky_sessions/config.rs:220
+        quote: 'pub ttl_secs: u64,'
+    summary: The reload section names the sticky-session field `ttl`, but the configuration field is `ttl_secs`.
+    evidence: docs/filters/http/traffic_management/sticky_sessions.md:28 documents `clusters[].ttl_secs`. Same wording in praxis v0.8.0 docs/operating/configuration.md:151-154 vs sticky_sessions/config.rs:219-220.
+    status: collected
+  - id: UF-5
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/features.md:151-152
+        quote: "are rejected and logged. Changes that need a restart (listener topology, TLS\n  toggle, protocol type) are logged as warnings."
+      - ref: docs/operating/configuration.md:97-99
+        quote: "- A protocol change (HTTP to TCP or back) on an existing listener. Its\n  handler runs only filters of the protocol it started with, so the reload is\n  refused until the change is reverted or the process restarts."
+    summary: features.md says a protocol-type change on reload is only logged as a warning, while the reload reference and the server reject such a reload.
+    evidence: crates/server/src/reload.rs:80-81 and :254-267 (reject_protocol_changes) refuse the reload. In praxis v0.8.0 docs/architecture/pipeline-concepts.md:220-221 says a protocol change requires a restart while docs/operating/configuration.md:116-121 says the reload is rejected.
+    status: collected
+  - id: UF-6
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/filters/http/traffic_management/load_balancer.md:33
+        quote: '| `clusters[].health_check` | HealthCheckConfig | no | Active health check configuration for this cluster. |'
+      - ref: crates/core/src/config/validate/inline_clusters.rs:448-449
+        quote: "\"{context}: cluster '{}' declares health_check inline, where it never runs; \\\n             declare it on a top-level cluster\","
+    summary: The load_balancer reference lists `clusters[].health_check` as a field, but validation rejects an inline health check.
+    evidence: 'inline_clusters.rs:446-451 returns a config error; docs/operating/configuration.md:703 says "An inline `health_check` is rejected". Same pair in praxis v0.8.0: load_balancer.md:32 vs inline_clusters.rs:430-431 and configuration.md:931-932.'
+    status: collected
+  - id: UF-7
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/filters/http/traffic_management/load_balancer.md:10
+        quote: 'Supported strategies: - `round_robin` (default)'
+      - ref: docs/filters/http/traffic_management/load_balancer.md:45
+        quote: '`round_robin` \| `least_connections` \| `p2c` \| `random` \| `consistent_hash` \| `maglev` \| `ring_hash` \| `subset` \| `zone_aware` \| `priority`'
+    summary: The load_balancer configuration notes list six strategies, while the field accepts ten (ring_hash, subset, zone_aware and priority are missing).
+    evidence: crates/core/src/config/cluster/load_balancer_strategy.rs:112-118 parses ring_hash, subset, zone_aware and priority. Same in praxis v0.8.0 load_balancer.md:10 vs :44.
+    status: collected
+  - id: UF-8
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/filters/http/traffic_management/load_balancer.md:62
+        quote: the proxy retains the legacy connect-failure retry behavior (3 attempts, idempotent methods, 64 `KiB` body).
+      - ref: crates/core/src/config/cluster/retry_policy.rs:384-385
+        quote: "/// Legacy default matching pre-policy behavior: 3 connect-failure\n    /// retries, 64 `KiB` body limit, idempotent methods only, same endpoint."
+    summary: The legacy retry default is documented as 3 attempts, but the code sets 3 retries after the first try.
+    evidence: load_balancer.md:63 defines max_retries as "Maximum number of retry attempts after the initial try"; retry_policy.rs:15 and :389 set max_retries to DEFAULT_MAX_RETRIES = 3. Same wording in praxis v0.8.0 load_balancer.md:61.
+    status: collected
+  - id: UF-9
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/filters/http/traffic_management/load_balancer.md:26
+        quote: When exceeded, the connection attempt fails and the load balancer may retry on the next endpoint.
+      - ref: docs/filters/http/traffic_management/load_balancer.md:71
+        quote: the legacy default preserves the historical retry-same-endpoint semantics.
+      - ref: crates/protocol/src/http/pingora/handler/retry_util.rs:67
+        quote: ctx.reselect_on_retry = policy.configured;
+    summary: The connection timeout row says a failed connect may retry on the next endpoint, while the legacy retry default retries the same endpoint.
+    evidence: retry_util.rs:64-67 enables endpoint reselection only for configured policies. Same text in praxis v0.8.0 load_balancer.md:25 and :70.
+    status: collected
+  - id: UF-10
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/operating/configuration.md:147-148
+        quote: "- `/ready` returns per-cluster health counts when active health checks are\n  configured. With the default `readiness: serving` it returns `200 OK` once"
+      - ref: docs/features.md:132-133
+        quote: "`admin.metrics_address`. `/ready` reports per-cluster healthy, unhealthy,\n  and total counts when active health checks are configured, and returns"
+    summary: The docs say /ready returns per-cluster health counts, but by default it returns aggregate cluster counts without cluster names.
+    evidence: docs/operating/health-checking.md:294-295 ("`/ready` omits cluster names by default"); crates/protocol/src/http/pingora/health/service.rs:617-618 formats total, healthy and degraded cluster counts unless verbose is set. Same tension in praxis v0.8.0 configuration.md:176-177 vs health-checking.md:383-385.
+    status: collected
+  - id: UF-11
+    source: praxis-ai-core
+    kind: missing-doc
+    locations:
+      - ref: docs/operating/configuration.md:11-20
+        quote: 'insecure_options:      # Optional. Dev/test overrides.'
+      - ref: crates/core/src/config.rs:163-165
+        quote: "/// OpenTelemetry tracing export settings.\n    #[serde(default)]\n    pub telemetry: TelemetryConfig,"
+    summary: The top-level configuration key list omits `telemetry`, which the Config struct accepts.
+    evidence: 'config.rs:163-165 defines `pub telemetry: TelemetryConfig` ("OpenTelemetry tracing export settings"). Same gap in praxis v0.8.0 configuration.md:13-21 vs config.rs:145-147.'
+    status: collected
+  - id: UF-12
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/operating/configuration.md:209
+        quote: 'endpoints: ["127.0.0.1:4000"]'
+      - ref: crates/core/src/config/validate/cluster/endpoints.rs:170-171
+        quote: "\"cluster '{cluster_name}': endpoint '{addr_str}' resolves to a sensitive \\\n             address; set insecure_options.allow_private_endpoints: true to allow\""
+    summary: The annotated configuration example uses loopback endpoints without insecure_options.allow_private_endpoints, which endpoint validation rejects.
+    evidence: endpoints.rs:147-172 rejects SSRF-sensitive endpoints unless allow_private_endpoints is set; validate/cluster/health_check.rs:312-319 counts loopback as sensitive; inline load_balancer clusters go through validate_clusters (inline_clusters.rs:19). Same example in praxis v0.8.0 configuration.md:262-269. Inferred from code, not run with --validate.
+    status: collected
+  - id: UF-13
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/operating/capacity-planning.md:87-88
+        quote: '[examples/configs/operations/file-descriptor-limits.yaml]
+
+          uses all of these settings.'
+      - ref: examples/configs/operations/file-descriptor-limits.yaml:14-25
+        quote: 'max_connections: 30000'
+    summary: Capacity planning says the file-descriptor example uses all listed settings, but it sets only five of the eight.
+    evidence: The settings table at capacity-planning.md:74-81 includes runtime.upstream_keepalive_pool_size, runtime.subrequest_max_connections and listener max_connections, none of which appear in file-descriptor-limits.yaml:11-51. Same claim in praxis v0.8.0 capacity-planning.md:91-92.
+    status: collected
+  - id: UF-14
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: docs/operating/fips.md:29
+        quote: the validated module on a FIPS host
+      - ref: docs/operating/fips.md:63
+        quote: or config; its OpenSSL reads the kernel flag and activates the validated
+      - ref: docs/operating/fips.md:10-11
+        quote: 'UBI 9.8 images the FIPS build pins ship module version
+
+          `3.0.7-cda111b5812c30d4`, which is in validation, not yet on a certificate;'
+    summary: The FIPS page calls the image's OpenSSL module the validated module and provider while stating that the pinned module build is still in validation.
+    evidence: fips.md:10-11 says module version 3.0.7-cda111b5812c30d4 "is in validation, not yet on a certificate". Same tension in praxis v0.8.0 fips.md:60-62 vs :224-234.
+    status: collected
+  - id: UF-15
+    source: praxis-ai-core
+    kind: doc-drift
+    locations:
+      - ref: examples/configs/observability/access-logging.yaml:8
+        quote: '# Enable with RUST_LOG=info to see log output.'
+      - ref: examples/configs/observability/logging.yaml:10
+        quote: '#   response (status). Enable with RUST_LOG=info.'
+    summary: Example comments say RUST_LOG=info must be set to see access log output, but info is already the default level.
+    evidence: docs/operating/observability.md:557-558 says the base level comes from `RUST_LOG` (default `info`); the Task 13 live run logged access lines without RUST_LOG. Same comments in praxis v0.8.0 (access-logging.yaml:8, logging.yaml:9).
+    status: collected
+  - id: UF-16
+    source: praxis-ai-core
+    kind: bug
+    locations:
+      - ref: crates/core/src/config/filters.rs:285
+        quote: if edit_distance(key_str, known) <= 2 {
+      - ref: crates/core/src/config/filters.rs:23
+        quote: '"name",'
+      - ref: docs/filters/http/traffic_management/rate_limit.md:26
+        quote: '| `rate` | number | yes | Tokens replenished per second. |'
+    summary: The filter-config typo check warns on every rate_limit entry because the required key `rate` is within edit distance 2 of `name`.
+    evidence: filters.rs:284-292 warns "possible typo" for any key within two edits of KNOWN_FILTER_FIELDS (filters.rs:18-25, which includes "name"); rate to name is two substitutions. Same code in praxis v0.8.0 filters.rs:18-25, 284-291.
+    status: collected
+  - id: UF-17
+    source: praxis-ai-core
+    kind: bug
+    locations:
+      - ref: crates/filter/src/pipeline/http_utils.rs:356-360
+        quote: "warn!(\n                filter = http_filter.name(),\n                status = rejection.status,\n                \"request rejected by filter\"\n            );"
+      - ref: crates/filter/src/builtins/http/traffic_management/static_response.rs:147
+        quote: Ok(FilterAction::Reject(rejection))
+    summary: Every static_response answer is logged at WARN as "request rejected by filter", including configured 200 responses such as health or status endpoints.
+    evidence: static_response.rs:139-147 answers through FilterAction::Reject, and http_utils.rs:355-360 logs every Reject at warn level. Observed live on praxis v0.8.0 in Task 26 (same code at http_utils.rs:356-360, static_response.rs:140-147).
+    status: collected
+  - id: UF-18
+    source: praxis-ai-core
+    kind: naming-ux
+    locations:
+      - ref: crates/core/src/config/validate/cluster/endpoints.rs:170-171
+        quote: "\"cluster '{cluster_name}': endpoint '{addr_str}' resolves to a sensitive \\\n             address; set insecure_options.allow_private_endpoints: true to allow\""
+      - ref: crates/core/src/config/validate/cluster/health_check.rs:336-343
+        quote: is_cluster_dns_name(host)
+    summary: The private-endpoint validation error always suggests the dev-only insecure_options.allow_private_endpoints, even for .local or .internal names that trusted_private_endpoints can allow more narrowly.
+    evidence: health_check.rs:336-343 lets a listed cluster DNS name pass; docs/filters/http/traffic_management/load_balancer.md:60 documents trusted_private_endpoints; praxis v0.8.0 docs/operating/security-hardening.md:70-71 prefers the narrower list.
+    status: collected
+  - id: UF-19
+    source: praxis-ai-core
+    kind: naming-ux
+    locations:
+      - ref: crates/filter/src/builtins/http/security/policy/mod.rs:259
+        quote: with status / body / headers from the policy's `denyWith`
+      - ref: crates/filter/src/builtins/http/security/policy/error.rs:204
+        quote: /// Policy `denyWith` values override its status, body, and headers.
+    summary: The policy filter docs say denial status, body and headers come from the policy's `denyWith`, a term PPE 0.7.0 does not document for users.
+    evidence: policy:docs/content/apl/index.md:132-157 documents a `response:` block for custom denials; `denyWith` appears in policy v0.7.0 only as an internal transpiled form (crates/ppe-apl-runtime/src/visitor.rs:956, :1023, :1228). Also tests/integration/tests/suite/examples/policy_llm.rs:199.
+    status: collected
+  - id: UF-20
+    source: praxis-ai-core
+    kind: stale-reference
+    locations:
+      - ref: crates/filter/src/builtins/http/security/policy/mod.rs:144
+        quote: //! | `run(name)` / `plugin(name)` | Invoke a named plugin (PII scan, audit). |
+    summary: The policy filter module docs list `plugin(name)` as a way to invoke a plugin, a spelling PPE 0.7.0 refuses.
+    evidence: 'policy:docs/content/apl/index.md:208-210: "`plugin(name)` is not a spelling here or in step position" and writing it "is an error naming the replacement" `run(name)`.'
+    status: collected
+  - id: UF-21
+    source: praxis-ai-core
+    kind: naming-ux
+    locations:
+      - ref: docs/filters/http/security/policy.md:20
+        quote: independently validated user, agent and workload identities
+      - ref: docs/filters/http/security/policy.md:38
+        quote: Multiple resolvers independently populate user, client and workload identity slots.
+    summary: The policy filter doc names user, agent and workload identities in one place and user, client and workload identity slots in another.
+    evidence: policy:docs/content/apl/identity.md:74 defines the roles `user`, `client`, or `caller_workload`; praxis-ai-core docs/features.md:111 also says user, client. praxis v0.8.0 docs/features.md:160 has the agent wording.
+    status: collected
+  - id: UF-22
+    source: praxis-ai-core
+    kind: missing-doc
+    locations:
+      - ref: docs/filters/http/security/policy.md:42
+        quote: '`strip:` removes additional header names or prefix patterns.'
+      - ref: crates/filter/src/builtins/http/security/policy/filter.rs:1838
+        quote: // Apply assertions after delegation so strip rules govern delegated headers.
+    summary: The policy doc describes `strip:` without saying it runs after delegation and therefore also removes delegated credential headers.
+    evidence: filter.rs:1838 (and :3138) apply assertions after delegation "so strip rules govern delegated headers"; policy.md:42 does not mention the ordering.
+    status: collected
+  - id: UF-23
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/operations/README.md:29-30
+        quote: 'admin and metrics endpoints private. The [Praxis core deployment docs](https://github.com/praxis-proxy/praxis/tree/main/docs)
+
+          cover listeners, transport, containers, Kubernetes, and configuration reload.'
+      - ref: server/src/reload.rs:69
+        quote: let health_registry = build_health_registry(&new_config.clusters);
+      - ref: server/src/reload.rs:299
+        quote: '"protocol changed; requires restart"'
+    summary: The AI operations README sends readers to the core reload docs, but the gateway reload does not carry endpoint health over and only warns on a listener protocol change.
+    evidence: praxis-ai-core docs/operating/configuration.md:95-99 (protocol change rejects the reload) and :124-126 (unhealthy flag survives a reload), implemented in praxis-ai-core crates/server/src/reload.rs:80 and :176 (carry_over_health_state). ai reload_pipelines (reload.rs:48-191) builds a fresh registry with no carry-over, and detect_protocol_changes (reload.rs:290-303) only logs a warning while the swap proceeds.
+    status: collected
+  - id: UF-24
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: server/src/watcher.rs:223
+        quote: Ok(event) if is_relevant_event(event.kind) && tx.try_send(()).is_err() => {
+      - ref: server/src/watcher.rs:232
+        quote: watcher.watch(watch_dir, RecursiveMode::NonRecursive)?;
+    summary: The gateway reloads on any relevant file event in the config directory without a path filter or content comparison, unlike what the core reload docs describe.
+    evidence: praxis-ai-core docs/operating/reload.md:64-66 says a candidate file next to config.yaml "triggers nothing" and docs/operating/configuration.md:63-64 says the watcher compares the file with the running config text. ai watcher.rs:172-215 re-reads and reloads on every event.
+    status: collected
+  - id: UF-25
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: server/src/reload.rs:64-67
+        quote: "if let Err(e) = praxis_core::logging::validate_log_overrides(new_config) {\n        error!(error = %e, \"config reload failed: invalid log_overrides\");\n        return Err(e.into());\n    }"
+    summary: runtime.log_overrides is documented as dynamically reloadable, but the gateway only validates it on reload and never applies the new levels.
+    evidence: praxis-ai-core docs/operating/configuration.md:75 lists log level overrides as reloadable and the core server applies them (praxis-ai-core crates/server/src/reload.rs:150-151 refresh_baseline). ai sets tracing once at start (server/src/main.rs:82) and passes no log-level state to the watcher (watcher.rs:43-80).
+    status: collected
+  - id: UF-26
+    source: ai
+    kind: dead-config
+    locations:
+      - ref: server/src/server.rs:343-350
+        quote: health::add_health_endpoint_to_pingora_server_with_pipelines(
+    summary: admin.readiness has no effect on the gateway, which always registers its health listener in serving mode and never reports initializing, draining or stopped.
+    evidence: praxis-ai-core docs/operating/configuration.md:171-173 documents admin.readiness; praxis-ai-core crates/protocol/src/http/pingora/health/pingora_glue.rs:231-246 hard-codes ReadinessMode::Serving with no lifecycle; ai/server/src never reads admin.readiness.
+    status: collected
+  - id: UF-27
+    source: ai
+    kind: bug
+    locations:
+      - ref: server/src/server.rs:121
+        quote: register_admin_endpoints(&mut server, &config, health_registry, &state.kv_stores);
+      - ref: server/src/reload.rs:180-182
+        quote: "// Publish the freshly built registry so the readiness endpoint reflects the\n    // reloaded cluster health instead of the startup snapshot.\n    *health_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::clone(&health_registry);"
+      - ref: server/src/watcher.rs:77-78
+        quote: "/// Shared cluster-health registry, updated on reload so the readiness\n    /// endpoint reads current health rather than the startup snapshot."
+    summary: After a config reload, /ready on admin.metrics_address keeps reading the startup health registry, whose probes the reload cancelled, although comments say readiness reflects reloaded health.
+    evidence: server.rs:111, :121 and :343-350 hand the startup registry to the health listener with pipelines None, so praxis-ai-core service.rs:223-226 reads it; the startup probes run under health_shutdown (server.rs:227-228), which respawn_health_checks cancels on every reload (reload.rs:205-211). Only the store readiness listener reads health_slot (server.rs:136-140, readiness.rs:58-73).
+    status: collected
+  - id: UF-28
+    source: ai
+    kind: bug
+    locations:
+      - ref: server/src/readiness.rs:39-40
+        quote: '/// Ready (200) only when store provisioning is `Ready` and cluster health is
+
+          /// ready. Any other store state, or a degraded cluster, is 503.'
+      - ref: server/src/readiness.rs:73
+        quote: let cluster_ready = PingoraHealthService::new(Some(current), false).ready_response().0 == 200;
+    summary: The store readiness endpoint documents a 503 for a degraded cluster, but its cluster check always passes.
+    evidence: PingoraHealthService::new defaults to ReadinessMode::Serving (praxis-ai-core crates/protocol/src/http/pingora/health/service.rs:130-137), and service.rs:536 marks a cluster degraded only in ReadinessMode::Upstreams, so ready_response() returns 200 and clusters_ready is always true.
+    status: collected
+  - id: UF-29
+    source: ai
+    kind: missing-doc
+    locations:
+      - ref: server/src/server.rs:331-333
+        quote: "pipelines: None,\n                log_level: None,\n                stats: None,"
+      - ref: docs/operations/capacity-planning.md:74-75
+        quote: 'be delivered. The Praxis guide also mentions `GET /api/stats`, which the
+
+          Praxis AI admin endpoint does not serve.'
+    summary: The gateway admin listener serves no /api/pipelines, /api/log-level or /api/stats and records no reload metric, but the AI docs only mention the missing /api/stats.
+    evidence: praxis-ai-core docs/operating/configuration.md:143, observability.md:9-11, diagnostics.md:44-53, 75-84 and 106-107, and reload.md:119-120 describe these endpoints and praxis_config_reload_total for the runtime the AI image embeds; ai/server/src has no config_reload metric.
+    status: collected
+  - id: UF-30
+    source: ai
+    kind: dead-config
+    locations:
+      - ref: server/src/server.rs:105-107
+        quote: praxis_core::fd::init(limit, config.runtime.shed_on_fd_pressure);
+    summary: runtime.overload_gauges is accepted, but praxis-ai never starts the gauge loop and the AI docs do not say the setting is inert.
+    evidence: praxis-ai-core docs/operating/configuration.md:507-513 documents overload_gauges, and the core server starts it at praxis-ai-core crates/server/src/server.rs:1247; no file in the ai repository references overload_gauges.
+    status: collected
+  - id: UF-31
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: Containerfile:156-157
+        quote: "HEALTHCHECK --interval=5s --timeout=3s --start-period=2s \\\n    CMD wget -qO- http://127.0.0.1:9901/healthy || exit 1"
+      - ref: docs/getting-started/quickstart.md:29-31
+        quote: "listeners:\n  - name: ai\n    address: \"0.0.0.0:8080\""
+      - ref: docs/developing/cli-vllm-through-praxis.md:375-376
+        quote: "admin:\n  address: \"127.0.0.1:9901\""
+      - ref: examples/configs/provider-route.yaml:86-87
+        quote: "admin:\n  address: \"127.0.0.1:9901\""
+      - ref: docs/developing/release.md:244-245
+        quote: "- Built-in health check at\n  `http://127.0.0.1:9901/healthy`"
+    summary: The image health check probes 127.0.0.1:9901/healthy, which only admin.metrics_address serves, but the quickstart config sets no admin block and the CLI guide and eleven examples bind 9901 as admin.address, so those containers report unhealthy.
+    evidence: server/src/server.rs:343-351 registers /healthy only when admin.metrics_address is set; only server/src/default.yaml:11-14 sets it. Eleven example configs set admin.address "127.0.0.1:9901" (for example provider-route.yaml:86-87). Inferred from code and configs, not run live.
+    status: collected
+  - id: UF-32
+    source: ai
+    kind: naming-ux
+    locations:
+      - ref: docs/developing/release.md:243
+        quote: '- Exposes ports `8080` (proxy) and `9901` (admin)'
+      - ref: Containerfile.fips:208
+        quote: '# Port 8080: proxy listener, port 9901: admin API for the health check and'
+    summary: Docs call port 9901 the admin port, but in the gateway it is the health and metrics listener (admin.metrics_address), separate from the admin API.
+    evidence: server/src/server.rs:317-320 splits the admin API (/api/*) from the health and metrics listener; server/src/default.yaml:11-14 binds 9901 as metrics_address.
+    status: collected
+  - id: UF-33
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/developing/release.md:250-251
+        quote: "- Cargo features: `full`. Experimental Responses, agentic loops, and stores\n  need a custom build with explicit [feature selection](../features.md#cargo-features)"
+      - ref: Containerfile:9
+        quote: '# Published binaries exclude experimental Responses, agentic loops and stores.'
+      - ref: Makefile:560
+        quote: '# Both published images leave experimental Responses and agentic loops out.'
+    summary: Several places say published images leave out experimental Responses, agentic loops and stores, while the release also publishes an -experimental image that contains them.
+    evidence: docs/developing/release.md:135-142 describes the -experimental variant built with PRAXIS_AI_FEATURES=full,openai-all,store-all, and .github/workflows/release.yaml:174 builds it; Makefile:560 says "Both published images" while three variants are published.
+    status: collected
+  - id: UF-34
+    source: ai
+    kind: bug
+    locations:
+      - ref: Makefile:36-38
+        quote: '# Release and container builds exclude experimental Responses and agents.
+
+          # Opt in with PRAXIS_AI_FEATURES=full,openai-all,store-sqlite when needed.
+
+          PRAXIS_AI_FEATURES ?= full'
+      - ref: Makefile:122-123
+        quote: "container: | require-container-engine\n\t$(CONTAINER_ENGINE) build -t $(IMAGE):$(VERSION) -f Containerfile ."
+    summary: make container ignores PRAXIS_AI_FEATURES, although the Makefile says container builds opt in through that variable.
+    evidence: The container target runs the engine build with no --build-arg, so Containerfile:11 (ARG PRAXIS_AI_FEATURES=full) always applies.
+    status: collected
+  - id: UF-35
+    source: ai
+    kind: bug
+    locations:
+      - ref: Cargo.toml:128
+        quote: praxis-filter = { git = "https://github.com/praxis-proxy/praxis", branch = "main", package = "praxis-proxy-filter", default-features = false, features = ["basic-auth-filter"] }
+      - ref: docs/features.md:120-123
+        quote: 'These features are also experimental and opt-in:'
+      - ref: docs/operations/fips.md:272
+        quote: experimental in praxis-ai and off in every build unless enabled
+    summary: basic-auth-filter is documented as experimental and opt-in, but the workspace praxis-filter dependency enables it for every build, so every AI image registers basic_auth.
+    evidence: Cargo unifies features, so ai Cargo.toml:128 turns on praxis-filter/basic-auth-filter for every member; praxis-ai-core crates/filter/src/registry.rs:577-578 then registers basic_auth. server/Cargo.toml:71-73 declares the feature experimental, and Makefile:171 and :375 enable it explicitly. The Task 48 review confirmed the registration; not checked with --validate on a published image.
+    status: collected
+  - id: UF-36
+    source: ai
+    kind: missing-doc
+    locations:
+      - ref: docs/features.md:120-123
+        quote: '`token-ceiling-filter`, `inflight-tracker-filter`, `vertex-anthropic-filter`,'
+      - ref: server/Cargo.toml:76
+        quote: token-quota-filter = ["praxis-ai-filters/token-quota-filter", "experimental"]
+    summary: The experimental opt-in feature list in features.md omits token-quota-filter and anthropic-mcp-connector-filter.
+    evidence: server/Cargo.toml:69-70 and :76 define both as experimental features.
+    status: collected
+  - id: UF-37
+    source: ai
+    kind: missing-doc
+    locations:
+      - ref: docs/features.md:102
+        quote: '| `aws-sigv4-filter` (part of `standard`) | `aws_sigv4_sign` | `aws-credential-types`; the signature is computed by the system OpenSSL |'
+      - ref: filters/src/register.rs:157-158
+        quote: "http \"openai_chat_completions_to_bedrock_converse\" =>\n            praxis_ai_apis::bedrock::OpenaiChatCompletionsToBedrockConverseFilter::from_config"
+    summary: features.md says aws-sigv4-filter adds aws_sigv4_sign, but the feature also registers openai_chat_completions_to_bedrock_converse.
+    evidence: filters/src/register.rs:152-160 registers both filters under cfg(feature = "aws-sigv4-filter").
+    status: collected
+  - id: UF-38
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/features.md:108
+        quote: '| `openai-files` |'
+      - ref: docs/features.md:109
+        quote: '| `openai-files-s3` |'
+    summary: features.md lists openai-files and openai-files-s3 as Cargo features, but the praxis-ai-proxy package does not define them.
+    evidence: server/Cargo.toml:24-84 has neither feature; they exist only in apis/Cargo.toml:51 and :54, so `cargo build -p praxis-ai-proxy --features openai-files` cannot select them (not run).
+    status: collected
+  - id: UF-39
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/architecture/opentelemetry.md:10-12
+        quote: 'The feature is off by default. It installs no exporter and parses no
+
+          OpenTelemetry environment variables. Configure exporting, propagation,
+
+          sampling, and request lifecycle tracing through Praxis core.'
+      - ref: Cargo.toml:127-131
+        quote: praxis-core = { git = "https://github.com/praxis-proxy/praxis", branch = "main", package = "praxis-proxy-core" }
+    summary: The OpenTelemetry doc says to configure trace export through Praxis core, but no AI build enables core's otel feature, so the core exporter is not compiled in.
+    evidence: praxis-ai-core defines otel in crates/core/Cargo.toml:64, crates/protocol/Cargo.toml:58 and crates/server/Cargo.toml:146; ai Cargo.toml:127-131 enables none of them, and the ai opentelemetry feature is empty in filters/Cargo.toml:102 and only forwarded by server/Cargo.toml:82.
+    status: collected
+  - id: UF-40
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: server/Cargo.toml:105
+        quote: '# example). Off-by-default experimental feature in praxis 0.7.0 (no extra deps).'
+      - ref: apis/Cargo.toml:113
+        quote: '# off-by-default experimental features in praxis 0.7.0.'
+    summary: Manifest comments describe praxis core features as of praxis 0.7.0, while the pinned core is version 0.8.0.
+    evidence: Cargo.lock:4035-4037 pins praxis-proxy-core 0.8.0 at f6659c8a.
+    status: collected
+  - id: UF-41
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/operations/README.md:83-84
+        quote: 'is a maintainer workflow and makes no upgrade compatibility promise. These
+
+          Development docs are not part of the published v0.10.0 snapshot until released.'
+    summary: The operations README at the v0.13.0 tag still says these docs are not part of the published v0.10.0 snapshot.
+    evidence: The file ships in tag v0.13.0 (4581abd), three minor releases after the version it names.
+    status: collected
+  - id: UF-42
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/getting-started/quickstart.md:12
+        quote: are `ghcr.io/praxis-proxy/ai:<version>` (for example `0.12.1`); see
+      - ref: docs/operations/fips.md:36
+        quote: the same with a `-fips` suffix (`0.3.0-fips`)
+      - ref: docs/operations/fips.md:121
+        quote: podman run --rm -e PRAXIS_REQUIRE_FIPS=1 ghcr.io/praxis-proxy/ai:0.3.0-fips
+    summary: Example image tags in the quickstart and FIPS docs name old releases, and the FIPS tag row leaves out latest.
+    evidence: The docs ship in v0.13.0; docs/developing/release.md:129 publishes `latest`, and README.md:174-176 names `latest-fips`.
+    status: collected
+  - id: UF-43
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: SECURITY.md:7
+        quote: '| 0.1.x   | No (Alpha) |'
+      - ref: .github/SECURITY.md:7
+        quote: '| 0.13.x  | Yes (Alpha) |'
+    summary: The repository has two security policies that disagree on the supported version line and the reporting channel.
+    evidence: SECURITY.md:11-13 asks for GitHub private vulnerability reporting, while .github/SECURITY.md:15-16 asks for email to security at praxis dot fast; README.md:199 links the .github file.
+    status: collected
+  - id: UF-44
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/filters/reference.md:10
+        quote: '[core-ref]: https://github.com/praxis-proxy/praxis/blob/main/docs/filters/reference.md'
+    summary: The AI filter reference links the core filter reference on praxis main instead of the core commit the release embeds.
+    evidence: Cargo.lock:4037 pins praxis at f6659c8a, so the main-branch link drifts from the core filters the v0.13.0 image runs. Low priority.
+    status: collected
+  - id: UF-45
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/architecture/ai-inference.md:125-126
+        quote: '`StreamBuffer` accumulates request body chunks and holds back upstream
+
+          forwarding until the filter releases them or the stream ends:'
+      - ref: docs/architecture/ai-inference.md:131
+        quote: 4. Release the buffered prefix and stream the remainder.
+    summary: The AI inference doc says a StreamBuffer forwards once the filter releases the buffered prefix, but a request pre-read ignores Release and forwards the whole body at end of stream.
+    evidence: 'praxis-ai-core docs/architecture/body-buffering.md:30-33: a pipeline-declared request StreamBuffer is pre-read, "`Release` doesn''t end that buffering"; also :222-223.'
+    status: collected
+  - id: UF-46
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/architecture/ai-inference.md:116-117
+        quote: 'Requests with `background: true` are rejected before mode classification,
+
+          because Praxis does not implement the asynchronous Responses lifecycle.'
+      - ref: docs/conformance/openai-responses-state-conformance.md:89
+        quote: The standalone classifier does not reject it, so provider-owned passthrough forwards the field.
+    summary: 'The AI inference doc says every `background: true` request is rejected before mode classification, while the conformance doc says only the managed path rejects it.'
+    evidence: openai-responses-state-conformance.md:89 attributes the 400 to the gateway-managed request processor (handle_unsupported_background) and says passthrough forwards the field.
+    status: collected
+  - id: UF-47
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/architecture/response-store.md:66-69
+        quote: 'SQLite examples need a build from source:'
+    summary: The response store doc says SQLite examples need a build from source, although the -experimental image builds store-all, which includes SQLite.
+    evidence: server/Cargo.toml:52 store-all = ["store-postgres", "store-sqlite"]; .github/workflows/release.yaml:174 builds the -experimental image with store-all; docs/developing/cli-vllm-through-praxis.md:409 says the -experimental tags include both backends.
+    status: collected
+  - id: UF-48
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: examples/configs/openai/responses/response-store.yaml:48-50
+        quote: '# The store is lazily initialized on the first qualifying
+
+          # request. If initialization fails (bad URL, permissions),
+
+          # the failure is permanent and the filter becomes a no-op.'
+    summary: The response-store example says the store initializes lazily and becomes a no-op after a failed initialization, but stores are provisioned eagerly and an initial failure stops startup.
+    evidence: docs/architecture/response-store.md:95-96 ("The server-owned provisioner creates pools eagerly") and :104-106; server/src/store_provision.rs:1138-1143 calls fatal on an initial provisioning failure.
+    status: collected
+  - id: UF-49
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/developing/cli-vllm-through-praxis.md:390-392
+        quote: 'runs as `praxis` (UID 100), so the relative `sqlite://responses.db?mode=rwc`
+
+          cannot be created: the proxy starts, then the first `/v1/responses` request
+
+          fails with HTTP 500 and `unable to open database file`. Point `database_url` at'
+    summary: The CLI guide says an unwritable SQLite path lets the proxy start and fail the first request with HTTP 500, but the gateway stops at startup instead.
+    evidence: store-backends/src/sqlite.rs:113-125 opens the pool with create_if_missing during provisioning; server/src/store_provision.rs:1138-1143 prints "initial response-store provisioning failed" and exits; docs/architecture/response-store.md:104-106 agrees with the code.
+    status: collected
+  - id: UF-50
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/filters/agents/openai_conversations.md:14
+        quote: Place this filter after `openai_response_store` in the request chain
+    summary: The Conversations filter doc tells readers to place it after `openai_response_store`, but the filter is named `openai_responses_store`.
+    evidence: docs/filters/reference.md:93 lists `openai_responses_store`; no filter named openai_response_store is registered.
+    status: collected
+  - id: UF-51
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: examples/configs/openai/operation-classifier.yaml:30
+        quote: '#   buffered body pre-read. Its headers are pending mutations applied when'
+      - ref: apis/src/operation_classifier/mod.rs:39
+        quote: //! The headers are pending mutations applied when the request is forwarded, so
+    summary: The operation classifier example and module docs say its headers are applied only when the request is forwarded, so the router cannot match them, but head-phase mutations are applied before request-phase routing.
+    evidence: praxis-ai-core crates/protocol/src/http/pingora/handler/request_filter/request_head.rs:132-138 applies head mutations physically so router matching in the request phase observes them; praxis-ai-core docs/filters/http/traffic_management/router.md:16 says a classifier can promote a fact to a header and route on it. Guide ruling R28.
+    status: collected
+  - id: UF-52
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/getting-started/quickstart.md:113-114
+        quote: 'OpenAI. An HTTP error with an OpenAI error body (for example `401` for a bad
+
+          key) still means the gateway reached the provider; check the key, model'
+    summary: The quickstart says an HTTP error with an OpenAI error body means the gateway reached the provider, but the gateway formats its own proxy failures as OpenAI errors too.
+    evidence: apis/src/operation_classifier/mod.rs:232-235 installs the OpenAI error formatter so proxy-generated failures use the protocol's shape; praxis-ai-core crates/protocol/src/http/pingora/handler/fail_to_proxy.rs:429-446 produces 502 and 504 upstream_* errors.
+    status: collected
+  - id: UF-54
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/filters/apis/openai_stream_events.md:10
+        quote: Place it after `load_balancer` so IRR body hooks run with a selected peer when needed.
+      - ref: docs/guides/managed-responses.md:79
+        quote: '- filter: openai_stream_events'
+      - ref: examples/configs/openai/responses/agentic-loop.yaml:258
+        quote: '- filter: openai_stream_events'
+    summary: The openai_stream_events doc says to place it after load_balancer, while the managed Responses guide and examples put it first in the step.
+    evidence: docs/guides/managed-responses.md:79 precedes load_balancer at :105; agentic-loop.yaml:258 precedes :342; mcp-streaming.yaml:101 precedes :135; docs/filters/agents/openai_mcp_connector.md:10 says to keep openai_stream_events ahead of the connector.
+    status: collected
+  - id: UF-55
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/guides/managed-responses.md:104
+        quote: 'strip_client_credential: true'
+      - ref: docs/guides/guardrails.md:64
+        quote: 'strip_client_credential: true'
+    summary: Two AI guides set strip_client_credential, which core marks deprecated and check mode warns about.
+    evidence: 'praxis-ai-core docs/filters/http/security/credential_injection.md:27 ("Deprecated: injection always replaces any client-provided value"); praxis-ai-core crates/server/tests/check_mode_warnings.rs:192 expects "remove strip_client_credential".'
+    status: collected
+  - id: UF-56
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: examples/configs/a2a-task-routing.yaml:78
+        quote: '# Default fallback for unknown tasks and non-A2A traffic'
+      - ref: examples/configs/a2a-task-routing.yaml:27
+        quote: '# 5. Unknown task IDs and context IDs follow the static fallback route.'
+    summary: The A2A example says unknown task IDs follow the static fallback route, but the SendMessage and streaming routes before it send those requests to agent-a.
+    evidence: a2a-task-routing.yaml:66-76 route SendMessage and streaming methods to agent-a whatever the task or context ID, before the fallback at :79-80.
+    status: collected
+  - id: UF-57
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/filters/control/token_rate_limit.md:10
+        quote: see `ai#127`
+      - ref: filters/Cargo.toml:81
+        quote: '# TokenRateLimitPolicy) -- see ai#796. The bounded observability contract is'
+    summary: The token_rate_limit doc points open design questions at ai#127, while the feature manifest points them at ai#796.
+    evidence: filters/Cargo.toml:77-82 tracks the same open questions under ai#796 and ai#883. Low priority.
+    status: collected
+  - id: UF-58
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: examples/configs/openai/responses/model-rewrite.yaml:22
+        quote: '#   cargo build -p praxis-ai-proxy'
+      - ref: examples/configs/openai/responses/http-passthrough.yaml:39
+        quote: '#   cargo build -p praxis-ai-proxy'
+      - ref: examples/configs/token-rate-limit.yaml:9
+        quote: '#   cargo run -p praxis-ai-proxy -- -c examples/configs/token-rate-limit.yaml'
+      - ref: docs/getting-started/choose-client-and-provider.md:27
+        quote: '[passthrough example](../../examples/configs/openai/responses/http-passthrough.yaml) | Standard |'
+    summary: Example configs that need experimental features give build or run commands without those features, and the client guide labels the Responses passthrough example Standard.
+    evidence: model-rewrite.yaml:2 and http-passthrough.yaml:2 require `--features openai-responses`, whose filters register only under that feature (filters/src/register.rs:64-65); docs/filters/control/token_rate_limit.md:10 requires token-rate-limit-filter, while sibling examples name their features (token-ceiling.yaml:4, inflight-tracking.yaml:15).
+    status: collected
+  - id: UF-59
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/filters/apis/openai_responses_model_rewrite.md:10
+        quote: place this filter before `openai_responses_validate`
+    summary: The model rewrite doc says to place it before openai_responses_validate, a filter the AI build does not register.
+    evidence: No registration of openai_responses_validate in ai filters/src or apis/src; the name appears only in a test fixture (server/src/pipelines.rs:1085) and a doc comment (apis/src/openai/responses/model_rewrite/mod.rs:86). filters/src/register.rs:489-492 registers openai_responses_request.
+    status: collected
+  - id: UF-60
+    source: ai
+    kind: naming-ux
+    locations:
+      - ref: docs/conformance/translation-matrix.md:13
+        quote: '| `native` | Praxis implements the operation locally and owns the payload. |'
+      - ref: docs/getting-started/choose-client-and-provider.md:41-42
+        quote: "- **Native:** bytes are forwarded without protocol conversion; the backend owns\n  semantics. A route matching `/v1` does not implement all `/v1` APIs locally."
+      - ref: docs/conformance/translation-matrix.md:300
+        quote: POST /v1/responses is HandlingMode::Transform with an owned contract.
+    summary: '"Native" means Praxis owns the payload in the translation matrix but means bytes forwarded unchanged in the client guide.'
+    evidence: translation-matrix.md:14 uses `passthrough` for what the client guide calls native; apis/src/openai/responses/routes/mod.rs:13-19 says POST /v1/responses is owned by Praxis only under the transformed profile, while native passthrough deployments leave the contract to the provider.
+    status: collected
+  - id: UF-61
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/getting-started/choose-client-and-provider.md:43-44
+        quote: "- **Translated:** only the documented mapping is implemented; finite and SSE\n  paths need separate evidence and filters."
+      - ref: docs/conformance/translation-matrix.md:156
+        quote: '- Filters: openai_responses_to_chat_completions'
+    summary: The client guide says translated finite and SSE paths need separate filters, while the matrix rates streaming as translated through a single filter for Responses to Chat, Gemini and Bedrock.
+    evidence: translation-matrix.md:61 rates streaming translated, and :156, :191 and :261 name one filter each; only the Anthropic surfaces name a separate stream filter (:121). Low priority.
+    status: collected
+  - id: UF-62
+    source: ai
+    kind: stale-reference
+    locations:
+      - ref: docs/filters/control/external_metering.md:145
+        quote: 'header: Authorization        # the "Bearer " prefix is stripped automatically'
+    summary: 'The external metering example configures the policy JWT resolver with the deprecated `header: Authorization` form.'
+    evidence: 'policy:docs/content/configuration.md:173-176 says `header:` logs a deprecation warning and new configs use `credential: { kind: header, name: Authorization }`. praxis-ai-core test fixtures use the same form (tests/integration/fixtures/llm-policy.yaml:10, policy.yaml:25).'
+    status: collected
+  - id: UF-63
+    source: ai
+    kind: missing-doc
+    locations:
+      - ref: filters/Cargo.toml:19-21
+        quote: '# The `policy` filter from Praxis core: the RustCrypto backend and every stable
+
+          # builtin, named one by one because the `policy-builtins` bundle also carries
+
+          # the experimental Limitador rate limiter and its tonic/prost graph. Kept'
+    summary: The AI build of the policy filter leaves out the Limitador rate limiter, but the core reference the AI docs link describes policy with rate limiting and no AI doc says it is absent.
+    evidence: praxis-ai-core docs/filters/reference.md:39 lists rate limiting for policy; ai docs/filters/reference.md:8-10 links the core reference; no ai/docs page mentions limitador.
+    status: collected
+  - id: UF-64
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/operations/fips.md:221-222
+        quote: 'mounted file to validate yours) and exits 0, printing nothing, only when the
+
+          provider and the kernel both report FIPS mode. Listener TLS configurations are'
+    summary: The FIPS doc says --validate under PRAXIS_REQUIRE_FIPS passes when the provider and kernel report FIPS mode, but the check also requires a FIPS system crypto policy.
+    evidence: server/src/server.rs:677-680 and :703-711 refuse to start unless the provider, the kernel flag and the system crypto policy all report FIPS; praxis-ai-core crates/tls/src/provider.rs:191-202 includes the crypto-policy reason. praxis v0.8.0 docs/operating/fips.md:204-205 names all three.
+    status: collected
+  - id: UF-65
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/operations/fips.md:35
+        quote: the validated module on a FIPS host
+      - ref: docs/operations/fips.md:76
+        quote: activates the validated provider itself. On a host not in FIPS mode the same
+      - ref: docs/operations/fips.md:235-236
+        quote: "`fips.so`. The pinned UBI 9 images carry a build rebuilt for a CVE fix\n  that is still in validation with NIST; `fips-host-check` says so on every"
+    summary: The AI FIPS doc calls the image's OpenSSL module validated while stating that the pinned build is still in validation.
+    evidence: fips.md:234-237 says the pinned UBI 9 images carry a rebuilt module "still in validation with NIST".
+    status: collected
+  - id: UF-66
+    source: ai
+    kind: doc-drift
+    locations:
+      - ref: docs/developing/cli-vllm-through-praxis.md:144
+        quote: cp examples/configs/openai/responses/codex-http-chat-translation.yaml praxis-vllm.yaml
+      - ref: docs/developing/cli-vllm-through-praxis.md:104
+        quote: 'The two reasoning flags above deliberately differ from what CI serves:'
+      - ref: docs/conformance/coding-harness-compatibility.md:32
+        quote: Claude used `hermes` for tool calls and `qwen3` for reasoning.
+    summary: The CLI guide's translated Codex config and its claim about the reasoning flags CI serves differ from what the coding harness report says was tested.
+    evidence: coding-harness-compatibility.md:69 links client-tool-compat-chat-completions.yaml as the tested Codex Chat configuration, while the guide copies codex-http-chat-translation.yaml; the report says the Claude Code run already used the qwen3 reasoning parser that the guide says differs from CI. Low priority.
+    status: collected
+  - id: UF-67
+    source: policy
+    kind: doc-drift
+    locations:
+      - ref: docs/content/auditing.md:23-25
+        quote: 'the records and owns when they are emitted; a sink only serializes. PPE ships
+
+          one, `audit-logger`, and a deployment needing a different format or destination
+
+          writes its own.'
+      - ref: docs/content/builtins.md:43-45
+        quote: 'Two worked examples live in `reference/plugins/` and are not bundled: a PII
+
+          scanner (`validator/pii-scan`) and an audit
+
+          logger (`audit/logger`). They are linted and tested here, and each'
+    summary: The auditing page says PPE ships the audit-logger sink, while the builtins page and the engine treat the audit logger as an unbundled reference plugin.
+    evidence: crates/ppe/src/lib.rs:686-705 asserts that audit/logger is not registered by the builtins umbrella.
+    status: collected
+  - id: UF-68
+    source: policy
+    kind: doc-drift
+    locations:
+      - ref: docs/content/llm-routes.md:199-201
+        quote: 'Praxis must populate normalized parts before this policy is usable there.
+
+          The current host only supplies the raw body and model identity; until its
+
+          companion migration, the missing-key guard denies its requests. The raw body'
+    summary: The LLM routes page says the Praxis host supplies only the raw body and model identity, but the pinned Praxis host already publishes normalized llm.input facts for Chat Completions and Anthropic Messages.
+    evidence: praxis-ai-core docs/filters/http/security/policy.md:54 documents normalized `llm.input.*` facts; the guide follows the Praxis code (llm.rs:237-243).
+    status: collected
+  - id: UF-69
+    source: policy
+    kind: doc-drift
+    locations:
+      - ref: docs/content/identity-delegation.md:208
+        quote: 'capabilities: [read_inbound_credentials, write_delegated_tokens]'
+    summary: Recipe 1 declares the OAuth delegator without perform_http, although the plugin calls the IdP token endpoint.
+    evidence: docs/content/configuration.md:124-126 says a plugin that reaches outside the process must declare perform_http and withholding it stops the call; Recipe 11 (identity-delegation.md:953) declares it for the same plugin.
+    status: collected
+  - id: UF-70
+    source: policy
+    kind: doc-drift
+    locations:
+      - ref: reference/plugins/ocsf-audit/Cargo.toml:13
+        quote: '# like `audit-logger` its sink is stderr or `tracing::info!`, and a real'
+    summary: The ocsf-audit manifest says its sink is stderr or tracing like audit-logger, while the auditing docs say it writes through configurable exporters and never falls back to stderr.
+    evidence: docs/content/auditing.md:105-108 lists stderr, stdout, an append-only file and tracing as exporters and says "neither plugin falls back to stderr".
+    status: collected
+  - id: UF-71
+    source: policy
+    kind: missing-doc
+    locations:
+      - ref: docs/content/llm-routes.md:108-110
+        quote: 'therefore never matches. Inspecting what the text says is a plugin''s job, such
+
+          as `pii-scanner`, or an `args:` / `result:` field pipeline''s, which operates
+
+          on the same value and is how a whole message is redacted.'
+    summary: The LLM routes page presents args/result field pipelines as the way to redact a whole message without noting that the Praxis host does not rewrite inference bodies.
+    evidence: praxis-ai-core docs/filters/http/security/policy.md:82 ("Policy field mutators do not rewrite inference bodies."); praxis-ai-core crates/filter/src/builtins/http/security/policy/filter.rs:1849-1862 discards the mutation with a warning.
+    status: collected
+  - id: UF-72
+    source: policy
+    kind: stale-reference
+    locations:
+      - ref: SECURITY.md:7
+        quote: '| 0.1.x   | No (Alpha) |'
+    summary: The security policy at v0.7.0 lists only 0.1.x as an unsupported alpha line.
+    evidence: The file ships in tag v0.7.0 (156d253); no current version line is named.
+    status: collected
+  - id: UF-73
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: docs/architecture/overview.md:567-570
+        quote: '```text
+
+          the configured fingerprint matched
+
+          + the TCP probe passed
+
+          = AGN has enough information to consider the site for overlay generation'
+      - ref: docs/architecture/operations.md:1171
+        quote: '| Connecting | Active | `GridSite` controller: configured Mutual TLS identity probe succeeds |'
+      - ref: docs/architecture/operations.md:1138-1139
+        quote: 'Explicit `Plaintext` mode performs only a bounded TCP connection for
+
+          diagnostics. It never promotes a site to `Active` and is never selected as a'
+    summary: The overview says a matched fingerprint plus a passing TCP probe makes a site Active, while the operations reference requires a Mutual TLS identity probe and says a plain TCP probe never promotes a site.
+    evidence: operations.md:1171 (Connecting to Active on a successful Mutual TLS identity probe) and :1138-1140 (Plaintext mode never promotes a site to Active).
+    status: collected
+  - id: UF-74
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: README.md:150-152
+        quote: 'itself bind a broadcast to a particular site''s identity. The SWIM library has
+
+          origin-signature support, but the operator does not yet wire signing and origin
+
+          pins into its publication path. See [origin binding work] and the'
+      - ref: docs/architecture/overview.md:311-312
+        quote: 'With `peerTrust.signedState: enforce` and a valid site identity, an operator
+
+          signs grid-scoped state broadcasts with its P-256 identity key. Receivers validate the peer certificate'
+    summary: 'The README says the operator does not yet sign gossip, while the architecture overview says it signs grid-scoped state broadcasts under signedState: enforce.'
+    evidence: README.md:150-152 and overview.md:311-313 describe opposite states of origin signing.
+    status: collected
+  - id: UF-75
+    source: grid
+    kind: stale-reference
+    locations:
+      - ref: examples/helm/existing-clusters/inventory.example.yaml:40
+        quote: '# When omitted, charts use their default values.'
+      - ref: examples/helm/existing-clusters/inventory.example.yaml:44
+        quote: 'tag: v0.1.4'
+      - ref: examples/helm/existing-clusters/combined-site/values/east-a-consumer-gateway.yaml:13
+        quote: 'tag: 0.4.0'
+    summary: The existing-clusters example pins old operator and gateway image tags, so omitting the inventory overrides still deploys those tags instead of the chart defaults.
+    evidence: inventory.example.yaml:42-47 and combined-site values east-a-operator.yaml:10-12, east-a-consumer-gateway.yaml:11-13 and east-a-provider-gateway.yaml:13-15 pin grid-operator v0.1.4 and ai 0.4.0, while charts/grid-operator/Chart.yaml:6 is v0.3.2 and charts/praxis-gateway/values.yaml:12 is 0.7.0.
+    status: collected
+  - id: UF-76
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: docs/installation/existing-clusters.md:182-183
+        quote: 'on step 4). The consumer gateway volume-mounts the overlay ConfigMap
+
+          (step 7 depends on step 4).'
+      - ref: docs/architecture/overview.md:488
+        quote: 'The recommended production handoff uses the `grid-overlay-sync` container:'
+    summary: The installation guide says the consumer gateway volume-mounts the overlay ConfigMap, while the architecture overview recommends the grid-overlay-sync container for that handoff.
+    evidence: overview.md:486-488. Wording only; low priority.
+    status: collected
+  - id: UF-77
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: docs/metrics.md:17
+        quote: '| `/metrics` on `OVERLAY_SYNC_HEALTH_ADDR`, default `0.0.0.0:9091` | Overlay-sync sidecar, when `overlay.sidecar.enabled` | Delivery of the serving overlay from its ConfigMap to the gateway |'
+      - ref: docs/metrics.md:11
+        quote: The gateway listener validates bearer tokens with TokenReview and checks scrape
+    summary: A prose paragraph splits the endpoint table in the metrics reference, so the overlay-sync row renders outside the table.
+    evidence: metrics.md:6-9 start the table, :11-16 is prose, and :17 continues the table rows.
+    status: collected
+  - id: UF-78
+    source: grid
+    kind: stale-reference
+    locations:
+      - ref: docs/architecture/overview.md:447-448
+        quote: 'field extractor.  For `/v1/responses`, Praxis AI uses
+
+          `openai_responses_format` to parse the Responses API shape and promote the model'
+    summary: The architecture overview names openai_responses_format as the Responses parser, a filter Praxis AI 0.13.0 does not register.
+    evidence: ai v0.13.0 registers no openai_responses_format (ai:filters/src, ai:apis/src); ai:docs/developing/cli-vllm-through-praxis.md:1087-1091 calls it an older config's filter and points to openai_responses_request.
+    status: collected
+  - id: UF-79
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: charts/grid-operator/Chart.yaml:7
+        quote: 'kubeVersion: ">=1.26.0-0"'
+      - ref: examples/helm/existing-clusters/scripts/preflight.sh:155
+        quote: echo "  FAIL  Kubernetes version >= 1.27 (got $KUBE_VERSION)" >&2
+    summary: The charts accept Kubernetes 1.26, but the example preflight script fails anything below 1.27.
+    evidence: charts/praxis-gateway/Chart.yaml:10 also declares >=1.26.0-0; preflight.sh:152-156 counts a 1.26 cluster as an error.
+    status: collected
+  - id: UF-80
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: docs/installation/enrollment.md:70-71
+        quote: "2. A Job mints a token for each new entry into Secret `grid-invite-<siteName>`\n   (key `token`) in the release namespace. Existing Secrets are skipped."
+      - ref: docs/installation/enrollment.md:83
+        quote: '- Anyone who can get Secrets in the release namespace can read them.'
+      - ref: charts/grid-enrollment/templates/_helpers.tpl:299-301
+        quote: default (printf "%s-invites" .Release.Namespace
+    summary: The enrollment guide says invite token Secrets land in the release namespace, but the chart defaults to a separate <release-namespace>-invites namespace and refuses the release namespace.
+    evidence: _helpers.tpl:298-302 defaults inviteSecrets.namespace to <release>-invites and fails rendering when it equals the release namespace.
+    status: collected
+  - id: UF-81
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: docs/installation/enrollment.md:64
+        quote: --set invites.east2.network=my-grid --set invites.east2.expiresInSecs=86400
+      - ref: docs/installation/enrollment.md:167
+        quote: kubectl get gridnetwork grid -o jsonpath='{.status.conditions[?(@.type=="Enrolled")]}'
+    summary: The enrollment walkthrough creates an invite for network my-grid but later checks a GridNetwork named grid.
+    evidence: enrollment.md:64 sets invites.east2.network=my-grid; :167 runs kubectl get gridnetwork grid.
+    status: collected
+  - id: UF-82
+    source: grid
+    kind: doc-drift
+    locations:
+      - ref: docs/installation/existing-clusters.md:249-250
+        quote: 'The preflight script checks for this label and fails if no GridSite in
+
+          the namespace has it.'
+      - ref: examples/helm/existing-clusters/scripts/preflight.sh:236-237
+        quote: "if [[ -f \"${VALUES_DIR}/${SITE}-grid-site.yaml\" ]]; then\n        echo \"  SKIP  GridSite label (grid-site chart will create it)\""
+    summary: The installation guide says preflight fails when no GridSite has the provider-site label, but the script skips that check when a grid-site values file exists.
+    evidence: preflight.sh:235-237 prints SKIP when ${SITE}-grid-site.yaml is present.
+    status: collected
+  - id: UF-83
+    source: grid
+    kind: stale-reference
+    locations:
+      - ref: SECURITY.md:7
+        quote: '| 0.1.x   | No (Alpha) |'
+    summary: The security policy at v0.3.2 lists only 0.1.x as an unsupported alpha line.
+    evidence: The file ships in tag v0.3.2 (fce66e6); README.md:8 calls AGN a technical preview without a supported line.
+    status: collected
