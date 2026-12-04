@@ -363,3 +363,10 @@ rules:
       - 'X-Policy-Violation'
       - 'Authorization: Bearer'
       - 'identity_header_guard'
+
+  # Task 41: developer/streaming-errors
+  - glob: content/modules/ROOT/pages/developer/streaming-errors.adoc
+    require:
+      - 'problem\+json'
+      - '\[DONE\]'
+      - '(?i)retr(y|ies)'
