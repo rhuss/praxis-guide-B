@@ -16,7 +16,7 @@
 // ai:filters/src/register.rs:43-68,131-149,152-160,184-189,346-371,397-409,411-438,480-533
 // ai:filters/src/agentic/mcp/broker/config.rs:204-206,275-278
 // ai:filters/src/agentic/mcp/mod.rs:123-125
-// ai:filters/src/agentic/mcp/broker/mod.rs:263-265,904-928,1945-1948
+// ai:filters/src/agentic/mcp/broker/mod.rs:263-265,488-497,904-928,1759-1772,1945-1948
 // ai:filters/src/agentic/a2a/envelope.rs:79-134
 // ai:docs/filters/core/ai_operation.md:10
 // ai:docs/filters/agents/mcp.md:8,12,22
@@ -27,8 +27,8 @@
 // ai:docs/conformance/translation-matrix.md:11-19,35,46-75,106,119-123,154-157,185,295-303
 // ai:docs/conformance/openai-responses-state-conformance.md:3-9,27,54-62,72-80,92,97,112-127
 // ai:docs/conformance/openresponses-translation.md:6-8,12-13,19-21
-// ai:docs/conformance/coding-harness-compatibility.md:3,5-8,66
-// ai:docs/getting-started/choose-client-and-provider.md:17-29,41-42
+// ai:docs/conformance/coding-harness-compatibility.md:3,5-8,28,66
+// ai:docs/getting-started/choose-client-and-provider.md:17-29,41-44
 // ai:docs/anthropic-messages.md:18-21,25-27
 // ai:docs/getting-started/quickstart.md:19-20,28-53
 // ai:docs/features.md:80-83,103
@@ -39,7 +39,7 @@
 // ai:docs/operations/fips.md:18-28,38-42
 // ai:Containerfile.fips:38
 // ai:server/src/server.rs:317-320,343-351
-// ai:docs/guides/managed-responses.md:39-42
+// ai:docs/guides/managed-responses.md:39-42,226-231
 // ai:docs/operations/store/schema-migration.md:12
 
 This page lists the client-facing API paths of the Praxis AI gateway.
@@ -80,6 +80,7 @@ The Mode column uses the terms of xref:developer/choose-api-path.adoc#native-tra
 
 * Native: the backend serves the client API, and the gateway passes the request on without protocol conversion.
 * Translated: the gateway converts the request to the backend's API and the response back.
+* Adapted: the gateway changes the request for the provider without converting the protocol, and the translation matrix rates the adaptation like a translation.
 * Managed: the gateway implements part of the API itself and keeps its state.
 
 Statuses in code format, such as `translated`, `lossy`, `gap`, and `passthrough`, are cell values of the upstream {ai-blob}/docs/conformance/translation-matrix.md[translation matrix].
@@ -92,6 +93,7 @@ For a path with matrix rows, the Streaming, Tools, and State columns give the st
 * Tools: the rows Client function tools (Function tools), Tool choice, Parallel tool calls, and Provider-hosted tools (Hosted tools).
 * State: the row Server-side state continuation.
 `n/a` means that the client API has no such concept.
+The matrix rates this row `n/a` on every surface that starts from a Chat Completions or Anthropic Messages client, so the State column gives `n/a` for these client APIs also on paths without matrix rows.
 
 "Not rated" means that the conformance material has no row for the path.
 
@@ -338,8 +340,10 @@ The mode reflects the translated profile, where Praxis owns the contract.
 | `GET /v1/responses` with a WebSocket upgrade
 | `praxis_createResponseWebSocket`
 | `Passthrough`
-| Standard.
+| Every image classifies it.
 Praxis defines this operation ID itself, because the pinned OpenAI specification has no HTTP operation for it.
+The upstream Codex CLI results list WebSocket sessions as not validated.
+The upstream Responses to Chat Completions recipe uses HTTP POST and does not provide WebSocket support.
 On the Responses to Chat Completions path, the upgrade reaches the Chat Completions backend unchanged.
 | xref:developer/choose-api-path.adoc#gap-cells-on-the-client-translation-paths[Choose an API path]
 
@@ -392,106 +396,74 @@ Without that filter, on the Responses to Chat Completions path, it reaches the C
 === OpenAI Conversations
 
 Application protocol: `openai_conversations`.
+Mode of every operation: `Local`.
+Image: Experimental.
 `openai_conversations` serves every operation when it is in the chain, and only the experimental image registers it.
-xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Endpoints the gateway serves from its store] lists what each endpoint returns.
+xref:developer/conversation-state.adoc#endpoints-the-gateway-serves-from-its-store[Conversation state] uses all eight operations and lists what each endpoint returns.
 
-[cols="3,2,1,1,2"]
+[cols="3,2"]
 |===
-| Method and path | Operation ID | Mode | Image | Guide page
+| Method and path | Operation ID
 
 | `POST /v1/conversations`
 | `createConversation`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 
 | `+GET /v1/conversations/{conversation_id}+`
 | `getConversation`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 
 | `+POST /v1/conversations/{conversation_id}+`
 | `updateConversation`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 
 | `+DELETE /v1/conversations/{conversation_id}+`
 | `deleteConversation`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 
 | `+POST /v1/conversations/{conversation_id}/items+`
 | `createConversationItems`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 
 | `+GET /v1/conversations/{conversation_id}/items+`
 | `listConversationItems`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 
 | `+GET /v1/conversations/{conversation_id}/items/{item_id}+`
 | `getConversationItem`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 
 | `+DELETE /v1/conversations/{conversation_id}/items/{item_id}+`
 | `deleteConversationItem`
-| `Local`
-| Experimental
-| xref:developer/conversation-state.adoc[Conversation state]
 |===
 
 [#openai-chat-completions]
 === OpenAI Chat Completions
 
 Application protocol: `openai_chat_completions`.
+Mode of every operation: `Passthrough`.
+Image: Standard.
 Praxis proxies the Chat Completions contract rather than owning it.
 
-[cols="3,2,1,1,2"]
+[cols="3,2,3"]
 |===
-| Method and path | Operation ID | Mode | Image | Guide page
+| Method and path | Operation ID | Guide page
 
 | `POST /v1/chat/completions`
 | `createChatCompletion`
-| `Passthrough`
-| Standard
-| xref:developer/authenticate.adoc[Authenticate to the gateway], xref:developer/coding-harnesses.adoc[Coding harnesses]
+| xref:developer/first-request.adoc[Send your first AI request], xref:developer/authenticate.adoc[Authenticate to the gateway], xref:developer/coding-harnesses.adoc[Coding harnesses], xref:configurer/route-ai.adoc[Route model traffic], xref:configurer/controls.adoc[Request controls], xref:configurer/policy-authorization.adoc[Authorize models and tools], xref:admin/health-observability.adoc[Health and observability]
 
 | `GET /v1/chat/completions`
 | `listChatCompletions`
-| `Passthrough`
-| Standard
 | None
 
 | `+GET /v1/chat/completions/{completion_id}+`
 | `getChatCompletion`
-| `Passthrough`
-| Standard
 | None
 
 | `+POST /v1/chat/completions/{completion_id}+`
 | `updateChatCompletion`
-| `Passthrough`
-| Standard
 | None
 
 | `+DELETE /v1/chat/completions/{completion_id}+`
 | `deleteChatCompletion`
-| `Passthrough`
-| Standard
 | None
 
 | `+GET /v1/chat/completions/{completion_id}/messages+`
 | `getChatCompletionMessages`
-| `Passthrough`
-| Standard
 | None
 |===
 
@@ -499,59 +471,52 @@ Praxis proxies the Chat Completions contract rather than owning it.
 === Anthropic Messages
 
 Application protocol: `anthropic_messages`.
+Image: Standard.
 `anthropic_messages_request` processes only the create-message operation, whatever the shape of the body.
+The Messages to Chat Completions translation has no count-tokens translation.
 
-[cols="3,2,1,2,2"]
+[cols="3,2,1,3"]
 |===
-| Method and path | Operation ID | Mode | Image | Guide page
+| Method and path | Operation ID | Mode | Guide page
 
 | `POST /v1/messages`
 | `messages_post`
 | `Inspect`
-| Standard
 | xref:developer/coding-harnesses.adoc[Coding harnesses], xref:configurer/route-ai.adoc[Route model traffic]
 
 | `POST /v1/messages/count_tokens`
 | `messages_count_tokens_post`
 | `Passthrough`
-| Standard.
-The translation to Chat Completions has no count-tokens translation.
 | xref:developer/coding-harnesses.adoc[Coding harnesses], xref:configurer/route-ai.adoc[Route model traffic]
 
 | `POST /v1/messages/batches`
 | `message_batches_post`
 | `Passthrough`
-| Standard
 | None
 
 | `GET /v1/messages/batches`
 | `message_batches_list`
 | `Passthrough`
-| Standard
 | None
 
 | `+GET /v1/messages/batches/{message_batch_id}+`
 | `message_batches_retrieve`
 | `Passthrough`
-| Standard
 | None
 
 | `+DELETE /v1/messages/batches/{message_batch_id}+`
 | `message_batches_delete`
 | `Passthrough`
-| Standard
 | None
 
 | `+POST /v1/messages/batches/{message_batch_id}/cancel+`
 | `message_batches_cancel`
 | `Passthrough`
-| Standard
 | None
 
 | `+GET /v1/messages/batches/{message_batch_id}/results+`
 | `message_batches_results`
 | `Passthrough`
-| Standard
 | None
 |===
 
@@ -559,22 +524,20 @@ The translation to Chat Completions has no count-tokens translation.
 === Models
 
 Application protocol: `openai_models`, or `anthropic_models` when the request carries the `anthropic-version` header.
+Mode of every operation: `Passthrough`.
+Image: Standard.
 A request with Google credential markers stays unclassified, so native Gemini requests keep their fallback route.
 
-[cols="3,3,1,1,2"]
+[cols="3,3,3"]
 |===
-| Method and path | Operation ID | Mode | Image | Guide page
+| Method and path | Operation ID | Guide page
 
 | `GET /v1/models`
 | `listModels`, or `models_list` with `anthropic-version`
-| `Passthrough`
-| Standard
-| xref:developer/coding-harnesses.adoc[Coding harnesses], xref:configurer/policy-model.adoc[Policy model and a first policy]
+| xref:developer/coding-harnesses.adoc[Coding harnesses], xref:architecture/policy-evaluation.adoc[Policy evaluation], xref:configurer/policy-model.adoc[Policy model and a first policy], xref:configurer/policy-authorization.adoc[Authorize models and tools], xref:configurer/policy-identity.adoc[Identity and delegation], xref:configurer/policy-data-audit.adoc[Data controls, audit, and testing], xref:configurer/controls.adoc[Request controls]
 
-| `+GET /v1/models/{model}+`
+| `+GET /v1/models/{model}+` (`+{model_id}+` for Anthropic)
 | `retrieveModel`, or `models_get` with `anthropic-version`
-| `Passthrough`
-| Standard
 | None
 |===
 
@@ -651,7 +614,9 @@ An `mcp` filter with a `servers` key acts as the broker, and the broker answers 
 | Handles the JSON-RPC request, from its catalog or by forwarding the call to the server that owns the tool.
 
 | `DELETE` on the public path
-| Terminates the session and cleans up its backend sessions.
+| Current profile with `backend_sessions`: ends the gateway session and its backend sessions.
+Current profile without `backend_sessions`: answers 204 when the request carries an `Mcp-Session-Id` header, and 400 otherwise.
+Stateless profile: answers 405, because the profile has no sessions.
 
 | Any other method on the public path
 | Answers 405, or the status of a session rejection, such as 404 for an ended session.
