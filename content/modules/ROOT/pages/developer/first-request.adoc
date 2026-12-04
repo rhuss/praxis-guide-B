@@ -48,6 +48,10 @@ On other hosts, your container runtime needs AMD64 emulation, and every command 
 * An OpenAI API key and access to the model that you request.
 * `uv`, for the Python client in the last section.
 
+The sections that change the gateway configuration and read its log need a shell on the host that runs the gateway.
+If you do not run the gateway yourself, ask the platform administrator to add the `request_id` and `access_log` filters to the chain, and continue with <<send-the-request>>.
+The administrator can then read the record of your request by its request ID.
+
 == What the gateway does with your request
 
 The configuration of the deploy page runs one filter chain, `openai`, for every request on the proxy port.
@@ -61,7 +65,7 @@ The same route forwards `/v1/chat/completions` unchanged.
 The standard image compiles the default `full` feature set, which leaves out the experimental managed Responses, agentic loops, and stores.
 
 One more effect of `ai_operation` matters when a request fails.
-For an OpenAI request, the filter installs the OpenAI error formatter, so the gateway returns its own failures in the same `+{"error": {...}}+` envelope that OpenAI uses.
+For an OpenAI request, the filter installs the OpenAI error formatter, so the gateway returns its own proxy failures, such as an unreachable upstream, in the same `+{"error": {...}}+` envelope that OpenAI uses.
 <<read-the-response>> shows how to tell the two apart.
 
 == Log each request at the gateway
@@ -207,7 +211,7 @@ In that object, `object` is always `response`, and `id` identifies the response.
 `output` is the array of content items that the model generated.
 The OpenAI Python and JavaScript SDKs add the property `output_text`, which joins the text of all `output_text` items in `output`.
 
-An error in the `+{"error": {...}}+` envelope does not prove that the request reached OpenAI, because the gateway formats its own failures the same way on this chain.
+An error in the `+{"error": {...}}+` envelope does not prove that the request reached OpenAI, because the gateway formats its own proxy failures the same way on this chain.
 Repeat a failed request with `-i`, which adds the response headers to the output:
 
 [source,bash]

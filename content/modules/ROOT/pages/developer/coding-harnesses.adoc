@@ -239,6 +239,8 @@ The gateway image is built for `linux/amd64`.
 * vLLM installed on that host.
 The report used vLLM 0.32.0.
 * Podman, `curl`, `openssl`, and `jq`.
+* Nothing else listening on `127.0.0.1:8080` or `127.0.0.1:8081` of the host, such as the container `praxis-ai` of xref:admin/deploy-gateway.adoc[Deploy the AI gateway].
+The gateway of this page binds both addresses with host networking.
 * The harnesses that you connect.
 Upstream names the versions that it verified in <<what-upstream-verified>>.
 * A working directory that you are willing to let the model change.

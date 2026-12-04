@@ -23,7 +23,7 @@
 // ai:docs/filters/agents/a2a.md:10,30,32-34
 // ai:docs/developing/getting-started.md:120-127
 // ai:tests/integration/sdk/openai/test_openai_agents_sdk.py:97
-// ai:tests/integration/sdk/openai/test_openai_responses_vllm.py:74,1956-1961,5207-5279
+// ai:tests/integration/sdk/openai/test_openai_responses_vllm.py:74,302-308,1956-1961,5207-5279
 // ai:tests/integration/sdk/openai/conftest.py:21
 // ai:examples/configs/openai/responses/full-flow-agentic.yaml:645,654,809,872
 // ai:examples/configs/openai/responses/agentic-loop.yaml:8-14,29-30,121-129
@@ -32,7 +32,7 @@
 // ai:examples/configs/mcp-stateless-broker.yaml:3-13,35
 // ai:examples/configs/a2a-task-routing.yaml:8-10,12-27,66-70,78-80
 // ai:apis/src/openai/responses/agentic_loop/mod.rs:28-31,37-50,57-61
-// ai:apis/src/openai/responses/agentic_loop/controller.rs:587-603,996-1010,1050-1078
+// ai:apis/src/openai/responses/agentic_loop/controller.rs:587-603,627-641,996-1010,1050-1078
 // ai:apis/src/openai/responses/error.rs:52-65,78-80
 // ai:apis/src/openai/responses/stream_events/mod.rs:2684-2700,2813-2817
 // ai:apis/src/mcp_core/execute.rs:179-183

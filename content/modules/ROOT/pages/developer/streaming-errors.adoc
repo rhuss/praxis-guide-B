@@ -238,7 +238,8 @@ These steps stream a native Responses request through the gateway of the deploy 
 The native route forwards `/v1/responses` with the provider's events unchanged.
 A complete Responses lifecycle ends in `response.completed`, the event that OpenAI emits when the model response is complete.
 
-You need the gateway of the deploy page, `curl` and `uv` on the host that runs it, an OpenAI API key, and a model that your account can use, as in xref:developer/first-request.adoc[Send your first AI request].
+You need the gateway of the deploy page and `curl` and `uv` on the host that runs it.
+You also need an OpenAI API key and a model that your account can use, as in xref:developer/first-request.adoc[Send your first AI request].
 
 . Set your key and the model, in place of `<your-openai-api-key>` and `<model-available-to-your-account>`:
 +

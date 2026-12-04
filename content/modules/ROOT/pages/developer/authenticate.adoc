@@ -157,6 +157,7 @@ It owns the provider key, and its policy authenticates every request with a toke
 The policy verifies tokens that are signed with HS256 and a shared secret, for the issuer `https://idp.example.com` and the audience `praxis-policy-example`.
 No identity provider issues these tokens, so you get a test token from the configurer, who holds the secret.
 The policy opens the model `gpt-4o-mini` to any authenticated caller.
+If the configurer replaced the model names, as that page allows for an account without access to them, set the name from the policy instead.
 
 . Set the test token in place of `<test-token-from-the-configurer>`, and a model that the policy permits:
 +
@@ -204,7 +205,7 @@ Anthropic SDK v1 sends the key as `x-api-key`, and SDK v2 sends it as `authoriza
 What the gateway expects depends on who owns the Anthropic credential:
 
 * When each client brings its own key, a pure passthrough forwards either header unchanged.
-* When the gateway owns the key, its chain removes both headers and adds the gateway's key with `credential_injection`.
+* When the gateway owns the key, the Praxis AI Anthropic guide has its chain remove both headers with a `headers` `request_remove` and add the gateway's key with `credential_injection`.
 * On the Messages to Chat Completions path, the translator removes both forms itself, because a Chat Completions backend cannot tell an Anthropic key from its own token.
 * When the gateway authenticates callers with `basic_auth`, as the vLLM examples of Praxis AI do, it accepts only `Basic`.
 An SDK v2 Bearer key then gets HTTP 401 with `WWW-Authenticate: Basic` before routing and never reaches the backend.

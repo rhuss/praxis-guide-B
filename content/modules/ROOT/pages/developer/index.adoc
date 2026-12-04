@@ -19,6 +19,7 @@
 // ai:docs/developing/cli-vllm-through-praxis.md:3-4,18-19,297-300
 // ai:docs/conformance/coding-harness-compatibility.md:3
 // ai:docs/conformance/translation-matrix.md:37-39
+// ai:apis/src/operation_classifier/mod.rs:299-319
 
 Your application calls models from its own code, through an SDK that speaks one provider API, such as OpenAI Responses, OpenAI Chat Completions, or Anthropic Messages.
 The model that it needs may be served through another API, and an application that calls its provider directly holds its own provider key.
@@ -31,8 +32,11 @@ The gateway can write its own proxy failures in the same `+{"error": {...}}+` en
 
 The pages assume that a gateway already runs and that your application can reach it.
 xref:admin/deploy-gateway.adoc[Deploy the AI gateway] in the xref:admin/index.adoc[Platform administration guide] starts one, and the xref:configurer/index.adoc[Gateway configuration guide] sets up the routes, credentials, and policies that your requests meet.
+xref:developer/first-request.adoc[Send your first AI request] also needs a shell on the host that runs the gateway, because it changes the gateway configuration and reads the gateway log.
 The pages that run on the standard image use the gateway of the deploy page, which publishes its proxy port on `127.0.0.1:8080` of the host that runs it.
-Conversation state and Tools and agents use the managed gateway of xref:configurer/state-tools.adoc#compose-the-managed-pipeline[Compose the managed pipeline] on the experimental image instead, and Coding harnesses starts a gateway of its own.
+The token steps of Authenticate to the gateway use the policy gateway of xref:configurer/policy-model.adoc#write-a-first-policy[Write a first policy] instead.
+Conversation state and Tools and agents use the managed gateway of xref:configurer/state-tools.adoc#compose-the-managed-pipeline[Compose the managed pipeline] on the experimental image, and Coding harnesses starts a gateway of its own.
+The policy and managed setups replace the container `praxis-ai` of the deploy page, so a later page that uses the deploy page's gateway needs that container again.
 Replace the address in the examples with the address of your deployment.
 
 Start with xref:developer/choose-api-path.adoc[Choose an API path], which tells you whether the gateway forwards or translates your requests and which gateway image your path needs.
@@ -45,7 +49,8 @@ It is built on Praxis, a Rust-based framework for building proxy servers.
 Praxis supplies the gateway's listeners, TLS, load balancing, and filter framework, and Praxis AI adds the AI-specific filters and its own server.
 A filter is one step of the pipeline that each request passes through, such as routing, load balancing, or the translation between two provider APIs.
 
-For model calls, the gateway classifies three client APIs: OpenAI Responses, OpenAI Chat Completions, and Anthropic Messages.
+For model calls, the gateway classifies the three client APIs that this guide covers: OpenAI Responses, OpenAI Chat Completions, and Anthropic Messages.
+It also classifies native Gemini and Bedrock model calls, which xref:reference/api-paths.adoc#other-classified-operations[API paths] lists.
 It selects a backend by API format, by model, or by Model Context Protocol (MCP) tool name.
 It forwards native provider traffic to a backend that serves the same API, or it translates Anthropic Messages and OpenAI Responses requests for a backend that serves Chat Completions, streamed responses included.
 The Responses translation needs the experimental image, as <<which-image>> shows.

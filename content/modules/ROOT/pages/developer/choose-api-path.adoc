@@ -7,7 +7,7 @@
 // ai:docs/developing/release.md:138-142
 // ai:server/Cargo.toml:25-27,59,63,65,68-70
 // ai:docs/getting-started/quickstart.md:28-53
-// ai:docs/conformance/translation-matrix.md:11-19,21-28,32-33,35,37-39,43,48,59,87-89,101-115,121-123,156-158,191,226-228,261,295-303
+// ai:docs/conformance/translation-matrix.md:11-19,21-28,32-33,35,37-39,43,48,59,87-89,101-115,121-123,130,156-158,165,191,226-228,261,295-303
 // ai:docs/conformance/openai-responses-state-conformance.md:3-9,13-14,24,54-62
 // ai:docs/conformance/coding-harness-compatibility.md:5,7,14,26,68
 // ai:examples/configs/openai/responses/client-tool-compat.yaml:2
@@ -18,9 +18,11 @@
 // ai:docs/filters/README.md:24
 // ai:docs/guides/managed-responses.md:39-42
 // ai:docs/operations/store/schema-migration.md:12
+// ai:docs/filters/agents/openai_conversations.md:6,10
+// ai:apis/src/operation_classifier/mod.rs:299-319
 
 Your application reaches its models through a Praxis AI gateway that a platform administrator already runs, as xref:admin/deploy-gateway.adoc[Deploy the AI gateway] describes.
-The gateway classifies three client APIs for model calls: OpenAI Responses, OpenAI Chat Completions, and Anthropic Messages.
+For model calls, the gateway classifies the three client APIs that this guide covers: OpenAI Responses, OpenAI Chat Completions, and Anthropic Messages.
 It also routes agent traffic in two protocols, the Model Context Protocol (MCP) and Agent-to-Agent (A2A).
 Some requests go unchanged to a backend that serves the same API, and others are translated for a backend that serves a different one.
 
@@ -31,8 +33,8 @@ The gateway configurer sets up the route for your path, as xref:configurer/route
 
 == Native, translated, and managed
 
-This guide describes a model API path with three terms.
-A path is native or translated, and a managed path adds state that the gateway owns on top of either.
+This guide describes a model API path with four terms.
+A path is native, translated, or adapted, and a managed path adds state that the gateway owns on top of a native or translated path, or serves an API from that state alone, as the Conversations endpoints do.
 
 Native::
 The backend serves your API, and the gateway passes your request on without protocol conversion.
@@ -43,7 +45,10 @@ Translated::
 The gateway converts your request to the backend's API and converts the response back to yours.
 Only the documented mapping works, and buffered and streamed responses each need their own evidence.
 Some translations, such as Anthropic Messages to Chat Completions, use a separate filter for streamed responses.
-An adaptation, such as the Azure OpenAI filter, changes the request for the provider without converting the protocol, and the translation matrix rates it like a translation.
+
+Adapted::
+The gateway changes the request for one provider without converting the protocol, as the Azure OpenAI filter does.
+The translation matrix rates the Azure adaptation like a translation and has no row for the Vertex Anthropic adaptation.
 
 Managed::
 The gateway implements part of the API itself and keeps its state, such as stored Responses history or the Conversations endpoints.
@@ -216,7 +221,7 @@ xref:developer/tools-and-agents.adoc[Tools and agents] goes through each tool, M
 
 The upstream {ai-blob}/docs/conformance/translation-matrix.md[translation matrix] rates the features of five translation surfaces with one status per cell.
 xref:reference/api-paths.adoc[API paths] rates each client API path for streaming, tools, and state, and names the image that provides it.
-Find the column for your path first:
+Find the column of your path in the matrix first:
 
 [cols="3,2"]
 |===
@@ -332,7 +337,7 @@ So does `POST /v1/responses/compact`, unless `openai_responses_compact` in the c
 On every translation surface, an oversized request body gets status 413 with the generic body `{"error":"request body too large"}` instead of an error in your API's shape (https://github.com/praxis-proxy/praxis/issues/1564[praxis#1564]).
 The Chat Completions provider columns have `gap` cells of their own: structured output strictness for Gemini, safety metadata for Azure, and multi-turn history, prompt-cache token accounting, and reasoning content for Bedrock.
 
-xref:developer/streaming-errors.adoc[Streaming and errors] shows how a truncated stream and a mid-stream failure on the Anthropic Messages path reach your client.
+xref:developer/streaming-errors.adoc[Streaming and errors] shows how a truncated stream and a mid-stream failure on the Anthropic Messages to Chat Completions path reach your client.
 
 == Where next
 

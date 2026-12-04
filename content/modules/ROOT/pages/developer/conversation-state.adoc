@@ -24,7 +24,7 @@
 // url:https://docs.astral.sh/uv/guides/scripts/
 
 The Praxis AI gateway can keep the history of an OpenAI Responses exchange for your application.
-Each request then names an earlier turn instead of sending the whole history again.
+Each request then names its history instead of sending it again.
 This page shows how your client continues a turn with `previous_response_id` or `conversation`, what the `store` field changes, and which Conversations endpoints the gateway serves.
 It also lists what your client gets when stored state is gone.
 
@@ -84,7 +84,7 @@ The gateway restores only `previous_response_id`.
 | The conversation ID.
 |===
 
-Some details decide whether a continuation works:
+Some details affect a continuation:
 
 * A request carries one selector at most.
 With both, the gateway answers HTTP 400 with the code `mutually_exclusive_parameters`.
@@ -231,11 +231,11 @@ With it, the reaper deletes records whose creation time is older than the `ttl`,
 The TTL counts from creation, not from the last access, so a conversation older than the TTL is purged even when your client used it recently.
 The reaper sweeps each table on its own, so a conversation item can outlive its purged conversation until the item itself passes the TTL.
 Deletion:: `DELETE` on a response or a conversation removes it, as <<endpoints-the-gateway-serves-from-its-store>> describes.
-A recreated store:: Store upgrades are recreate-only.
-The replacement, an empty PostgreSQL database or a new SQLite database file, starts empty, so no earlier response or conversation ID resolves in it.
+A recreated or replaced store:: Store upgrades are recreate-only.
+A replacement store, whether an empty PostgreSQL database or a new SQLite database file, starts empty, so no earlier response or conversation ID resolves in it.
 A transient store:: An in-memory SQLite store is transient, and its state is lost with the database.
 
-Once a record is gone, your client gets these answers:
+When a continuation or a lookup fails, your client gets these answers:
 
 [cols="3,4"]
 |===
@@ -265,7 +265,8 @@ The gateway does not fall back to history at the provider.
 | HTTP 500 with the type `server_error`.
 |===
 
-A request needs the store when it would persist its response, because it does not set `store: false`, or when it carries `previous_response_id` or `conversation`.
+A Responses request needs the store when it would persist its response, because it does not set `store: false`, or when it carries `previous_response_id` or `conversation`.
+Every Conversations request needs the store too.
 xref:admin/persistence.adoc[Persistence and recovery] describes the store readiness gate, the retention fields, and the recreate-only upgrade.
 
 == Continue an exchange with the OpenAI Python SDK
