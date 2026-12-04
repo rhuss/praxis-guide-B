@@ -450,3 +450,23 @@ rules:
       - '(?i)technical preview'
       - '(?i)session taint'
       - '(?i)overlay'
+
+  # Task 52: index (start page)
+  - glob: content/modules/ROOT/pages/index.adoc
+    require:
+      - 'include::(ROOT:)?partial\$baseline-note\.adoc\[\]'
+      - 'image::praxis-stack\.svg\["'
+      - 'xref:overview/first-run\.adoc'
+      - 'xref:developer/index\.adoc'
+      - 'xref:configurer/index\.adoc'
+      - 'xref:admin/index\.adoc'
+      - 'xref:admin/multi-region\.adoc'
+      - '(?i)technical preview'
+      - '(?i)\balpha\b'
+    forbid:
+      - '^[^/].*\b(praxis|ai|policy|grid|praxis-ai-core):[\w./-]+\.(md|rs|toml|yaml|lock):?\d'
+      - '^:guide-no-sources:'
+    require_order:
+      - '(?i)\byou\b'
+      - 'xref:overview/first-run\.adoc'
+      - 'include::(ROOT:)?partial\$baseline-note\.adoc\[\]'
